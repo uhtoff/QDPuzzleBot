@@ -24,6 +24,12 @@ class HuntData:
     sheet_mode: str = "files"
     drive_folder_id: str = ""
     solved_folder_id: str = ""
+    # In a `groups` hunt only (migration 091): a puzzle with no group is a tab in
+    # the hunt's own (Reference) spreadsheet, with the other ungrouped puzzles
+    # (True, the default), or gets a spreadsheet of its own (False). Ask
+    # sheet_location.ungrouped_share_hunt_sheet, which also checks the mode.
+    # Written only by HuntJsonDb.set_shared_unassigned_sheet.
+    shared_unassigned_sheet: bool = True
     url: str = ""
     url_sep: str = "-"
     puzzle_prefix: str = "puzzle"
@@ -73,6 +79,11 @@ class HuntData:
                 if db_date is not None:
                     utc_date = db_date.replace(tzinfo=datetime.timezone.utc)
                     setattr(r,attr,utc_date)
+            elif attr == "shared_unassigned_sheet":
+                # A TINYINT reads back as an int, and a row read before the
+                # column existed has no value: the default (shared) stands.
+                stored = hunt_data.get(attr)
+                setattr(r, attr, True if stored is None else bool(stored))
             else:
                 setattr(r, attr, hunt_data.get(attr, value))
 

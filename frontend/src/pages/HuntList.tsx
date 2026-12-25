@@ -6,6 +6,7 @@ import {
   Card,
   Center,
   Checkbox,
+  Switch,
   Collapse,
   Divider,
   Group,
@@ -15,7 +16,6 @@ import {
   Select,
   SimpleGrid,
   Stack,
-  Switch,
   Text,
   TextInput,
   Title,
@@ -35,6 +35,8 @@ import type { HuntSummary } from "../types";
 import { huntCardWhen } from "../lib/huntClock";
 import "../components/PuzzleTable.css";
 import { UTC_OFFSET_OPTIONS, browserOffsetMinutes, localToTs } from "../util";
+import { SheetModeSelect } from "../components/SheetModeSelect";
+import { canHaveSolvedSheet, type SheetMode } from "../lib/sheetMode";
 
 // A card answers "which hunt, how far along, and when". The server's name is the heading
 // of the section the card sits in, so it is not repeated here, and nor is "Archived" under
@@ -156,8 +158,10 @@ function NewHuntModal({ opened, onClose }: { opened: boolean; onClose: () => voi
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [createSolvedSheet, setCreateSolvedSheet] = useState(false);
-  const [filesMode, setFilesMode] = useState(true);
+  const [sheetMode, setSheetMode] = useState<SheetMode>("files");
   const [voicePerPuzzle, setVoicePerPuzzle] = useState(false);
+  // A groups hunt only: ungrouped puzzles share the Reference spreadsheet (the default).
+  const [sharedUnassigned, setSharedUnassigned] = useState(true);
   const [headerStyle, setHeaderStyle] = useState<"full" | "compact">("compact");
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [confirmRole, setConfirmRole] = useState<{ message: string; payload: CreateHuntPayload } | null>(null);
@@ -234,11 +238,12 @@ function NewHuntModal({ opened, onClose }: { opened: boolean; onClose: () => voi
     if (teamName.trim()) payload.team_name = teamName.trim();
     if (username.trim()) payload.username = username.trim();
     if (password.trim()) payload.password = password.trim();
-    // Sent either way: the server defaults to files, so a tabs hunt must say so.
-    // A files hunt has no solved spreadsheet, so the two are never sent together.
-    payload.sheet_mode = filesMode ? "files" : "tabs";
-    if (!filesMode && createSolvedSheet) payload.create_solved_sheet = true;
+    // Sent either way: the server defaults to files, so any other mode must say so.
+    // Only a tabs hunt has a solved spreadsheet, so the two are never sent together otherwise.
+    payload.sheet_mode = sheetMode;
+    if (canHaveSolvedSheet(sheetMode) && createSolvedSheet) payload.create_solved_sheet = true;
     payload.voice_per_puzzle = voicePerPuzzle;
+    if (sheetMode === "groups" && !sharedUnassigned) payload.shared_unassigned_sheet = false;
     payload.header_style = headerStyle;
 
     submit(payload);
@@ -337,16 +342,19 @@ function NewHuntModal({ opened, onClose }: { opened: boolean; onClose: () => voi
               value={password}
               onChange={(e) => setPassword(e.currentTarget.value)}
             />
-            <Switch
-              label="One spreadsheet per puzzle"
-              description="A Drive folder holds a spreadsheet for each puzzle instead of a tab per puzzle."
-              checked={filesMode}
-              onChange={(e) => setFilesMode(e.currentTarget.checked)}
-            />
+            <SheetModeSelect value={sheetMode} onChange={setSheetMode} />
+            {sheetMode === "groups" && (
+              <Switch
+                label="Puzzles with no group share the Reference spreadsheet"
+                description="Off: each gets a spreadsheet of its own. Either way its sheet moves into a group's file the first time it is moved onto one. Can be changed later in Manage."
+                checked={sharedUnassigned}
+                onChange={(e) => setSharedUnassigned(e.currentTarget.checked)}
+              />
+            )}
           </Stack>
         </Collapse>
 
-        {!filesMode && (
+        {canHaveSolvedSheet(sheetMode) && (
           <Checkbox
             label="Move solved feeders to their own sheet"
             checked={createSolvedSheet}

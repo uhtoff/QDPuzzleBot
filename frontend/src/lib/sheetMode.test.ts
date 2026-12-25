@@ -1,17 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { canSwitchSheetMode } from "./sheetMode";
+import { canHaveSolvedSheet, SHEET_MODE_OPTIONS, sheetModeLabel } from "./sheetMode";
 
-describe("canSwitchSheetMode", () => {
-  it("allows the switch only on a hunt with nothing in it", () => {
-    expect(canSwitchSheetMode(0, 0)).toBe(true);
+describe("the three sheet modes", () => {
+  it("offers files, groups and tabs, each with a label and a description", () => {
+    expect(SHEET_MODE_OPTIONS.map((o) => o.value)).toEqual(["files", "groups", "tabs"]);
+    for (const o of SHEET_MODE_OPTIONS) {
+      expect(o.label.length).toBeGreaterThan(0);
+      expect(o.description.length).toBeGreaterThan(0);
+    }
   });
-  it("is locked by a puzzle", () => {
-    expect(canSwitchSheetMode(1, 0)).toBe(false);
+  it("labels each mode", () => {
+    expect(sheetModeLabel("files")).toBe("One spreadsheet per puzzle");
+    expect(sheetModeLabel("groups")).toBe("One spreadsheet per group");
+    expect(sheetModeLabel("tabs")).toBe("Tabs in one spreadsheet");
   });
-  // The server refuses once any group exists, puzzles or not: the button used
-  // to stay on such a hunt and fail when pressed.
-  it("is locked by a group that has no puzzles yet", () => {
-    expect(canSwitchSheetMode(0, 1)).toBe(false);
+  it("allows a solved-puzzles spreadsheet only in a tabs hunt", () => {
+    expect(canHaveSolvedSheet("tabs")).toBe(true);
+    expect(canHaveSolvedSheet("files")).toBe(false);
+    expect(canHaveSolvedSheet("groups")).toBe(false);
   });
 });
 

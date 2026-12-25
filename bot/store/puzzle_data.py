@@ -105,6 +105,15 @@ class PuzzleData:
     expected_answers_confirmed: bool = True
     # Puzzle-level "belongs to no meta" flag (migration 070).
     feeds_nothing: bool = False
+    # Transient: derived at load (not a column). The spreadsheet this puzzle
+    # names (google_sheet_id) is a GROUP's file (sheet_files kind 'group'), so
+    # it holds other puzzles' tabs: the file is not this puzzle's to delete,
+    # rename or move. Ask sheet_location.has_own_file, do not test the id.
+    shared_file: bool = False
+    # Its sheet has been moved on purpose, or by its first move-tag (migration
+    # 090), so a later move-tag leaves it where it is. Written only by
+    # PuzzleJsonDb.mark_sheet_moved_once, never by commit().
+    sheet_moved_once: bool = False
 
     @classmethod
     def import_dict(cls, puzzle_data: dict):
@@ -128,6 +137,8 @@ class PuzzleData:
                     utc_date = db_date.replace(tzinfo=datetime.timezone.utc)
                     setattr(puz,attr,utc_date)
             elif attr == "feeds_nothing":
+                setattr(puz, attr, bool(puzzle_data.get(attr)))
+            elif attr == "sheet_moved_once":
                 setattr(puz, attr, bool(puzzle_data.get(attr)))
             elif attr == "given_ready":
                 # A TINYINT comes back as an int; the sheet code tests `is True`.

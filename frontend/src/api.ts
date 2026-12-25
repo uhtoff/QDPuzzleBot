@@ -147,9 +147,9 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
     case "sheet_mode_locked":
       return "This hunt already has puzzles or groups, so its sheet mode can't be changed.";
     case "files_mode_no_solved_sheet":
-      return "Hunts with one spreadsheet per puzzle don't use a solved spreadsheet.";
+      return "A solved spreadsheet can only be turned on while the hunt's sheet mode is tabs.";
     case "bad_sheet_mode":
-      return "Sheet mode must be tabs or files.";
+      return "Sheet mode must be tabs, files or groups.";
     case "sheet_mode_failed":
       return "Couldn't change the sheet mode, so nothing was changed — try again shortly.";
     case "solved_no_sheets":
@@ -172,6 +172,8 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
       return "That puzzle is already another group's target, and a puzzle can only be the target of one group.";
     case "is_mini":
       return "That puzzle is a mini, so it can't be a group's target.";
+    case "no_group_file":
+      return "That group has no spreadsheet to share, so nothing was created.";
     case "bad_type":
       return "That isn't a type a group's target can be.";
     case "type_needed":
@@ -285,7 +287,8 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
         ? `Taking back \`${d.answer}\` leaves ${d.have} of ${d.expected} answers, so this puzzle reopens: its channel and sheet go back to unsolved.`
         : "Taking back that answer reopens this puzzle — confirm to go ahead.";
     default:
-      return d.error || `${status}`;
+      // A refusal the server has already put into words (the sheet moves do).
+      return d.message || d.error || `${status}`;
   }
 }
 
@@ -618,9 +621,14 @@ export function useExtractCategoryPreview(tagGroupId: number | null, enabled: bo
 export function useExtractCategory(uid: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (tagGroupId: number) =>
-      apiSend<{ ok: boolean; category_name: string }>(
-        `/api/tag_groups/${tagGroupId}/extract-category`, "POST",
+    mutationFn: ({ tagGroupId, ownFile = false }: { tagGroupId: number; ownFile?: boolean }) =>
+      apiSend<{
+        ok: boolean;
+        category_name: string;
+        /** Present only when a file of its own was asked for too. */
+        own_file?: { ok: boolean; url?: string | null; error?: string; message?: string };
+      }>(
+        `/api/tag_groups/${tagGroupId}/extract-category`, "POST", ownFile ? { own_file: true } : undefined,
       ),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
   });
@@ -633,14 +641,54 @@ export function useConsolidateCategory(uid: string) {
       tagGroupId,
       destinationTagGroupId,
       force,
+      movePlacedSheets = false,
     }: {
       tagGroupId: number;
       destinationTagGroupId: number;
       force: boolean;
+      /** Also move tabs that are already in another group's file (their links change). */
+      movePlacedSheets?: boolean;
     }) =>
-      apiSend<{ ok: boolean; destination_name: string }>(
+      apiSend<{ ok: boolean; destination_name: string; sheets: number }>(
         `/api/tag_groups/${tagGroupId}/consolidate`, "POST",
-        { destination_tag_group_id: destinationTagGroupId, force },
+        { destination_tag_group_id: destinationTagGroupId, force, move_placed_sheets: movePlacedSheets },
+      ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
+  });
+}
+
+// --- The deliberate sheet moves (sheet engine stage 4) -----------------------
+
+/** Move a puzzle's sheet into a group's file. Its link changes. */
+export function useMoveSheet(uid: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ puzzleId, tagGroupId }: { puzzleId: number; tagGroupId: number }) =>
+      apiSend<{ ok: boolean; url: string | null; group: string | null; file_made: boolean }>(
+        `/api/puzzles/${puzzleId}/sheet/move`, "POST", { tag_group_id: tagGroupId },
+      ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
+  });
+}
+
+/** Give a puzzle a file of its own again. Its link changes. */
+export function useOwnFile(uid: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (puzzleId: number) =>
+      apiSend<{ ok: boolean; url: string | null }>(`/api/puzzles/${puzzleId}/sheet/own`, "POST"),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
+  });
+}
+
+/** Collect a group's sheets into its file. The server replies at once and does
+ *  the work in the background: the board follows each sheet as it lands. */
+export function useCollectSheets(uid: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (tagGroupId: number) =>
+      apiSend<{ ok: boolean; started: boolean; sheets: number; group: string }>(
+        `/api/tag_groups/${tagGroupId}/collect-sheets`, "POST",
       ),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
   });
@@ -1106,10 +1154,16 @@ export type MetaType = "Metapuzzle" | "Group" | "Capstone" | "Runaround" | "Roun
 export function useCreateMeta(uid: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ name, type }: { name: string; type?: MetaType }) =>
+    mutationFn: ({ name, type, sheetTagGroupId }: {
+      name: string;
+      type?: MetaType;
+      /** The group whose spreadsheet the new target's sheet goes into; absent: its own. */
+      sheetTagGroupId?: number | null;
+    }) =>
       apiSend<{ ok: boolean; group_code: string }>(`/api/hunts/${uid}/metas`, "POST", {
         name,
         ...(type ? { type } : {}),
+        ...(sheetTagGroupId != null ? { sheet_tag_group_id: sheetTagGroupId } : {}),
       }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
   });
@@ -1459,6 +1513,8 @@ export interface HuntSettingsPatch {
   puzzle_prefix?: string;
   header_style?: "full" | "compact";
   voice_per_puzzle?: boolean;
+  /** A groups hunt: ungrouped puzzles share the hunt's spreadsheet (or get a file each). */
+  shared_unassigned_sheet?: boolean;
 }
 
 export function useCreatePuzzleVoice(uid: string) {
@@ -1599,8 +1655,8 @@ export function useCreateSolvedSheet(uid: string) {
 export function useSetSheetMode(uid: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (sheet_mode: "tabs" | "files") =>
-      apiSend<{ ok: boolean; sheet_mode: "tabs" | "files" }>(
+    mutationFn: (sheet_mode: "tabs" | "files" | "groups") =>
+      apiSend<{ ok: boolean; sheet_mode: "tabs" | "files" | "groups" }>(
         `/api/hunts/${uid}/sheet-mode`, "PATCH", { sheet_mode }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
   });
@@ -1664,9 +1720,11 @@ export interface CreateHuntPayload {
   username?: string;
   password?: string;
   create_solved_sheet?: boolean;
-  sheet_mode?: "tabs" | "files";
+  sheet_mode?: "tabs" | "files" | "groups";
   header_style?: "full" | "compact";
   voice_per_puzzle?: boolean;
+  /** A groups hunt: false gives each ungrouped puzzle a spreadsheet of its own. */
+  shared_unassigned_sheet?: boolean;
   // Set on the second attempt after the backend asks to confirm reusing an
   // existing role (needs_confirm: "existing_role").
   confirm_existing_role?: boolean;

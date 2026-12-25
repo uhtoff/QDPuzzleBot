@@ -131,6 +131,9 @@ EXPECTED = [
 
     # --- Organisers/admins ---
     ("absorb_category", "organiser"),  # D1: was admin
+    ("collect_sheets", "organiser"),   # sheet engine stage 4
+    ("move_sheet_to", "organiser"),
+    ("own_file", "organiser"),
     ("backfill_glyphs", "organiser"),  # D3
     ("consolidate_to", "organiser"),   # D3 dropped Manage Channels, tier unchanged
     ("convert_to_capstone", "organiser"),

@@ -58,11 +58,51 @@ def spreadsheet_for(obj, live_id: str, solved_id: str) -> str:
 FILE_HUNT, FILE_SOLVED, FILE_OWN, FILE_GROUP = "hunt", "solved", "own", "group"
 
 
+# The sheet modes (hunts.sheet_mode). A mode is only a set of DEFAULTS for what
+# happens next in a hunt; the questions below are the whole of what it decides.
+MODE_TABS, MODE_FILES, MODE_GROUPS = "tabs", "files", "groups"
+SHEET_MODES = (MODE_TABS, MODE_FILES, MODE_GROUPS)
+
+
+def mode_uses_folder(mode) -> bool:
+    """Does a hunt created in *mode* get a Drive folder (and a Solved folder in
+    it) for its spreadsheets? Every mode but tabs."""
+    return mode in (MODE_FILES, MODE_GROUPS)
+
+
 def new_sheets_get_own_file(hunt) -> bool:
     """The mode's default: does a NEW puzzle here get a file of its own (a
-    files hunt), rather than a tab in the hunt's spreadsheet? The one question
-    that is the hunt's to answer."""
-    return hunt is not None and getattr(hunt, "sheet_mode", "tabs") == "files"
+    files or groups hunt), rather than a tab in the hunt's spreadsheet? In
+    either mode a puzzle made in a group that HAS a file is a tab there
+    instead; that is the group's to say, not the mode's."""
+    return hunt is not None and mode_uses_folder(getattr(hunt, "sheet_mode", MODE_TABS))
+
+
+def groups_get_files(hunt) -> bool:
+    """The `groups` mode's defaults, all three of them (13 December rules 1, 3,
+    8 and 9): a group gets a file when it gains its target; a puzzle's sheet
+    follows its channel into its target's file, once; and goes back to a file
+    of its own when its last feed tag is removed or its group is deleted. In
+    the other modes none of these happens unless someone asks."""
+    return hunt is not None and getattr(hunt, "sheet_mode", MODE_TABS) == MODE_GROUPS
+
+
+def ungrouped_share_hunt_sheet(hunt) -> bool:
+    """In a `groups` hunt, is a puzzle with no group's file to go to a TAB in
+    the hunt's own (Reference) spreadsheet, beside the other ungrouped puzzles,
+    rather than a file of its own? The hunt's setting (shared by default; user,
+    2026-12-25), and a `groups` default only: a tabs hunt keeps every puzzle as
+    a tab anyway and a files hunt gives every puzzle a file. Either way the
+    sheet moves into its target's file on its first move. A new TARGET puzzle
+    always gets a file of its own: that file is its group's."""
+    return groups_get_files(hunt) and getattr(hunt, "shared_unassigned_sheet", True) is not False
+
+
+def ungrouped_kind(hunt) -> str:
+    """The kind of place (a FILE_ kind) an ungrouped puzzle's sheet lives in,
+    and goes back to when it leaves a group's file: the hunt's spreadsheet, or
+    a file of its own."""
+    return FILE_HUNT if ungrouped_share_hunt_sheet(hunt) else FILE_OWN
 
 
 def in_own_file(hunt, puzzle) -> bool:
@@ -73,16 +113,39 @@ def in_own_file(hunt, puzzle) -> bool:
     a files hunt is still seen as a missing FILE."""
     if getattr(puzzle, "google_sheet_id", ""):
         return True
+    if ungrouped_share_hunt_sheet(hunt) and not getattr(puzzle, "is_target", False):
+        return False        # what a new ungrouped puzzle here would be: a tab
     return new_sheets_get_own_file(hunt) and not getattr(puzzle, "google_page_id", "")
+
+
+def has_own_file(puzzle) -> bool:
+    """Is the spreadsheet *puzzle* names ITS OWN: one it may delete, rename and
+    move between the hunt's folders? It names one, it is not a subpuzzle (whose
+    tab is in its parent's file) and the file is not a group's (shared_file,
+    read at load). Ask this before any whole-file operation; a bare
+    ``google_sheet_id`` test takes a group's file with one puzzle."""
+    return (bool(getattr(puzzle, "google_sheet_id", ""))
+            and not getattr(puzzle, "mini_of", None)
+            and getattr(puzzle, "shared_file", False) is not True)
+
+
+def in_group_file(puzzle) -> bool:
+    """Is *puzzle*'s tab in a group's file (its own tab, or its parent's block
+    there)? The file then behaves as a shared one: solving moves a tab, not the
+    file, and a browser tab is matched on spreadsheet and tab."""
+    return (bool(getattr(puzzle, "google_sheet_id", ""))
+            and getattr(puzzle, "shared_file", False) is True)
 
 
 def file_kind(hunt, puzzle, recorded: "str | None" = None) -> str:
     """The kind of spreadsheet *puzzle*'s tab is in. *recorded* is the file's
-    sheet_files.kind when the caller has looked it up (SheetFilesDb.kind_of):
-    only that can tell a group's file from a puzzle's own, so without it a
-    named file reads as 'own'."""
+    sheet_files.kind when the caller has looked it up (SheetFilesDb.kind_of);
+    without it the puzzle's own shared_file flag (read at load) tells a group's
+    file from a puzzle's own."""
     if getattr(puzzle, "google_sheet_id", ""):
-        return FILE_GROUP if recorded == FILE_GROUP else FILE_OWN
+        if recorded == FILE_GROUP or (recorded is None and in_group_file(puzzle)):
+            return FILE_GROUP
+        return FILE_OWN
     if getattr(puzzle, "on_solved_sheet", False) and getattr(hunt, "solved_sheet_id", ""):
         return FILE_SOLVED
     return FILE_HUNT

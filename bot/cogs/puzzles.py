@@ -38,7 +38,8 @@ from bot.core import hub_channel, role_gate, template_link, usage
 from bot.core.media_ingest import ingest_image_bytes
 from bot.core.media_store import MediaRejected
 from bot.core.media_tiling import schedule_tiling
-from bot.core.sheet_location import (additional_sheet_location, drive_folder_link,
+from bot.core.sheet_location import (SHEET_MODES, additional_sheet_location,
+                                      drive_folder_link,
                                       hunt_sheet_location, in_own_file, new_sheets_get_own_file,
                                       puzzle_location, spreadsheet_link)
 
@@ -46,7 +47,9 @@ from bot.core.sheet_location import (additional_sheet_location, drive_folder_lin
 import bot.core.discord_channels as _channels
 from bot.core.hub_archive_run import archive_summary as _archive_summary, run_archive_to_hub
 from bot.core import matching
-from bot.core.refusals import MINI_REFUSALS, below_minis_message
+from bot.core.refusals import (MINI_REFUSALS, below_minis_message, fold_sheets_summary,
+                                sheet_move_refusal)
+from bot.core import sheet_ops
 from bot.core import category_layout, hunt_archive, media_gc, mod_invite, multi_team, role_panel, server_setup, team_invites
 
 logger = logging.getLogger(__name__)
@@ -159,6 +162,9 @@ _UNSTORED_SETTING_KEYS = {
         "header_layout": "It's fixed when the puzzle is created, from the hunt's "
                          "`header_style` (`!update_settings header_style full|compact`); "
                          "an existing tab isn't converted.",
+        "shared_file": "It's worked out from where the puzzle's sheet is; use "
+                       "`!move_sheet_to` / `!own_file`.",
+        "sheet_moved_once": "The bot sets it when a puzzle's sheet is moved; it isn't a setting.",
     },
     HuntData: {
         "voice_channel_id": "The bot manages voice channels: use `!voice` (`!vc`) and "
@@ -174,6 +180,8 @@ _UNSTORED_SETTING_KEYS = {
     TagGroupData: {
         "expected_feeding_answers": "Use `!feeders N` (or `N?`, or `clear`).",
         "expected_feeding_answers_confirmed": "Use `!feeders N` (or `N?`, or `clear`).",
+        "google_sheet_id": "A group's file is set by `!collect_sheets` / `!move_sheet_to`, "
+                           "not by hand.",
     },
 }
 
@@ -299,10 +307,31 @@ def with_puzzle_mutex(*, wait: bool = True):
 
 SHEET_MODE_REFUSALS = {
     "sheet_mode_locked": "The sheet mode can only be changed while the hunt has no puzzles or groups",
-    "files_mode_no_solved_sheet": "This hunt uses one spreadsheet per puzzle, so it has no solved puzzles sheet",
+    "files_mode_no_solved_sheet": ("A solved puzzles sheet can only be turned on while the hunt's "
+                                   "sheet mode is `tabs`"),
     "gsheet_unavailable": "Google Sheets is not available right now",
-    "bad_sheet_mode": "Sheet mode must be `tabs` or `files`",
+    "bad_sheet_mode": "Sheet mode must be `tabs`, `files` or `groups`",
 }
+
+
+# `!mp Name sheet=<group>`: the group whose spreadsheet the new target's sheet
+# goes into, for the length of that one command (read by _create_one_group, so
+# a single create and a list of names both get it). None: a sheet of its own.
+_NEW_TARGET_SHEET_GROUP: "contextvars.ContextVar" = contextvars.ContextVar(
+    "new_target_sheet_group", default=None)
+
+
+def split_sheet_option(arg: str) -> "tuple[str, str | None]":
+    """`Big Top sheet=Plum` -> ("Big Top", "Plum"); no option -> (arg, None).
+    The option is the LAST ` sheet=` in the text and runs to its end (a group
+    name may have spaces; quotes around it are dropped), so it goes after the
+    name or the list of names. A bare `sheet=` gives ""."""
+    lowered = arg.lower()
+    at = max(lowered.rfind(" sheet="), 0 if lowered.startswith("sheet=") else -1)
+    if at < 0:
+        return arg, None
+    start = at + (len(" sheet=") if lowered[at] == " " else len("sheet="))
+    return arg[:at].rstrip(), arg[start:].strip().strip('"').strip()
 
 
 def with_hunt_sheet_mutex():
@@ -939,6 +968,9 @@ class Puzzles(commands.Cog):
         while True:
             if arg.lower().endswith(", files"):
                 arg, sheet_mode = arg[: -len(", files")].rstrip(), "files"
+            elif arg.lower().endswith(", groups"):
+                # One spreadsheet per group (sheet engine stage 5).
+                arg, sheet_mode = arg[: -len(", groups")].rstrip(), "groups"
             elif arg.lower().endswith(", tabs"):
                 arg, sheet_mode = arg[: -len(", tabs")].rstrip(), "tabs"
             elif arg.lower().endswith(", voice"):
@@ -1109,13 +1141,15 @@ class Puzzles(commands.Cog):
     @is_admin()
     @with_hunt_sheet_mutex()
     async def sheet_mode(self, ctx, mode: Optional[str] = None):
-        """*Show or switch how the hunt's Google sheets are laid out (admin only).*
+        """*Show or change how the hunt's new Google sheets are laid out (admin only).*
 
-        Usage: `!sheet_mode [tabs|files]`
-        Example: `!sheet_mode files`
+        Usage: `!sheet_mode [tabs|files|groups]`
+        Example: `!sheet_mode groups`
         `tabs` keeps one spreadsheet with a tab per puzzle; `files` gives each puzzle its
-        own spreadsheet in a Drive folder. With no argument, shows the current mode.
-        Switching works only while the hunt has no puzzles or groups.
+        own spreadsheet in a Drive folder; `groups` gives each group one spreadsheet, with
+        its puzzles as tabs. With no argument, shows the current mode.
+        It can be changed at any time. The mode only decides what happens next: every
+        sheet that already exists stays where it is, with the same link.
         Run in the main Hunt channel. Admins/mods only."""
         if self.get_channel_type(ctx) != "Hunt":
             await ctx.send(":x: This command must be done from the main Hunt channel")
@@ -1126,8 +1160,8 @@ class Puzzles(commands.Cog):
             await ctx.send(f"This hunt uses sheet mode **{hunt.sheet_mode}**.")
             return
         mode = mode.lower()
-        if mode not in ("tabs", "files"):
-            await ctx.send(":x: Sheet mode must be `tabs` or `files`")
+        if mode not in SHEET_MODES:
+            await ctx.send(":x: Sheet mode must be `tabs`, `files` or `groups`")
             return
         settings = GuildSettingsDb.get(ctx.guild.id)
         parent_id = (getattr(settings, "drive_parent_id", "") or None)
@@ -1136,7 +1170,8 @@ class Puzzles(commands.Cog):
         except RuntimeError as exc:
             await ctx.send(f":x: {SHEET_MODE_REFUSALS.get(str(exc), 'Could not change the sheet mode')}")
             return
-        await ctx.send(f":white_check_mark: This hunt now uses sheet mode **{mode}**")
+        await ctx.send(f":white_check_mark: This hunt now uses sheet mode **{mode}**. "
+                       f"Sheets that already exist stay where they are.")
         # Re-pin the welcome: files mode adds the Drive folder link, tabs drops it.
         await self.service.notifier.refresh_info(ctx.guild, hunt)
 
@@ -2217,6 +2252,118 @@ class Puzzles(commands.Cog):
         await self.service.add_sheet(hunt, puzzle, name, added_by=ctx.author.display_name)
         await self.info(ctx, update=True)
         return None
+
+    # -- The deliberate sheet moves (sheet engine stage 4) -----------------------
+    #
+    # No with_puzzle_mutex on these: bot/core/sheet_ops.py takes the locks (the
+    # same ones the dashboard routes take, through the same functions).
+
+    @commands.command()
+    @is_organiser()
+    async def move_sheet_to(self, ctx, *, group: str = ""):
+        """*Move this puzzle's sheet into a group's file.*
+
+        Usage: `!move_sheet_to <group code or name>`
+        Example: `!move_sheet_to Plum`
+        Run in a puzzle's channel. Its tab, its extra sheets and its
+        subpuzzles' tabs become tabs in the group's spreadsheet, and **its link
+        changes**. The old place keeps a "Moved" note with the new link for an
+        hour, and anyone with Puzzle Chat has their open tab sent on. If the
+        group has no file yet, its target puzzle's own file becomes the group's
+        file (that link does not change). Organisers/admins only.
+        Dashboard: **Move sheet into a group's file…** in the puzzle's drawer."""
+        puzzle = self.get_puzzle(ctx)
+        hunt = self.get_hunt(ctx)
+        if puzzle is None or hunt is None:
+            return await ctx.send(":x: Run this in a puzzle's channel.")
+        dest = await self.resolve_target_group(ctx, group)
+        if dest is None:
+            return None  # resolve_target_group already replied
+        async with ctx.typing():
+            result = await sheet_ops.move_into_group(self.service, hunt, puzzle.id, dest.id)
+        if not result["ok"]:
+            made = (f" (**{dest.name}** had no file; its target puzzle's file is now the "
+                    f"group's file, so new puzzles made in it are tabs there.)"
+                    if result.get("file_made") else "")
+            return await ctx.send(":x: " + sheet_move_refusal(result["reason"]) + made)
+        made = (f" **{dest.name}** had no file, so its target puzzle's file is now the "
+                f"group's file." if result.get("file_made") else "")
+        return await ctx.send(
+            f":white_check_mark: Moved into **{dest.name}**'s file.{made} "
+            f"The sheet is now at {result['url']}")
+
+    @commands.command()
+    @is_organiser()
+    async def own_file(self, ctx):
+        """*Give this puzzle a spreadsheet of its own again.*
+
+        Usage: `!own_file`
+        Run in a puzzle's channel. Undoes a move into a group's file: its tab,
+        its extra sheets and its subpuzzles' tabs go into a file of its own,
+        and **its link changes**. Inside an hour of the move it goes back to
+        the file it left, so the old link works again. It then stays in its own
+        file whatever it is tagged onto. Organisers/admins only.
+        Dashboard: **Give it its own file again…** in the puzzle's drawer."""
+        puzzle = self.get_puzzle(ctx)
+        hunt = self.get_hunt(ctx)
+        if puzzle is None or hunt is None:
+            return await ctx.send(":x: Run this in a puzzle's channel.")
+        async with ctx.typing():
+            result = await sheet_ops.own_file_again(self.service, hunt, puzzle.id)
+        if not result["ok"]:
+            return await ctx.send(":x: " + sheet_move_refusal(result["reason"]))
+        return await ctx.send(
+            f":white_check_mark: It has its own file again. The sheet is now at {result['url']}")
+
+    @commands.command()
+    @is_organiser()
+    async def collect_sheets(self, ctx, *, group: str = ""):
+        """*Put every puzzle of a group into the group's one spreadsheet.*
+
+        Usage: `!collect_sheets [group code or name]`
+        Example: `!collect_sheets Plum`
+        With no group, run it in one of the group's channels. Every puzzle
+        tagged into the group becomes a tab in the group's file, solved ones
+        included (green, at the end), and **each of those links changes**; the
+        bot says how many and asks first. If the group has no file, its target
+        puzzle's own file becomes it (that link does not change). New puzzles
+        made in the group are tabs there from then on. Organisers/admins only.
+        Dashboard: **Collect this group's sheets…** in the group's menu."""
+        hunt = self.get_hunt(ctx)
+        if hunt is None:
+            return await ctx.send(":x: Run this in a hunt's channel.")
+        dest = (await self.resolve_target_group(ctx, group) if group.strip()
+                else self.get_tag_group(ctx))
+        if dest is None:
+            if not group.strip():
+                await ctx.send(":x: Say which group: `!collect_sheets <group code or name>`.")
+            return None
+        moving = self.service.collect_candidates(hunt, dest)
+        if not moving:
+            return await ctx.send(
+                f":information_source: Every sheet of **{dest.name}** is already in its file.")
+        names = ", ".join(p.name for p in moving[:15]) + ("…" if len(moving) > 15 else "")
+        n = len(moving)
+        if not await self._confirm_destructive(
+                ctx,
+                f"Collect **{dest.name}**'s sheets into one spreadsheet?\n\n"
+                f"**{n} link{'s' if n != 1 else ''} will change**: {names}\n\n"
+                f"Each old place keeps a \"Moved\" note with the new link for an hour, and "
+                f"anyone with Puzzle Chat has their open tabs sent on.",
+                sheets_deleted=False, confirm_label=f"Collect {n} sheet{'s' if n != 1 else ''}",
+                title="⚠️ Confirm: links will change",
+                timeout_msg=":hourglass: Confirmation timed out. Nothing was moved."):
+            return await ctx.send(":x: Nothing was moved.")
+        async with ctx.typing():
+            result = await sheet_ops.collect_group(self.service, hunt, dest.id)
+        if not result["ok"]:
+            return await ctx.send(":x: " + sheet_move_refusal(result["reason"]))
+        lines = [f":white_check_mark: Collected {len(result['moved'])} sheet"
+                 f"{'s' if len(result['moved']) != 1 else ''} into **{dest.name}**'s file: "
+                 f"{result['file_url']}"]
+        lines.extend(f":warning: **{f['name']}** was not moved. {sheet_move_refusal(f['reason'])}"
+                     for f in result["failed"])
+        return await ctx.send("\n".join(lines))
 
     @commands.command(aliases=['delete_sheet'])
     @is_organiser()
@@ -3551,6 +3698,10 @@ class Puzzles(commands.Cog):
                 ":exclamation: Category creation failed — server may be full or "
                 "the category already exists."
             )
+        elif code == "no_group_file":
+            await ctx.send(
+                ":x: The group named after `sheet=` has no spreadsheet to share, and "
+                "can't have one. Nothing was created.")
         return new_round, puzzle    # (None, None) when it failed: the error was sent above
 
     # Why a group in a list was not created, by create_tag_group's refusal code.
@@ -3560,6 +3711,7 @@ class Puzzles(commands.Cog):
         "no_category_space": "its category could not be created (server full?)",
         "category_exists": "its category already exists",
         "no_space": "not enough room on the server",
+        "no_group_file": "the group named after `sheet=` has no spreadsheet to share",
     }
 
     async def _create_one_group(self, ctx, hunt, round_name, input_label, group_type):
@@ -3582,6 +3734,7 @@ class Puzzles(commands.Cog):
                     notifier=notifier,
                     meta_puzzle_name=meta_puzzle_name,
                     round_type=group_type,
+                    sheet_group=_NEW_TARGET_SHEET_GROUP.get(),
                 )
             # Post-create: some types override the column's source_mode default.
             source_mode = default_source_mode_for(group_type)
@@ -3677,11 +3830,29 @@ class Puzzles(commands.Cog):
         Organisers/admins only — creating a group is gated like renaming, deleting
         and converting one. Adding a puzzle (`!p`) stays open to everyone.
         Several at once: `!mp Alpha, Beta, Gamma` shows the list back and asks
-        before creating them (or the whole line as one name)."""
+        before creating them (or the whole line as one name).
+        A new target gets a spreadsheet of its own. To make it a tab in another
+        group's spreadsheet instead, end with `sheet=<group code or name>`:
+        `!mp Big Top sheet=Plum` (with a list, every one of them goes there). It
+        still gets its own Discord category. Not for a group with no target."""
 
         if self.get_channel_type(ctx) != "Hunt":
             await ctx.channel.send(":x: This command must be done from the main Hunt channel")
             return
+
+        arg, sheet_ref = split_sheet_option(arg)
+        sheet_group = None
+        if sheet_ref is not None:
+            if not arg:
+                return await ctx.send(":x: Give the new group's name before `sheet=`.")
+            if ctx.invoked_with.casefold() in ("new_group", "group", "g"):
+                return await ctx.send(
+                    ":x: `sheet=` is for a group with a target puzzle (`!mp`, `!cs`, `!ra`, "
+                    "`!r`). A group with no target gets a spreadsheet of its own.")
+            sheet_group = await self.resolve_target_group(ctx, sheet_ref)
+            if sheet_group is None:
+                return None     # resolve_target_group already replied
+        _NEW_TARGET_SHEET_GROUP.set(sheet_group)
 
         # A list checks the room for each group as it goes, and says so up front.
         if not split_names(arg).is_list and await self.check_available_space(ctx,5,1) is False:
@@ -4339,17 +4510,47 @@ class Puzzles(commands.Cog):
         await ctx.send(
             f":white_check_mark: Extracted **{meta.name}** into its own category "
             f"**{new_category.name}**.")
+        # 13 December rule 1: it is its own thing in Discord now. If its sheet
+        # is still in a file it shares with another group, OFFER to give it a
+        # file of its own too. Never automatic: its link would change.
+        sharing = [g.name for g in self.service.groups_sharing_file(hunt, meta)]
+        in_hunt_sheet = not sharing and self.service.target_is_a_hunt_tab(hunt, meta) is True
+        if not sharing and not in_hunt_sheet:
+            return None
+        where = (f"is in a spreadsheet it shares with {', '.join(sharing)}" if sharing
+                 else "is a tab in the hunt's own spreadsheet")
+        if not await self._confirm_destructive(
+                ctx,
+                f"**{meta.name}**'s sheet {where}. "
+                f"Give **{meta.name}** a spreadsheet of its own too?\n\n"
+                f"Its target puzzle's tab moves into a new file and **its link changes**. "
+                f"The group's other puzzles stay where they are (`!collect_sheets` brings "
+                f"them over).",
+                sheets_deleted=False, confirm_label="Give it its own spreadsheet",
+                title="A spreadsheet of its own?",
+                timeout_msg=":hourglass: No answer: its sheet stays where it is."):
+            return await ctx.send(":information_source: Its sheet stays where it is.")
+        async with ctx.typing():
+            result = await sheet_ops.group_own_file(self.service, hunt, meta.id)
+        if not result["ok"]:
+            return await ctx.send(":x: " + sheet_move_refusal(result["reason"]))
+        return await ctx.send(
+            f":white_check_mark: **{meta.name}** has a spreadsheet of its own: {result['url']}")
 
     @commands.hybrid_command(
         description="Fold this meta back into another category (frees a category slot)")
     @app_commands.autocomplete(destination=group_code_autocomplete)
     @is_organiser()
-    async def consolidate_to(self, ctx, destination: str):
+    async def consolidate_to(self, ctx, destination: str, sheets: str = ""):
         """*Fold this meta into <destination>'s category, freeing this meta's category.*
 
-        Usage: `!consolidate_to <destination-code>`
+        Usage: `!consolidate_to <destination-code> [sheets]`
         Run in the meta's own target-puzzle channel. Organisers/admins only.
         Not done lightly: it deletes this meta's category and moves its puzzles.
+        If the destination group has a spreadsheet of its own, this meta's
+        puzzles that are in files of their own become tabs in it, and their
+        links change. Add `sheets` to move tabs that are already in another
+        group's file too.
         Dashboard: "Fold into another category…" in the meta's menu in Arrange."""
         hunt = self.get_hunt(ctx)
         meta = self.get_tag_group(ctx)
@@ -4383,6 +4584,13 @@ class Puzzles(commands.Cog):
                 return await ctx.send(f":x: Couldn't consolidate ({exc}).")
         await ctx.send(
             f":white_check_mark: Consolidated **{meta.name}** into **{dest.name}**.")
+        # The sheets follow, where the destination has a file (rule 5). After
+        # the channels, and holding no lock: sheet_ops takes each puzzle's.
+        carried = await sheet_ops.fold_sheets(
+            self.service, hunt, meta.id, dest.id,
+            move_placed=sheets.strip().lower() == "sheets")
+        if carried.get("moved") or carried.get("failed"):
+            await ctx.send(fold_sheets_summary(carried))
 
     @commands.hybrid_command(
         description="Convert metapuzzle back to feeder",
@@ -4774,6 +4982,26 @@ class Puzzles(commands.Cog):
             await self.service.notifier.board_changed(settings)
             await ctx.send(f":white_check_mark: Updated `{setting_key}={new}` from old value: "
                            f"`{old_flag}`")
+            return
+        if isinstance(settings, HuntData) and setting_key == "shared_unassigned_sheet":
+            # Narrow-setter column like voice_per_puzzle: the generic commit skips it.
+            choice = setting_value.strip().lower()
+            if choice not in ("true", "1", "on", "false", "0", "off"):
+                await ctx.send(f":x: Cannot set `{setting_key}={setting_value}`, needs "
+                               f"on/off (or true/false, 1/0).")
+                return
+            new = choice in ("true", "1", "on")
+            old_flag = bool(settings.shared_unassigned_sheet)
+            await asyncio.to_thread(HuntJsonDb.set_shared_unassigned_sheet, settings.id, new)
+            settings.shared_unassigned_sheet = new
+            await self.service.notifier.board_changed(settings)
+            where = ("are tabs in the hunt's Reference spreadsheet" if new
+                     else "each get a spreadsheet of their own")
+            note = ("" if settings.sheet_mode == "groups"
+                    else " (It only applies while the sheet mode is `groups`.)")
+            await ctx.send(f":white_check_mark: Updated `{setting_key}={new}` from old value: "
+                           f"`{old_flag}`. New puzzles with no group {where}; sheets that "
+                           f"already exist stay where they are.{note}")
             return
         if isinstance(settings, HuntData) and setting_key == "header_style":
             # Narrow-setter column like voice_per_puzzle: the generic commit skips it.

@@ -18,6 +18,7 @@ import discord
 from bot.core.constants import ADMIN_ROLES, ORGANISER_ROLE_NAMES
 from bot.core.discord_channels import clean_category_name
 from bot.core.team_name import clean_team_name
+from bot.core.sheet_location import SHEET_MODES
 from bot.core import hunt_archive, multi_team as multi_team_core, role_gate, role_panel
 from bot.store import GuildSettingsDb, HuntJsonDb, MultiTeamDb
 from bot.store.hunt_data import HuntData
@@ -155,16 +156,16 @@ async def _has_welcome(lobby, bot_id):
 
 
 def parse_setup_tail(text: str) -> tuple[str, str, bool]:
-    """Split `<hunt name>[, tabs|files][, multi-team]` (clauses in either order) into
-    (hunt_name, sheet_mode, multi_team). Clauses are peeled off the end while they
-    are exactly `tabs`, `files` or `multi-team`; a name with an inner comma stays
-    whole. Files (one spreadsheet per puzzle) is the default."""
+    """Split `<hunt name>[, tabs|files|groups][, multi-team]` (clauses in either order)
+    into (hunt_name, sheet_mode, multi_team). Clauses are peeled off the end while
+    they are exactly `tabs`, `files`, `groups` or `multi-team`; a name with an inner
+    comma stays whole. Files (one spreadsheet per puzzle) is the default."""
     sheet_mode, multi_team = "files", False
     name = text.rstrip()
     while "," in name:
         head, _, tail = name.rpartition(",")
         clause = tail.strip().lower()
-        if clause in ("files", "tabs"):
+        if clause in SHEET_MODES:
             sheet_mode = clause
         elif clause == "multi-team":
             multi_team = True

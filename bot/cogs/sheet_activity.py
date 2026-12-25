@@ -21,7 +21,7 @@ import logging
 from discord.ext import commands, tasks
 
 from bot.core import usage
-from bot.store import SheetActivityDb
+from bot.store import SheetActivityDb, SheetFilesDb
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +68,12 @@ class SheetActivity(commands.Cog):
                         if (f.get("lastModifyingUser") or {}).get("me"):
                             continue  # the bot's own edit
                         edited_at = datetime.datetime.fromisoformat(f["modifiedTime"])
+                        # A group's file: the edit is the file's, shown against
+                        # the group, not against every puzzle with a tab in it
+                        # (Drive reports edits per file). Its tabs are not any
+                        # one puzzle's extra sheets either (rule 7).
+                        if await asyncio.to_thread(SheetFilesDb.mark_edited, f["id"], edited_at):
+                            continue
                         await asyncio.to_thread(
                             SheetActivityDb.mark_sheet_edited, f["id"], edited_at)
                         if puzzles is None:
@@ -88,6 +94,10 @@ class SheetActivity(commands.Cog):
         owner = await asyncio.to_thread(PuzzleJsonDb.get_file_owner, file_id)
         if owner is None or owner.hunt_id != hunt_id:
             return  # e.g. the hunt's reference spreadsheet
+        if owner.shared_file is True:
+            # A group's file: a tab a solver adds there is the group's, not
+            # any one puzzle's extra sheet (13 December rule 7).
+            return
         # A mini's !add_sheet holds only the mini's lock but makes its tab in
         # this file, so the minis' locks are held too.
         minis = await asyncio.to_thread(PuzzleJsonDb.get_minis, owner.id)

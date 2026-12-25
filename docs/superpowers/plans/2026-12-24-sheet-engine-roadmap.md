@@ -10,9 +10,12 @@ names that stage settles.
 | Stage | State (2026-12-24) |
 |---|---|
 | 0 | Built, on `staging` (0a879674). Hand test not run: `docs/hand-tests/2026-12-24-solve-delay.md`. |
-| 1 | Built, on local `staging` (4fa65835), not pushed: waiting on 087's pre-flight. No hand test (nothing a user can see changes). |
-| 2 | Built on branch `sheet-engine`, as described under stage 2 below. No hand test for the same reason; the mixed hunt is covered by `tests/test_mixed_hunt_sheets.py`. |
-| 3 to 6 | Not started. |
+| 1 | Built, on `staging` and pushed (2026-12-24); 087's counts matched on test. No hand test (nothing a user can see changes). |
+| 2 | Built, on `staging` and pushed (4418d5e5), as described under stage 2 below. No hand test for the same reason; the mixed hunt is covered by `tests/test_mixed_hunt_sheets.py`. |
+| 3 | On staging and pushed (3b015cc4). The fixes from its review (the old place is cleared by the worker, migration 089) are on branch `sheet-engine`, not pushed: waiting on 089's pre-flight. Hand test not run: `docs/hand-tests/2026-12-24-move-a-tab.md`. Extension 1.8.0 is in the tree, not released. |
+| 4 | Built on branch `sheet-engine` (2026-12-25), not merged or pushed: waits with stage 3's fixes on the 089 pre-flight, and 090's. Hand test not run: `docs/hand-tests/2026-12-25-group-files.md`. |
+| 5 | Built on branch `sheet-engine` (2026-12-25), not merged or pushed. No migration. Hand test not run: `docs/hand-tests/2026-12-25-groups-mode.md`. |
+| 6 | Built on branch `sheet-engine` (2026-12-25), not merged or pushed. No migration. Hand test not run: `docs/hand-tests/2026-12-25-mode-choice.md`. The guide's pictures of the create form and the Manage view have not been regenerated. |
 
 Say group, target puzzle and tag in every plan, never round or meta.
 
@@ -110,6 +113,18 @@ moved to stage 4, where their first reader is.
 - Done when: the hand test moves a tab both ways on the test site, with and without the
   new extension.
 
+**As built (2026-12-24).** Plan: `2026-12-24-sheet-engine-stage-3-move-a-tab.md`; its
+"Decisions made here" list is the builder's calls. What stage 4 inherits:
+
+- `move_block` already takes a group's file (`FILE_GROUP` with the spreadsheet id). It
+  refuses solved puzzles; stage 4 lifts that with the per-file solve rules.
+- Into a shared file the block is appended at the end. Rule 6a's block order is stage 4's.
+- No file-level lock: collecting a group moves its members one at a time.
+- `!move_sheet_test` is deleted in stage 4, with its line in `tests/test_command_gating.py`.
+- A stub is a `sheet_moves` row of kind `stub`, not extra columns.
+- Not sent on: a subpuzzle's tab crossing with its solved parent (`sync_minis_side`).
+- A browser offline during a move is sent on only when the tab is next reloaded.
+
 ## Stage 4: the deliberate moves
 
 - "Move sheet into <group>", "Collect this group's sheets", Fold carrying sheets, "Give
@@ -123,6 +138,22 @@ moved to stage 4, where their first reader is.
 - Sheet-edit activity for a group's file, after a mock-up.
 - Done when: design acceptance 3 passes in a files hunt on the test site.
 
+**As built (2026-12-25).** Plan: `2026-12-25-sheet-engine-stage-4-deliberate-moves.md`; its
+"Decisions made here" list is the builder's calls. What stage 5 inherits:
+
+- `ensure_group_file` only ever uses the file the target's tab is in. A NEW file for a group
+  (rule 1's "own thing" for a target that is a tab somewhere else) is not built.
+- `puzzles.sheet_moved_once` is set by every deliberate move; nothing reads it yet.
+- Reconcile has three per-puzzle checks (tab, own file, group's file) and a folder check per
+  group's file. Folding them into one pass over `sheet_files` is still not done.
+- A group's file that every tab has left and no group names loses its `sheet_files` row and
+  stays in Drive (reconcile lists it as a stray file). Nothing deletes it.
+- Not built: a dashboard control or command to move a tab into the HUNT's spreadsheet (the
+  temporary `!move_sheet_test hunt` went with the command). Nothing in the design asks for one.
+- The Fold dialog's sheets notice and its tick box were not in the approved mock-up.
+- Sheet-edit activity for a group's file is the "edited … ago" text beside the Group file
+  link, as in the mock-up; there is no per-group sparkline.
+
 ## Stage 5: the `groups` defaults
 
 - The mode value `groups`, accepted wherever a mode is validated.
@@ -130,6 +161,19 @@ moved to stage 4, where their first reader is.
   table in the design.
 - Done when: a `groups` hunt on the test site follows the 13 December worked examples,
   including the Shell Game cluster in the Ditto Hunt.
+
+**As built (2026-12-25).** Plan: `2026-12-25-sheet-engine-stage-5-groups-defaults.md`; its
+"Decisions made here" list is the builder's calls. What stage 6 inherits:
+
+- `groups` is accepted by `create_hunt`, both create routes, `!hunt ..., groups` and
+  `!setup_server ..., groups`. The forms still offer two modes, and `set_sheet_mode` still
+  refuses a hunt that has puzzles.
+- Nobody is asked rule 1's choice when a group is formed: the file follows where the target's
+  tab is. The offer of a file of its own comes after an extract, by command and in the dialog.
+- "The sheet follows the channel" is hooked where a feeds tag moves the channel. A bulk change
+  of a whole group's tags (a group converted to a capstone flips its feeders to informs) sends
+  no sheet back.
+- In a files or tabs hunt a deleted group's file stays, with its kept puzzles' tabs in it.
 
 ## Stage 6: the mode choice
 
@@ -140,6 +184,49 @@ moved to stage 4, where their first reader is.
 - The solved-spreadsheet option can be turned on only while the mode is `tabs`.
 - User guide and `docs/commands.md`.
 - Done when: design acceptance 7 passes.
+
+**As built (2026-12-25), without a separate task plan** (the list above was the plan):
+
+- The three-way choice is one `SheetModeSelect` on the create form, the team-server setup
+  page and the Manage view; `!hunt` and `!setup_server` take a trailing `, groups`.
+- The mid-hunt switch is `PuzzleService._set_mode_in_place`. One thing differs from the
+  design's wording: when a hunt gets its first folder, its own spreadsheet and its solved
+  spreadsheet are MOVED INTO the folder (their links do not change), so that "a hunt with a
+  folder has everything in it" stays true. The design had them shared separately instead.
+- An empty hunt is still tidied on a switch between tabs and a folder mode, as before.
+- `delete_hunt` and Drive sharing go by whether the hunt has a folder, not by its mode.
+- A group whose target is a tab of the hunt's spreadsheet (possible after a switch) still
+  cannot have a file: the design's "a new file, with the offer to move the target's tab" is
+  not built. `!collect_sheets` and the dialog say so.
+- Not done: regenerating the guide's screenshots; reconcile as one pass over `sheet_files`.
+
+**After the review and the user's rulings (2026-12-25):** ten review findings, all fixed
+(390ea89d, 83c333bf). A puzzle stays in a group's file while it still has any tag into a
+group of that file; converting a group's target back to a puzzle is treated as deleting the
+group. **New, not in the design:** `hunts.shared_unassigned_sheet` (migration 091, on by
+default): in a groups hunt a puzzle with no group is a tab in the hunt's Reference
+spreadsheet, not a file of its own. This reverses the 13 December ruling against a shared
+Unassigned file (rule 3), at the user's request, as a per-hunt setting.
+
+**Further rulings (user, 2026-12-25), all built:** promoting a puzzle leaves its tab where
+it is (a tab of the Reference spreadsheet is not moved out; a file of its own is an offer);
+target puzzles are kept at the far left of a shared file; a new target's sheet can be made
+in another group's spreadsheet (`sheet=`, default its own) while its category stays its own;
+a plain group gets a file with a notes tab (migration 092); reconcile and a fold place
+channels in one request per category.
+
+**Gaps closed 2026-12-25:** a tab promoted in the hunt's own spreadsheet moves to sit with
+the targets; a fold placing channels singly waits for the cache between moves; a group's file
+made for a move that fails is taken back; the worker reads a solve row again under the lock;
+the unassigned setting is on the create form; reconcile reports overdue sheet moves.
+**Still open, on purpose:** reconcile's sheet checks are still per puzzle, by the kind of file
+its tab is in, not one pass over `sheet_files` (the checks would be the same, and reading every
+own file's tabs costs a Sheets read per puzzle); the unassigned setting is not on the
+team-server setup page (that page passes no per-hunt options through, the voice setting
+included); the other deferred findings of the stage 0 and stage 3 reviews (a restart between
+closing a row and its follow-ups; a failed in-place solve write schedules no move; an answer
+added to a solved puzzle does not restart the wait; the puzzle lock is held through a Sheets
+backoff; `sheet_moves.created_at` is server-local time).
 
 Making `groups` the default for new hunts is not in this roadmap. It is a separate decision
 after a real hunt has run on it.

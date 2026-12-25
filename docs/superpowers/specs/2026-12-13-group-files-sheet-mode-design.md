@@ -90,6 +90,11 @@ Its tab is created there and doesn't move on its own.
 
 ### 3. A puzzle with no group has a file of its own, and moves once on its first feed
 
+> **Changed 2026-12-25 (user):** where an ungrouped puzzle lives is now a hunt setting,
+> and the default is the other way round: its sheet is a tab in the hunt's Reference
+> spreadsheet, with the other ungrouped puzzles. "A file of its own" below is the setting
+> turned off. The rest of the rule stands: it moves once, on its first move onto a target.
+
 A puzzle with no group is **its own file**, the way every puzzle is in files mode today
 (user, 2026-12-13). There is no shared Unassigned file. Its **first feed** (a feeds tag onto a
 target puzzle) moves its sheet, automatically and once, into that target's file as a tab.

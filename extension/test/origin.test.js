@@ -18,6 +18,8 @@ describe("origin helpers", () => {
     expect(wsUrl("https://x.com", "a+b/c=d&e")).toBe("wss://x.com/api/ws/activity?ticket=a%2Bb%2Fc%3Dd%26e");
     expect(bySheetPath({ spreadsheetId: "a b", gid: 0 })).toBe("/api/puzzles/by-sheet?spreadsheet=a%20b&gid=0&hunt_sheets=1");
     expect(bySheetPath({ spreadsheetId: "s", gid: null })).toBe("/api/puzzles/by-sheet?spreadsheet=s&hunt_sheets=1");
+    expect(bySheetPath({ spreadsheetId: "s", gid: 4 }, { moved: true })).toBe("/api/puzzles/by-sheet?spreadsheet=s&gid=4&hunt_sheets=1&moved=1");
+    expect(bySheetPath({ spreadsheetId: "s", gid: 4 }, {})).toBe("/api/puzzles/by-sheet?spreadsheet=s&gid=4&hunt_sheets=1");
     expect(messagesPath("123")).toBe("/api/channels/123/messages?limit=50");
   });
   it("allows only https avatars", () => {

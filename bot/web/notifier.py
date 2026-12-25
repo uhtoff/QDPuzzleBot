@@ -32,6 +32,23 @@ class WebNotifier(Notifier):
         except Exception:
             logger.exception("WebNotifier.board_changed: failed to publish board event")
 
+    async def sheet_moved(self, hunt, puzzle_ids) -> None:
+        """These puzzles' sheets have a new address: the chat extension looks
+        their open tabs up again (/api/puzzles/by-sheet answers the old address
+        with the new one). Gated like "board": whoever may see the hunt."""
+        if hunt is None or not puzzle_ids:
+            return
+        try:
+            guilds_map = await data.get_guilds_map()
+            guild_snowflake = guilds_map.get(hunt.guild_id, {}).get("guild_snowflake")
+            events.publish({
+                "type": "sheet_moved", "uid": hunt.uid,
+                "guild_id": int(guild_snowflake) if guild_snowflake else None,
+                "puzzles": [int(p) for p in puzzle_ids],
+            })
+        except Exception:
+            logger.exception("WebNotifier.sheet_moved: failed to publish")
+
     async def welcome(self, guild=None, hunt=None, tag_group=None, puzzle=None, channel=None) -> None:
         return None
 

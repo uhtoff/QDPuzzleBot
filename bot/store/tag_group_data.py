@@ -53,6 +53,11 @@ class TagGroupData:
     # generic commit (like hunts' canvas_enabled), so a stale group can't revert it.
     expected_feeding_answers: Optional[int] = None
     expected_feeding_answers_confirmed: bool = True
+    # The spreadsheet that is this group's file (migration 090); "" for none.
+    # Several groups may name the same one. Written only by
+    # TagGroupJsonDb.set_file, never by the generic commit, so a stale group
+    # saved whole can't clear it.
+    google_sheet_id: str = ""
 
     @property
     def has_target(self) -> bool:
@@ -74,6 +79,8 @@ class TagGroupData:
                     values[attr] = None
             elif attr == "expected_feeding_answers_confirmed":
                 values[attr] = bool(tag_group_data.get(attr, True))
+            elif attr == "google_sheet_id":
+                values[attr] = tag_group_data.get(attr) or ""
             else:
                 values[attr] = tag_group_data.get(attr, None)
         # The double asterisk passes the dict as a series of keyword arguments

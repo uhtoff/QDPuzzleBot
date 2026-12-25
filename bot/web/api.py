@@ -365,6 +365,8 @@ async def hunt_detail(uid):
     rollups = await data.get_rollups_by_tag_group(hunt["id"])
     all_groups = await data.get_all_tag_groups(hunt["id"])
     hunt_sheets = await data.get_hunt_sheets(hunt)
+    # Before the board is built: its groups hold these same puzzle dicts.
+    data.attach_group_files(puzzles, all_groups)
     board = data.build_board(puzzles, rollups, all_groups)
     solved = sum(1 for p in puzzles if p["solved"])
     # Archived hunts are read-only even for organisers.
@@ -431,6 +433,10 @@ async def hunt_detail(uid):
             "puzzle_prefix": hunt.get("puzzle_prefix") or "puzzle",
             **data.voice_fields(guild_snowflake, hunt.get("voice_channel_id")),
             "voice_per_puzzle": bool(hunt.get("voice_per_puzzle")),
+            # In a groups hunt: ungrouped puzzles share the hunt's spreadsheet
+            # (the default) or get a file each.
+            "shared_unassigned_sheet": hunt.get("shared_unassigned_sheet") is None
+            or bool(hunt.get("shared_unassigned_sheet")),
             "header_style": hunt.get("header_style") or "full",
             "canvas_enabled": bool(hunt.get("canvas_enabled")),
         },
@@ -453,6 +459,15 @@ async def puzzle_by_sheet():
         return not_found
     gid = request.args.get("gid", type=int)  # non-integer -> None (absent)
     found = await data.find_puzzle_by_sheet(spreadsheet, gid)
+    moved_to = None
+    if found is None and request.args.get("moved") == "1":
+        # Opt-in (extension 1.8+): an address a tab has left is answered with
+        # the puzzle and where its tab is now, so the extension can send the
+        # browser tab on. Tried before the hunt-sheet fallback: an old tab of
+        # the hunt's own spreadsheet would otherwise answer with the general
+        # chat. Older copies omit the flag and get what they always did.
+        found = await data.find_moved_sheet(spreadsheet, gid)
+        moved_to = None if found is None else found["moved_to"]
     if found is None and request.args.get("hunt_sheets") == "1":
         # Opt-in (extension 1.3+): the hunt's own spreadsheet on a tab that is no
         # puzzle's (Reference, Meta Matching) answers with the hunt's general
@@ -470,7 +485,7 @@ async def puzzle_by_sheet():
         await _maybe_schedule_hunt_share(int(user["id"]), hunt)
         return _hunt_chat_reply(hunt, guilds_map.get(hunt["guild_id"], {}).get("guild_snowflake"),
                                 hunt_sheet=True)
-    return await _puzzle_chat_reply(user, found)
+    return await _puzzle_chat_reply(user, found, moved_to=moved_to)
 
 
 @api_bp.route("/puzzles/<int:puzzle_id>/chat")
@@ -483,9 +498,11 @@ async def puzzle_chat(puzzle_id):
     return await _puzzle_chat_reply(user, await data.find_puzzle_by_id(puzzle_id))
 
 
-async def _puzzle_chat_reply(user, found):
+async def _puzzle_chat_reply(user, found, *, moved_to=None):
     """The extension's puzzle-chat reply for a lookup result, or the 404 shared
-    by unknown and hidden puzzles (don't reveal which)."""
+    by unknown and hidden puzzles (don't reveal which). *moved_to*: the address
+    asked for is an old one, and this is the link to the tab's current place
+    (top-level ``moved`` and ``moved_to``)."""
     not_found = (jsonify({"error": "not_found_or_forbidden"}), 404)
     if found is None:
         return not_found
@@ -525,6 +542,7 @@ async def _puzzle_chat_reply(user, found):
             "on_solved_sheet": bool(puzzle["on_solved_sheet"]),
         },
         "bridge_enabled": bool(config.web_bridge_enabled),
+        **({"moved": True, "moved_to": moved_to} if moved_to else {}),
     })
 
 
@@ -1425,9 +1443,10 @@ async def _ws_event_visible(event, user_id, membership, roles_by_guild):
     kind = event.get("type")
     if kind == "activity":
         return await _activity_event_visible(event, user_id, event["guild_id"])
-    if kind in ("board", "markup"):
+    if kind in ("board", "markup", "sheet_moved"):
         # "markup" names a hunt the same way "board" does, plus the media id
         # whose marks changed; whoever may see the hunt may see its ink.
+        # "sheet_moved" names the hunt and the puzzles whose sheets moved.
         return await _board_event_visible(event, membership, roles_by_guild)
     if kind in ("message", "message_edit", "message_delete", "voice", "presence"):
         # Live channels only (archived channels emit no events); the live

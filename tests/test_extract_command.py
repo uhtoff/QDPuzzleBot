@@ -71,3 +71,76 @@ async def test_extract_command_refuses_in_feeder_channel():
 
     cog.service.extract_target_to_category.assert_not_awaited()
     ctx.send.assert_awaited()
+
+
+# --- a file of its own too (13 December rule 1's offer) ------------------------
+
+def _extracted(sharing, confirm=True):
+    meta = TagGroupData(name="Big Top")
+    meta.id = 10
+    meta.target_puzzle_id = 1
+    target = MagicMock(); target.id = 1
+    hunt = MagicMock()
+    cog, ctx = _cog_and_ctx(meta, hunt, puzzle=target)
+    new_cat = MagicMock(); new_cat.name = "Big Top"
+    cog.service.extract_target_to_category = AsyncMock(return_value=new_cat)
+    others = []
+    for name in sharing:
+        g = TagGroupData(name=name)
+        others.append(g)
+    cog.service.groups_sharing_file = MagicMock(return_value=others)
+    cog._confirm_destructive = AsyncMock(return_value=confirm)
+    return cog, ctx, hunt, meta
+
+
+async def test_extract_offers_a_file_of_its_own_when_the_sheet_is_in_a_shared_file():
+    from unittest.mock import patch
+
+    from bot.cogs import puzzles as cog_module
+    cog, ctx, hunt, meta = _extracted(["Plum"])
+    moved = AsyncMock(return_value={"ok": True, "url": "NEWURL", "moved": [1]})
+    with patch.object(cog_module.sheet_ops, "group_own_file", moved):
+        await Puzzles.extract_target_to_category.callback(cog, ctx)
+
+    asked = cog._confirm_destructive.await_args
+    assert "shares with Plum" in asked.args[1] and "its link changes" in asked.args[1]
+    moved.assert_awaited_once_with(cog.service, hunt, 10)
+    assert "NEWURL" in ctx.send.await_args.args[0]
+
+
+async def test_declining_the_offer_moves_nothing():
+    from unittest.mock import patch
+
+    from bot.cogs import puzzles as cog_module
+    cog, ctx, *_ = _extracted(["Plum"], confirm=False)
+    with patch.object(cog_module.sheet_ops, "group_own_file", AsyncMock()) as moved:
+        await Puzzles.extract_target_to_category.callback(cog, ctx)
+    moved.assert_not_awaited()
+    assert "stays where it is" in ctx.send.await_args.args[0]
+
+
+async def test_no_offer_when_the_groups_file_is_its_alone_or_it_has_none():
+    from unittest.mock import patch
+
+    from bot.cogs import puzzles as cog_module
+    cog, ctx, *_ = _extracted([])
+    with patch.object(cog_module.sheet_ops, "group_own_file", AsyncMock()) as moved:
+        await Puzzles.extract_target_to_category.callback(cog, ctx)
+    cog._confirm_destructive.assert_not_awaited()
+    moved.assert_not_awaited()
+
+
+async def test_extract_offers_a_file_of_its_own_to_a_target_that_is_a_tab_in_the_hunts_sheet():
+    """Promoted where it was, it stays a tab in the hunt's spreadsheet (user,
+    2026-12-25); a file of its own is this offer."""
+    from unittest.mock import patch
+
+    from bot.cogs import puzzles as cog_module
+    cog, ctx, hunt, meta = _extracted([])
+    cog.service.target_is_a_hunt_tab = MagicMock(return_value=True)
+    moved = AsyncMock(return_value={"ok": True, "url": "NEWURL", "moved": [1]})
+    with patch.object(cog_module.sheet_ops, "group_own_file", moved):
+        await Puzzles.extract_target_to_category.callback(cog, ctx)
+
+    assert "is a tab in the hunt's own spreadsheet" in cog._confirm_destructive.await_args.args[1]
+    moved.assert_awaited_once_with(cog.service, hunt, 10)

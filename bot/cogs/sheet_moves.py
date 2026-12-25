@@ -1,10 +1,12 @@
 """The worker for tab moves that wait (sheet engine stage 0).
 
-Once a minute, work through the sheet_moves rows that are due. Today there is
-one kind: a solved puzzle's tab going to the hunt's solved spreadsheet 15
-minutes after the solve (bot/core/sheet_moves.py; PuzzleService.
-apply_due_solve_move). Later stages add kinds; a kind this version does not
-know is left alone for the version that does.
+Once a minute, work through the sheet_moves rows that are due. Two kinds: a
+solved puzzle's tab going to the hunt's solved spreadsheet 15 minutes after the
+solve (bot/core/sheet_moves.py; PuzzleService.apply_due_solve_move), and a stub
+left where a tab used to be, removed an hour after the move (stage 3;
+PuzzleService.apply_due_stub). A stub row is also due while the move that left
+it has old tabs still to remove: the worker finishes that within a tick. A kind
+this version does not know is left alone for the version that does.
 
 The rows are saved, so a restart loses nothing (every push restarts the bot):
 the first tick after the bot is ready is the start-up run. Each row is worked
@@ -58,12 +60,35 @@ class SheetMoves(commands.Cog):
         rows = await asyncio.to_thread(SheetMovesDb.due, now)
         worked = 0
         for row in rows:
-            if row.get("kind") != sheet_moves.SOLVE:
+            kind = row.get("kind")
+            if kind not in (sheet_moves.SOLVE, sheet_moves.STUB):
                 continue
             worked += 1
             try:
+                if kind == sheet_moves.STUB:
+                    # A stub outlives its puzzle (puzzle_id is then None; the
+                    # rows of deleted puzzles share that one lock).
+                    async with puzzle_lock(row["puzzle_id"]):
+                        # Read again under the lock: the move that wrote the
+                        # row may have been finishing it while we waited.
+                        fresh = await asyncio.to_thread(SheetMovesDb.get, row["id"])
+                        if (fresh is not None and fresh.get("done_at") is None
+                                and fresh.get("cancelled_at") is None):
+                            await service.apply_due_stub(fresh, now)
+                    continue
+                if row.get("puzzle_id") is None:
+                    # Its puzzle was deleted: there is no tab to move.
+                    await asyncio.to_thread(SheetMovesDb.mark_cancelled, row["id"], now)
+                    continue
+                moved = None
                 async with puzzle_lock(row["puzzle_id"]):
-                    moved = await service.apply_due_solve_move(row, now)
+                    # Read again under the lock, as a stub row is: an unsolve
+                    # may have cancelled this row while we waited for it, and a
+                    # solve since then has a row of its own with its own wait.
+                    fresh = await asyncio.to_thread(SheetMovesDb.get, row["id"])
+                    if (fresh is not None and fresh.get("done_at") is None
+                            and fresh.get("cancelled_at") is None):
+                        moved = await service.apply_due_solve_move(fresh, now)
                 if moved is not None:
                     await service.after_solve_move(moved)
             except Exception:

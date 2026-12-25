@@ -13,10 +13,12 @@ describe("friendlyError sheet-mode slugs", () => {
     expect(friendlyError({ error: "sheet_mode_locked" }, 409)).toBe(
       "This hunt already has puzzles or groups, so its sheet mode can't be changed.",
     );
+    // Reworded with the third mode (sheet engine stage 6): a groups hunt is
+    // refused a solved spreadsheet too, and there are three modes to name.
     expect(friendlyError({ error: "files_mode_no_solved_sheet" }, 409)).toBe(
-      "Hunts with one spreadsheet per puzzle don't use a solved spreadsheet.",
+      "A solved spreadsheet can only be turned on while the hunt's sheet mode is tabs.",
     );
-    expect(friendlyError({ error: "bad_sheet_mode" }, 400)).toMatch(/tabs or files/);
+    expect(friendlyError({ error: "bad_sheet_mode" }, 400)).toMatch(/tabs, files or groups/);
     expect(friendlyError({ error: "sheet_mode_failed" }, 502)).toMatch(/sheet mode/);
   });
 

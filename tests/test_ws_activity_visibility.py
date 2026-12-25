@@ -172,6 +172,19 @@ class TestWsEventVisible:
         with patch("bot.web.api._board_event_visible", AsyncMock(return_value=False)):
             assert await api._ws_event_visible(ev, 1, {42}, {}) is False
 
+    async def test_sheet_moved_event_uses_the_hunt_gate(self):
+        from bot.web import api
+        ev = {"type": "sheet_moved", "uid": "HUNT1", "guild_id": 42, "puzzles": [1, 2]}
+        with patch("bot.web.api._board_event_visible", AsyncMock(return_value=True)) as gate:
+            assert await api._ws_event_visible(ev, 1, {42}, {}) is True
+        gate.assert_awaited_once_with(ev, {42}, {})
+
+    async def test_sheet_moved_event_hidden_when_the_hunt_gate_refuses(self):
+        from bot.web import api
+        ev = {"type": "sheet_moved", "uid": "HUNT1", "guild_id": 42, "puzzles": [1, 2]}
+        with patch("bot.web.api._board_event_visible", AsyncMock(return_value=False)):
+            assert await api._ws_event_visible(ev, 1, {42}, {}) is False
+
     async def test_an_unknown_type_is_never_sent(self):
         from bot.web import api
         with patch("bot.web.api._board_event_visible", AsyncMock(return_value=True)), \

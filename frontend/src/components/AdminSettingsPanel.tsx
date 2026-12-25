@@ -31,7 +31,8 @@ import { TeamArchiveModal } from "./TeamArchiveModal";
 import { useArchiveHunt, useCompleteHunt, useCreateSolvedSheet, useDeleteHunt, useSetSheetMode, useUpdateHuntSettings, useVoiceCleanup, type HuntSettingsPatch } from "../api";
 import { UTC_OFFSET_OPTIONS, browserOffsetMinutes, localToTs, tsToLocal } from "../util";
 import { EndTimeInput, endTimeError } from "./EndTimeInput";
-import { canSwitchSheetMode } from "../lib/sheetMode";
+import { canHaveSolvedSheet, sheetModeLabel, type SheetMode } from "../lib/sheetMode";
+import { SheetModeSelect } from "./SheetModeSelect";
 
 interface AdminSettingsPanelProps {
   uid: string;
@@ -48,10 +49,10 @@ interface AdminSettingsPanelProps {
   isTeamHunt: boolean;
   multiTeam: { name: string; completed: boolean; archived: boolean; team: string | null } | null;
   hasSolvedSheet: boolean;
-  sheetMode: "tabs" | "files";
+  sheetMode: SheetMode;
+  /** A groups hunt: ungrouped puzzles share the hunt's Reference spreadsheet. */
+  sharedUnassignedSheet: boolean;
   puzzleCount: number;
-  /** The hunt's real groups (not the Unassigned / Feeds Nothing buckets). */
-  groupCount: number;
   voicePerPuzzle: boolean;
   headerStyle: "full" | "compact";
   /** Organiser-level controls placed inside this panel's sections. */
@@ -115,8 +116,8 @@ export function AdminSettingsPanel({
   multiTeam,
   hasSolvedSheet,
   sheetMode,
+  sharedUnassignedSheet,
   puzzleCount,
-  groupCount,
   voicePerPuzzle,
   headerStyle,
   canvasControl,
@@ -124,7 +125,6 @@ export function AdminSettingsPanel({
   teamRole,
 }: AdminSettingsPanelProps) {
   const navigate = useNavigate();
-  const sheetModeSwitchable = canSwitchSheetMode(puzzleCount, groupCount);
   const [archiveConfirmOpen, setArchiveConfirmOpen] = useState(false);
   const [completeConfirmOpen, setCompleteConfirmOpen] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
@@ -296,17 +296,36 @@ export function AdminSettingsPanel({
     });
   }, [sheetMut]);
 
-  const handleToggleSheetMode = useCallback(() => {
-    const next = sheetMode === "files" ? "tabs" : "files";
+  const handleSheetMode = useCallback((next: SheetMode) => {
+    if (next === sheetMode) return;
     modeMut.mutate(next, {
       onSuccess: () => {
-        notifications.show({ message: `Sheet mode is now "${next}".`, color: "green" });
+        notifications.show({
+          message: `New sheets now follow "${sheetModeLabel(next)}". Sheets that already exist stay where they are.`,
+          color: "green",
+        });
       },
       onError: (e) => {
         notifications.show({ message: (e as Error).message, color: "red" });
       },
     });
   }, [sheetMode, modeMut]);
+
+  const handleSharedUnassigned = useCallback((shared: boolean) => {
+    settingsMut.mutate({ shared_unassigned_sheet: shared }, {
+      onSuccess: () => {
+        notifications.show({
+          message: shared
+            ? "New puzzles with no group are now tabs in the Reference spreadsheet. Sheets that already exist stay where they are."
+            : "New puzzles with no group now get a spreadsheet each. Sheets that already exist stay where they are.",
+          color: "green",
+        });
+      },
+      onError: (e) => {
+        notifications.show({ message: (e as Error).message, color: "red" });
+      },
+    });
+  }, [settingsMut]);
 
   const handleVoiceCleanup = useCallback(() => {
     setVoiceCleanupOpen(false);
@@ -470,29 +489,26 @@ export function AdminSettingsPanel({
 
         <ManageItem
           title="Sheets"
-          description={
-            sheetModeSwitchable
-              ? "Can be changed until the first puzzle or group is added."
-              : "Fixed once the hunt has puzzles or groups."
-          }
+          description="Where new sheets go. It can be changed at any time: sheets that already exist stay where they are, with the same links."
         >
-          <Group>
-            <Badge color={sheetMode === "files" ? "blue" : "gray"} size="sm">
-              {sheetMode === "files" ? "One spreadsheet per puzzle" : "Tabs in one spreadsheet"}
-            </Badge>
-            {sheetModeSwitchable && (
-              <Button
-                size="xs"
-                variant="light"
-                onClick={handleToggleSheetMode}
-                loading={modeMut.isPending}
-              >
-                {sheetMode === "files" ? "Use tabs instead" : "Use one spreadsheet per puzzle"}
-              </Button>
-            )}
-          </Group>
+          <SheetModeSelect
+            label="New sheets"
+            value={sheetMode}
+            onChange={handleSheetMode}
+            disabled={modeMut.isPending}
+          />
 
-          {sheetMode === "tabs" && !hasSolvedSheet && (
+          {sheetMode === "groups" && (
+            <Switch
+              label="Puzzles with no group share the Reference spreadsheet"
+              description="On: a puzzle made outside any group is a tab in the hunt's Reference spreadsheet. Off: it gets a spreadsheet of its own. Either way its sheet moves into a group's file the first time it is moved onto one."
+              checked={sharedUnassignedSheet}
+              onChange={(e) => handleSharedUnassigned(e.currentTarget.checked)}
+              disabled={settingsMut.isPending}
+            />
+          )}
+
+          {canHaveSolvedSheet(sheetMode) && !hasSolvedSheet && (
             <Group>
               <Button
                 size="xs"
@@ -506,8 +522,11 @@ export function AdminSettingsPanel({
             </Group>
           )}
 
-          {sheetMode === "tabs" && hasSolvedSheet && (
-            <Text size="sm" c="green">✓ Solved puzzles sheet already created.</Text>
+          {hasSolvedSheet && (
+            <Text size="sm" c="green">
+              ✓ Solved puzzles sheet already created.
+              {!canHaveSolvedSheet(sheetMode) && " Tabs of the hunt's own spreadsheet still go to it when solved."}
+            </Text>
           )}
         </ManageItem>
 

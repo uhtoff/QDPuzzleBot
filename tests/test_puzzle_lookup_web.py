@@ -303,3 +303,85 @@ async def test_the_lookup_says_how_to_match_this_puzzles_tab(hunt_mode, sheet_id
         stop_patches(patches)
     assert resp.status_code == 200
     assert body["puzzle"]["sheet_mode"] == expected
+
+
+# --- an old address (sheet engine stage 3): opt-in with moved=1 -----------------
+
+NEW_URL = "https://docs.google.com/spreadsheets/d/NEWFILE/edit#gid=1011"
+
+
+@asynccontextmanager
+async def _moved_client(*, moved=(PUZZLE, HUNT), visible=True, hunts=()):
+    """Nothing lives at the address asked for; find_moved_sheet knows where it went."""
+    async with _client(found=None, visible=visible) as c:
+        answer = None if moved is None else {"puzzle": moved[0], "hunt": moved[1],
+                                             "moved_to": NEW_URL}
+        patches = [
+            patch("bot.web.api.data.find_moved_sheet", AsyncMock(return_value=answer)),
+            patch("bot.web.api.data.find_hunts_by_sheet", AsyncMock(return_value=list(hunts))),
+        ]
+        c.moved_lookup = patches[0].start()
+        c.hunt_lookup = patches[1].start()
+        try:
+            yield c
+        finally:
+            stop_patches(patches)
+
+
+@pytest.mark.asyncio
+async def test_an_old_address_is_answered_with_the_puzzle_and_where_it_went():
+    async with _moved_client() as c:
+        resp = await c.get("/api/puzzles/by-sheet?spreadsheet=OLD&gid=11&moved=1")
+        body = await resp.get_json()
+        assert resp.status_code == 200
+        assert body["moved"] is True
+        assert body["moved_to"] == NEW_URL
+        assert body["puzzle"]["id"] == 9
+        c.moved_lookup.assert_awaited_once_with("OLD", 11)
+
+
+@pytest.mark.asyncio
+async def test_no_moved_flag_keeps_the_old_reply():
+    async with _moved_client() as c:
+        resp = await c.get("/api/puzzles/by-sheet?spreadsheet=OLD&gid=11")
+        assert resp.status_code == 404
+        c.moved_lookup.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_puzzle_found_where_it_is_carries_no_moved_keys():
+    async with _client() as c:
+        with patch("bot.web.api.data.find_moved_sheet", AsyncMock()) as moved_lookup:
+            body = await (await c.get(
+                "/api/puzzles/by-sheet?spreadsheet=LIVE&gid=123&moved=1")).get_json()
+        assert "moved" not in body and "moved_to" not in body
+        moved_lookup.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_moved_reply_is_hidden_from_someone_who_cannot_see_the_hunt():
+    async with _moved_client(visible=False) as c:
+        resp = await c.get("/api/puzzles/by-sheet?spreadsheet=OLD&gid=11&moved=1")
+        assert resp.status_code == 404
+        assert "moved_to" not in (await resp.get_json())
+
+
+@pytest.mark.asyncio
+async def test_an_old_tab_of_the_hunts_spreadsheet_is_sent_on_not_given_the_hunt_chat():
+    """The moved answer is tried before the hunt-sheet fallback: the old gid is
+    in the hunt's own spreadsheet, which would otherwise answer 'general'."""
+    async with _moved_client(hunts=(HUNT_ROW,)) as c:
+        body = await (await c.get(
+            "/api/puzzles/by-sheet?spreadsheet=LIVE&gid=11&moved=1&hunt_sheets=1")).get_json()
+        assert body["moved"] is True
+        assert body["puzzle"]["id"] == 9
+        c.hunt_lookup.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_with_nothing_moved_the_hunt_sheet_fallback_still_answers():
+    async with _moved_client(moved=None, hunts=(HUNT_ROW,)) as c:
+        body = await (await c.get(
+            "/api/puzzles/by-sheet?spreadsheet=LIVE&gid=11&moved=1&hunt_sheets=1")).get_json()
+        assert body["puzzle"]["hunt_chat"] is True
+        assert "moved" not in body

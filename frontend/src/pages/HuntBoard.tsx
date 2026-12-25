@@ -682,8 +682,8 @@ export default function HuntBoard() {
                   hasSolvedSheet={!!data.hunt.solved_sheet_url}
                   sheetMode={data.hunt.sheet_mode}
                   puzzleCount={data.summary.total}
-                  groupCount={data.board.filter(isRealGroup).length}
                   voicePerPuzzle={data.hunt.voice_per_puzzle}
+                  sharedUnassignedSheet={data.hunt.shared_unassigned_sheet !== false}
                   headerStyle={data.hunt.header_style}
                   canvasControl={canvasControl}
                   maintenance={maintenance}

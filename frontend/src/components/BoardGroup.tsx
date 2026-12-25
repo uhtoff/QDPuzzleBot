@@ -48,6 +48,7 @@ import { trackInToast } from "../lib/progressToast";
 import { extensionSupports, openRound } from "../lib/extension";
 import { ownSheetUrls } from "../lib/sheetMode";
 import { groupTarget } from "../lib/groupTarget";
+import { GroupFileLink } from "./GroupFile";
 import { greyedAnswerIds, isRealGroup } from "../lib/placements";
 import { latestActivity } from "../lib/sparkline";
 import type { PuzzleSort } from "../lib/puzzleSort";
@@ -451,6 +452,7 @@ export const BoardGroup = memo(function BoardGroup({
             <IconRefresh size={16} />
           </ActionIcon>
         )}
+        <GroupFileLink group={group} />
         {/* Extension: open every puzzle sheet of this round as a named tab group */}
         {extensionSupports("openRound") && ownSheetUrls(group.puzzles, detail.hunt).length > 0 && (
           <ActionIcon

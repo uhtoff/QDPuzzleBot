@@ -38,3 +38,53 @@ def evidence_target_refusal(source: PuzzleData | None,
     if source is not None and source.mini_of == target.id:
         return "mini_clue_on_parent"
     return None
+
+
+# Why a sheet was not moved (PuzzleService.move_block, ensure_group_file and the
+# moves built on them: bot/core/sheet_ops.py).
+SHEET_MOVE_REFUSALS = {
+    "mini": "A subpuzzle's sheet moves with its parent's. Use the parent puzzle.",
+    "solved": "A solved puzzle's sheet stays where it is. (Collecting a group takes "
+              "its solved puzzles too.)",
+    "on_solved_sheet": "Its tab is on the solved spreadsheet, so it can't be moved.",
+    "no_sheet": "This puzzle has no sheet to move.",
+    "no_folder": "This hunt has no Drive folder, so a puzzle can't have a file of its own.",
+    "already_there": "Its sheet is already there.",
+    "sheets_error": "Google Sheets failed part-way. Nothing has changed; try again.",
+    "not_saved": "The move could not be saved. Nothing has changed; try again.",
+    "no_group": "That group has gone.",
+    "no_puzzle": "That puzzle has gone.",
+    "group_no_target": "That group has no target puzzle, so it can't have a file.",
+    "target_not_in_a_file": (
+        "That group's target puzzle is a tab in the hunt's spreadsheet, not a file, "
+        "so the group can't have a file."),
+    "no_group_file": "That group has no file.",
+    "bad_sheet_group": "That group isn't in this hunt.",
+    "group_target": (
+        "This puzzle is its group's target: the group's file is the one it is in, "
+        "so it stays there."),
+    "already_own": "That group's file is already its own.",
+    "not_needed": "Nothing needed moving.",
+    "error": "Something went wrong. Nothing has changed for it; try again.",
+}
+
+
+def sheet_move_refusal(reason: str) -> str:
+    """The sentence for a sheet-move refusal code."""
+    return SHEET_MOVE_REFUSALS.get(reason, f"Not moved ({reason}).")
+
+
+def fold_sheets_summary(result: dict) -> str:
+    """What is said once a fold has carried sheets into the destination
+    group's file (bot/core/sheet_ops.fold_sheets)."""
+    if not result.get("ok"):
+        return f":x: The sheets were not moved. {sheet_move_refusal(result['reason'])}"
+    n = len(result["moved"])
+    lines = []
+    if n:
+        lines.append(f":card_index_dividers: Moved {n} sheet{'s' if n != 1 else ''} into "
+                     f"**{result['group']}**'s file ({'their links have' if n != 1 else 'its link has'} "
+                     f"changed): {result['file_url']}")
+    lines.extend(f":warning: **{f['name']}**'s sheet was not moved. "
+                 f"{sheet_move_refusal(f['reason'])}" for f in result["failed"])
+    return "\n".join(lines)

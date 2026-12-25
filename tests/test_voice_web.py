@@ -303,3 +303,26 @@ async def test_ws_voice_event_follows_channel_visibility():
             second = await asyncio.wait_for(ws.receive_json(), 2)
     assert first["channel_id"] == "111" and first["voice_count"] == 2
     assert second["channel_id"] == "333" and second["hunt_uid"] == "U1"
+
+
+# --- shared_unassigned_sheet: the same narrow-setter shape (migration 091) -----
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("value", [True, False])
+async def test_settings_accepts_shared_unassigned_sheet(web, value):
+    resp = await web.client.patch("/api/hunts/U1/settings",
+                                  json={"shared_unassigned_sheet": value})
+    assert resp.status_code == 200
+    web.hdb.set_shared_unassigned_sheet.assert_called_once_with(10, value)
+    assert web.hunt.shared_unassigned_sheet is value
+    for call in web.cog.service.update_hunt_settings.await_args_list:
+        assert "shared_unassigned_sheet" not in call.kwargs
+
+
+@pytest.mark.asyncio
+async def test_settings_rejects_a_non_boolean_shared_unassigned_sheet(web):
+    resp = await web.client.patch("/api/hunts/U1/settings",
+                                  json={"shared_unassigned_sheet": "yes"})
+    assert resp.status_code == 400
+    assert (await resp.get_json()) == {"error": "bad_value", "field": "shared_unassigned_sheet"}
+    web.hdb.set_shared_unassigned_sheet.assert_not_called()

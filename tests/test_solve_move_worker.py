@@ -315,6 +315,11 @@ def _worker(rows, *, apply=None, puzzles_cog=True):
         SimpleNamespace(service=service) if name == "Puzzles" and puzzles_cog else None)
     db = MagicMock()
     db.due.return_value = rows
+    # The worker reads each row again once it holds the puzzle's lock (as the
+    # store would return it: still pending unless a test says otherwise).
+    by_id = {row["id"]: {**row, "done_at": None, "cancelled_at": None} for row in rows}
+    db.get.side_effect = lambda move_id: by_id.get(move_id)
+    db.rows = by_id
     return SheetMoves(bot), service, db, seen
 
 
@@ -367,7 +372,7 @@ async def test_no_follow_up_when_nothing_moved():
 
 
 async def test_an_unknown_kind_is_left_alone():
-    cog, service, db, seen = _worker(_rows(1, kind="stub"))
+    cog, service, db, seen = _worker(_rows(1, kind="a_later_kind"))
     with patch("bot.cogs.sheet_moves.SheetMovesDb", db):
         assert await cog.run_once(NOW) == 0
 
@@ -406,3 +411,25 @@ def test_the_file_is_a_loadable_extension():
 
     import bot.cogs.sheet_moves as module
     assert inspect.iscoroutinefunction(module.setup)
+
+
+async def test_a_solve_row_cancelled_while_the_worker_waited_is_not_worked():
+    """Review of stage 0, fixed 2026-12-25: the due list is read BEFORE the lock
+    is taken. An unsolve (which cancels the row) and a new solve (a new row,
+    with its own wait) in between must not have the tab carried across early."""
+    cog, service, db, seen = _worker(_rows(1, 2))
+    db.rows[70]["cancelled_at"] = NOW                     # row of puzzle 1: cancelled since
+    with patch("bot.cogs.sheet_moves.SheetMovesDb", db):
+        await cog.run_once(NOW)
+
+    assert seen["apply"] == [(2, True)]
+    assert seen["after"] == [(2, False)]
+
+
+async def test_a_solve_row_that_has_gone_is_not_worked():
+    cog, service, db, seen = _worker(_rows(1))
+    db.rows.clear()
+    with patch("bot.cogs.sheet_moves.SheetMovesDb", db):
+        await cog.run_once(NOW)
+    service.apply_due_solve_move.assert_not_awaited()
+    service.after_solve_move.assert_not_awaited()
