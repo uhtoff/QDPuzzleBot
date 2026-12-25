@@ -157,3 +157,75 @@ async def fold_sheets(service, hunt, meta_id, destination_id, *, move_placed=Fal
     if out["moved"]:
         await _board(service, hunt)
     return out
+
+
+# --- The `groups` defaults (sheet engine stage 5) --------------------------------
+#
+# The moves a `groups` hunt makes by itself. PuzzleService schedules these as
+# background tasks (never under a puzzle lock); each decides again from the
+# puzzle as it is once the locks are held, so a late or repeated run is harmless.
+# None of them raises.
+
+async def follow_channel(service, hunt, puzzle_id, group_id) -> dict:
+    """13 December rule 3: a puzzle's channel has followed a feeds tag into a
+    group's category, so its sheet follows into the group's file, once."""
+    try:
+        group, ensured = await _group_with_file(service, hunt, group_id)
+        if not ensured["ok"]:
+            return ensured
+        _, result = await _move_one(
+            service, hunt, puzzle_id,
+            lambda puzzle: service.follow_first_feed(hunt, puzzle, group))
+        return result
+    except Exception:
+        logger.exception("sheet of puzzle %s did not follow its channel into group %s",
+                         puzzle_id, group_id)
+        return _refuse("error")
+
+
+async def return_to_own_file(service, hunt, puzzle_id) -> dict:
+    """13 December rule 9: a puzzle's last feed tag has gone, so its sheet
+    goes back to a file of its own."""
+    try:
+        _, result = await _move_one(
+            service, hunt, puzzle_id,
+            lambda puzzle: service.return_sheet_to_own_file(hunt, puzzle))
+        return result
+    except Exception:
+        logger.exception("sheet of puzzle %s did not return to a file of its own", puzzle_id)
+        return _refuse("error")
+
+
+async def after_group_deleted(service, hunt, file_id, puzzle_ids) -> dict:
+    """13 December rule 8: a group has been deleted and its puzzles kept. Each
+    of them that now feeds nothing leaves the group's file for a file of its
+    own, one at a time; then the file itself is retired
+    (PuzzleService.retire_group_file). Returns {"moved": [ids], "file": what
+    became of the file}."""
+    moved = []
+    for puzzle_id in puzzle_ids:
+        result = await return_to_own_file(service, hunt, puzzle_id)
+        if result["ok"]:
+            moved.append(puzzle_id)
+    outcome = await service.retire_group_file(hunt, file_id)
+    await _board(service, hunt)
+    return {"moved": moved, "file": outcome}
+
+
+async def group_own_file(service, hunt, group_id) -> dict:
+    """13 December rule 1's offer, accepted: give a group that shares another
+    group's file a file of its own, by moving its target puzzle's tab into a
+    new one. Returns move_block's result."""
+    group = TagGroupJsonDb.get_by_attr(id=group_id)
+    if group is None or group.hunt_id != hunt.id:
+        return _refuse("no_group")
+    if not group.target_puzzle_id:
+        return _refuse("group_no_target")
+
+    async def move(_target):
+        fresh = TagGroupJsonDb.get_by_attr(id=group_id)
+        if fresh is None:
+            return _refuse("no_group")
+        return await service.give_group_own_file(hunt, fresh)
+    _, result = await _move_one(service, hunt, group.target_puzzle_id, move)
+    return result

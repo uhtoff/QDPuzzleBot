@@ -599,6 +599,32 @@ async def test_create_hunt_files_mode_refuses_solved_sheet():
 
 
 @pytest.mark.asyncio
+async def test_create_hunt_groups_mode_gets_a_folder_as_a_files_hunt_does():
+    svc, guild = _create_service(), _create_guild()
+    gsheet = _file_cog()
+    with patch("bot.core.puzzle_service.HuntJsonDb") as hdb, \
+         patch.object(svc, "_gsheet_cog", return_value=gsheet):
+        hdb.check_duplicates.return_value = False
+        await svc.create_hunt(guild, name="H", url="https://h/", start_timestamp=0,
+                              sheet_mode="groups")
+    hunt = _committed_hunt(hdb.commit)
+    assert hunt.sheet_mode == "groups"
+    assert hunt.drive_folder_id != "" and hunt.solved_folder_id != ""
+    gsheet.create_hunt_spreadsheet.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_create_hunt_groups_mode_refuses_solved_sheet():
+    svc, guild = _create_service(), _create_guild()
+    with patch("bot.core.puzzle_service.HuntJsonDb") as hdb:
+        hdb.check_duplicates.return_value = False
+        with pytest.raises(RuntimeError, match="files_mode_no_solved_sheet"):
+            await svc.create_hunt(guild, name="H", url="https://h/", start_timestamp=0,
+                                  sheet_mode="groups", create_solved_sheet=True)
+    hdb.commit.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_create_hunt_rejects_bad_sheet_mode():
     svc, guild = _create_service(), _create_guild()
     with patch("bot.core.puzzle_service.HuntJsonDb") as hdb:

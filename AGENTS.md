@@ -376,6 +376,23 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   (`!consolidate_to`, the Fold dialog) carries the folded group's own-file puzzles into the destination's file
   when it has one, never makes a file, and moves already-placed tabs only when asked. Refusal sentences are
   `refusals.SHEET_MOVE_REFUSALS`. `tests/conftest.py` keeps `sheet_ops`' stores off the real database.
+- **A mode is a set of defaults; `groups` is the third** (sheet engine stage 5). The modes are
+  `sheet_location.SHEET_MODES`, and what a mode decides is asked there and nowhere else: `mode_uses_folder`,
+  `new_sheets_get_own_file` (files and groups) and `groups_get_files` (groups only). **Do not write
+  `mode == "groups"` anywhere else**: a third branch beside the other two is the thing this design exists to
+  avoid. In a `groups` hunt three things happen by themselves (13 December rules): a group gets its file when it
+  gains its target (`_group_gained_target`, called at each of the four places a target is set; add it to a
+  fifth); a puzzle's **sheet follows its channel** into its target's file, once (`_schedule_sheet_follow`, from
+  the "move" kind of tag and from a first feed tag that moves the channel; an add-only tag, an informs tag, a
+  target puzzle and a puzzle that has moved before do not move); and it returns to a file of its own when its
+  last feed tag is removed (`_schedule_sheet_return`, from `untag_from`) or its group is deleted keeping its
+  puzzles (`sheet_ops.after_group_deleted`, then `retire_group_file`). These moves need the puzzle's and its
+  subpuzzles' locks, which no tagging edge holds, so they are **scheduled** background runs of `sheet_ops` that
+  decide again from the puzzle once the locks are held: never await one under a puzzle lock. A puzzle made in a
+  group's file is marked as moved once. Rule 1's offer (a file of its own for a group that shares one) is
+  `sheet_ops.group_own_file`, asked after `!extract_target_to_category` and by a tick box in the Extract dialog;
+  it is never automatic. Deleting a group with all its puzzles deletes its file in one call
+  (`_delete_whole_group_file`).
 - **A puzzle and its minis stay together** (user, 2026-12-20), in a tabs hunt as in a files hunt's one
   file. A mini's tab lives in whichever spreadsheet its parent's tab is in. So in a tabs hunt a mini's solve
   or unsolve is written on its tab where it is (`mark_solved_in_place` / `mark_unsolved_in_place`, chosen

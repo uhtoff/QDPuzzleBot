@@ -619,9 +619,14 @@ export function useExtractCategoryPreview(tagGroupId: number | null, enabled: bo
 export function useExtractCategory(uid: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (tagGroupId: number) =>
-      apiSend<{ ok: boolean; category_name: string }>(
-        `/api/tag_groups/${tagGroupId}/extract-category`, "POST",
+    mutationFn: ({ tagGroupId, ownFile = false }: { tagGroupId: number; ownFile?: boolean }) =>
+      apiSend<{
+        ok: boolean;
+        category_name: string;
+        /** Present only when a file of its own was asked for too. */
+        own_file?: { ok: boolean; url?: string | null; error?: string; message?: string };
+      }>(
+        `/api/tag_groups/${tagGroupId}/extract-category`, "POST", ownFile ? { own_file: true } : undefined,
       ),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
   });

@@ -14,7 +14,8 @@ names that stage settles.
 | 2 | Built, on `staging` and pushed (4418d5e5), as described under stage 2 below. No hand test for the same reason; the mixed hunt is covered by `tests/test_mixed_hunt_sheets.py`. |
 | 3 | On staging and pushed (3b015cc4). The fixes from its review (the old place is cleared by the worker, migration 089) are on branch `sheet-engine`, not pushed: waiting on 089's pre-flight. Hand test not run: `docs/hand-tests/2026-12-24-move-a-tab.md`. Extension 1.8.0 is in the tree, not released. |
 | 4 | Built on branch `sheet-engine` (2026-12-25), not merged or pushed: waits with stage 3's fixes on the 089 pre-flight, and 090's. Hand test not run: `docs/hand-tests/2026-12-25-group-files.md`. |
-| 5 to 6 | Not started. |
+| 5 | Built on branch `sheet-engine` (2026-12-25), not merged or pushed. No migration. Hand test not run: `docs/hand-tests/2026-12-25-groups-mode.md`. |
+| 6 | Not started. |
 
 Say group, target puzzle and tag in every plan, never round or meta.
 
@@ -160,6 +161,19 @@ moved to stage 4, where their first reader is.
   table in the design.
 - Done when: a `groups` hunt on the test site follows the 13 December worked examples,
   including the Shell Game cluster in the Ditto Hunt.
+
+**As built (2026-12-25).** Plan: `2026-12-25-sheet-engine-stage-5-groups-defaults.md`; its
+"Decisions made here" list is the builder's calls. What stage 6 inherits:
+
+- `groups` is accepted by `create_hunt`, both create routes, `!hunt ..., groups` and
+  `!setup_server ..., groups`. The forms still offer two modes, and `set_sheet_mode` still
+  refuses a hunt that has puzzles.
+- Nobody is asked rule 1's choice when a group is formed: the file follows where the target's
+  tab is. The offer of a file of its own comes after an extract, by command and in the dialog.
+- "The sheet follows the channel" is hooked where a feeds tag moves the channel. A bulk change
+  of a whole group's tags (a group converted to a capstone flips its feeders to informs) sends
+  no sheet back.
+- In a files or tabs hunt a deleted group's file stays, with its kept puzzles' tabs in it.
 
 ## Stage 6: the mode choice
 

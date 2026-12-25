@@ -44,14 +44,29 @@ export function ExtractCategoryModal({
   const p = preview.data;
   const noSlot = p != null && p.free_category_slots <= 0;
   const blocked = p == null || p.own_category || noSlot;
+  // Its sheet is in a file it shares with other groups: it can have a file of
+  // its own too. Only when asked, because its link changes.
+  const sharing = (group.file_groups ?? []).filter((name) => name !== group.name);
+  const [ownFile, setOwnFile] = useState(false);
 
   // Closes on confirm; a toast follows the move (lib/progressToast).
   function confirm() {
+    const wantFile = ownFile && sharing.length > 0;
     onClose();
     void trackInToast({
       pending: `Moving "${group.name}" into its own category…`,
-      run: () => extract.mutateAsync(group.tag_group_id),
-      done: (data) => ({ message: `Moved "${group.name}" into its own category "${data.category_name}".` }),
+      run: () => extract.mutateAsync({ tagGroupId: group.tag_group_id, ownFile: wantFile }),
+      done: (data) => {
+        const moved = `Moved "${group.name}" into its own category "${data.category_name}".`;
+        if (!data.own_file) return { message: moved };
+        return data.own_file.ok
+          ? { message: `${moved} It has a spreadsheet of its own too.` }
+          : {
+              message: `${moved} Its sheet stays where it is: ${data.own_file.message ?? data.own_file.error}`,
+              color: "yellow" as const,
+              autoClose: 10000,
+            };
+      },
       failed: (reason) => `Couldn't move "${group.name}" into its own category: ${reason}`,
     });
   }
@@ -99,6 +114,14 @@ export function ExtractCategoryModal({
                 <Alert color="red">
                   No category slots are free on this server, so this can't be done right now.
                 </Alert>
+              )}
+              {sharing.length > 0 && (
+                <Checkbox
+                  size="sm"
+                  checked={ownFile}
+                  onChange={(e) => setOwnFile(e.currentTarget.checked)}
+                  label={`Give it a spreadsheet of its own too. Its sheet is in a file it shares with ${sharing.join(", ")}: its target puzzle's tab moves into a new file and its link changes.`}
+                />
               )}
             </>
           )}

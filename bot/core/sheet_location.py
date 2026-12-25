@@ -58,11 +58,33 @@ def spreadsheet_for(obj, live_id: str, solved_id: str) -> str:
 FILE_HUNT, FILE_SOLVED, FILE_OWN, FILE_GROUP = "hunt", "solved", "own", "group"
 
 
+# The sheet modes (hunts.sheet_mode). A mode is only a set of DEFAULTS for what
+# happens next in a hunt; the questions below are the whole of what it decides.
+MODE_TABS, MODE_FILES, MODE_GROUPS = "tabs", "files", "groups"
+SHEET_MODES = (MODE_TABS, MODE_FILES, MODE_GROUPS)
+
+
+def mode_uses_folder(mode) -> bool:
+    """Does a hunt created in *mode* get a Drive folder (and a Solved folder in
+    it) for its spreadsheets? Every mode but tabs."""
+    return mode in (MODE_FILES, MODE_GROUPS)
+
+
 def new_sheets_get_own_file(hunt) -> bool:
     """The mode's default: does a NEW puzzle here get a file of its own (a
-    files hunt), rather than a tab in the hunt's spreadsheet? The one question
-    that is the hunt's to answer."""
-    return hunt is not None and getattr(hunt, "sheet_mode", "tabs") == "files"
+    files or groups hunt), rather than a tab in the hunt's spreadsheet? In
+    either mode a puzzle made in a group that HAS a file is a tab there
+    instead; that is the group's to say, not the mode's."""
+    return hunt is not None and mode_uses_folder(getattr(hunt, "sheet_mode", MODE_TABS))
+
+
+def groups_get_files(hunt) -> bool:
+    """The `groups` mode's defaults, all three of them (13 December rules 1, 3,
+    8 and 9): a group gets a file when it gains its target; a puzzle's sheet
+    follows its channel into its target's file, once; and goes back to a file
+    of its own when its last feed tag is removed or its group is deleted. In
+    the other modes none of these happens unless someone asks."""
+    return hunt is not None and getattr(hunt, "sheet_mode", MODE_TABS) == MODE_GROUPS
 
 
 def in_own_file(hunt, puzzle) -> bool:

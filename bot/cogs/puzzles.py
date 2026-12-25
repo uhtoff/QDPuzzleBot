@@ -947,6 +947,9 @@ class Puzzles(commands.Cog):
         while True:
             if arg.lower().endswith(", files"):
                 arg, sheet_mode = arg[: -len(", files")].rstrip(), "files"
+            elif arg.lower().endswith(", groups"):
+                # One spreadsheet per group (sheet engine stage 5).
+                arg, sheet_mode = arg[: -len(", groups")].rstrip(), "groups"
             elif arg.lower().endswith(", tabs"):
                 arg, sheet_mode = arg[: -len(", tabs")].rstrip(), "tabs"
             elif arg.lower().endswith(", voice"):
@@ -4456,6 +4459,29 @@ class Puzzles(commands.Cog):
         await ctx.send(
             f":white_check_mark: Extracted **{meta.name}** into its own category "
             f"**{new_category.name}**.")
+        # 13 December rule 1: it is its own thing in Discord now. If its sheet
+        # is still in a file it shares with another group, OFFER to give it a
+        # file of its own too. Never automatic: its link would change.
+        sharing = [g.name for g in self.service.groups_sharing_file(hunt, meta)]
+        if not sharing:
+            return None
+        if not await self._confirm_destructive(
+                ctx,
+                f"**{meta.name}**'s sheet is in a spreadsheet it shares with "
+                f"{', '.join(sharing)}. Give **{meta.name}** a spreadsheet of its own too?\n\n"
+                f"Its target puzzle's tab moves into a new file and **its link changes**. "
+                f"The group's other puzzles stay where they are (`!collect_sheets` brings "
+                f"them over).",
+                sheets_deleted=False, confirm_label="Give it its own spreadsheet",
+                title="A spreadsheet of its own?",
+                timeout_msg=":hourglass: No answer: its sheet stays where it is."):
+            return await ctx.send(":information_source: Its sheet stays where it is.")
+        async with ctx.typing():
+            result = await sheet_ops.group_own_file(self.service, hunt, meta.id)
+        if not result["ok"]:
+            return await ctx.send(":x: " + sheet_move_refusal(result["reason"]))
+        return await ctx.send(
+            f":white_check_mark: **{meta.name}** has a spreadsheet of its own: {result['url']}")
 
     @commands.hybrid_command(
         description="Fold this meta back into another category (frees a category slot)")

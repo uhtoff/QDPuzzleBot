@@ -62,6 +62,8 @@ SHEET_MOVE_REFUSALS = {
     "group_target": (
         "This puzzle is its group's target: the group's file is the one it is in, "
         "so it stays there."),
+    "already_own": "That group's file is already its own.",
+    "not_needed": "Nothing needed moving.",
     "error": "Something went wrong. Nothing has changed for it; try again.",
 }
 

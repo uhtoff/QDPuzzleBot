@@ -37,8 +37,8 @@ from bot.core import multi_team, role_gate, template_link, usage, voice
 from bot.core.constants import HEADER_STYLES
 from bot.core.team_name import TeamNameTooLong, clean_team_name
 from bot.core.refusals import MINI_REFUSALS, below_minis_message, evidence_target_refusal
-from bot.core.sheet_location import (additional_sheet_location, hunt_sheet_location,
-                                     spreadsheet_link)
+from bot.core.sheet_location import (SHEET_MODES, additional_sheet_location,
+                                     hunt_sheet_location, mode_uses_folder, spreadsheet_link)
 from bot.store import GuildSettingsDb, HuntJsonDb, HuntInviteDb, HuntAccessLogDb, MultiTeamDb
 from bot.web import team_access
 from bot.utils.urls import page_url_key
@@ -1697,7 +1697,7 @@ async def create_hunt():
     extra = set(body.keys()) - _CREATE_HUNT_REQUIRED - _CREATE_HUNT_OPTIONAL
     if extra:
         return jsonify({"error": "bad_keys", "unknown": sorted(extra)}), 400
-    if body.get("sheet_mode", "files") not in ("tabs", "files"):
+    if body.get("sheet_mode", "files") not in SHEET_MODES:
         return jsonify({"error": "bad_sheet_mode"}), 400
     if "voice_per_puzzle" in body and not isinstance(body["voice_per_puzzle"], bool):
         return jsonify({"error": "bad_value", "field": "voice_per_puzzle"}), 400
@@ -3043,7 +3043,24 @@ async def extract_category(tag_group_id):
 
     await _audit("extract_target_to_category", hunt_uid=ctx["hunt"]["uid"],
                  detail=f"tag_group_id={tag_group_id} category={category.name}")
-    return jsonify({"ok": True, "category_name": category.name})
+    # 13 December rule 1's offer, accepted in the dialog: a file of its own
+    # too, when its sheet is in a file it shares with another group. Its link
+    # changes, so it is only ever done when asked. A refusal does not undo the
+    # category: it comes back beside the success.
+    own_file = None
+    body = await request.get_json(silent=True) or {}
+    if body.get("own_file") is True and cog.service.groups_sharing_file(hunt_obj, meta):
+        from bot.core import sheet_ops
+        from bot.core.refusals import sheet_move_refusal
+
+        result = await sheet_ops.group_own_file(cog.service, hunt_obj, tag_group_id)
+        own_file = ({"ok": True, "url": result.get("url")} if result["ok"] else
+                    {"ok": False, "error": result["reason"],
+                     "message": sheet_move_refusal(result["reason"])})
+    reply = {"ok": True, "category_name": category.name}
+    if own_file is not None:
+        reply["own_file"] = own_file
+    return jsonify(reply)
 
 
 @actions_bp.route("/tag_groups/<int:tag_group_id>/consolidate", methods=["POST"])
@@ -3488,9 +3505,9 @@ async def post_guild_setup(guild_id):
         if not isinstance(body.get(key, False), bool):
             return jsonify({"error": "bad_value", "field": key}), 400
     sheet_mode = body.get("sheet_mode", "files")
-    if sheet_mode not in ("tabs", "files"):
+    if sheet_mode not in SHEET_MODES:
         return jsonify({"error": "bad_sheet_mode"}), 400
-    if sheet_mode == "files" and body.get("create_solved_sheet", False):
+    if mode_uses_folder(sheet_mode) and body.get("create_solved_sheet", False):
         return jsonify({"error": "files_mode_no_solved_sheet"}), 409
     if _bad_team_name(body.get("team_name")):
         return jsonify(_BAD_TEAM_NAME), 400
