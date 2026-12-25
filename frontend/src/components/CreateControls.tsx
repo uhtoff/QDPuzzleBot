@@ -1,8 +1,8 @@
 import { useMemo, useState } from "react";
-import { Button, Group, Modal, Select, Stack } from "@mantine/core";
+import { Button, Group, Menu, Modal, Select, Stack } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { useDisclosure } from "@mantine/hooks";
-import { IconPlus } from "@tabler/icons-react";
+import { IconChevronDown, IconPlus } from "@tabler/icons-react";
 import type { HuntDetail } from "../types";
 import { useCreateMeta, useCreatePuzzle, type MetaType } from "../api";
 import { notifyError } from "../util";
@@ -32,7 +32,15 @@ export function metaTypeLabel(type: string): string {
  */
 export const DEFAULT_CREATE_TYPE: MetaType = "Group";
 
-export function CreateControls({ detail, uid }: { detail: HuntDetail; uid: string }) {
+interface CreateControlsProps {
+  detail: HuntDetail;
+  uid: string;
+  /** Phone width: one "New" button whose menu offers Puzzle and Group, so it fits on
+   *  the view picker's row. */
+  merged?: boolean;
+}
+
+export function CreateControls({ detail, uid, merged = false }: CreateControlsProps) {
   const [puzzleOpen, puzzle] = useDisclosure(false);
   const [metaOpen, meta] = useDisclosure(false);
 
@@ -170,16 +178,31 @@ export function CreateControls({ detail, uid }: { detail: HuntDetail; uid: strin
   return (
     <>
       {channelClash.modal}
-      <Group gap="xs">
-        <Button size="xs" variant="light" leftSection={<IconPlus size={14} />} onClick={puzzle.open}>
-          New puzzle
-        </Button>
-        {canManage && (
-          <Button size="xs" variant="light" color="grape" leftSection={<IconPlus size={14} />} onClick={meta.open}>
-            New Group
+      {merged && canManage ? (
+        <Menu position="bottom-end" withinPortal shadow="md">
+          <Menu.Target>
+            <Button variant="light" leftSection={<IconPlus size={16} />} rightSection={<IconChevronDown size={14} />}>
+              New
+            </Button>
+          </Menu.Target>
+          <Menu.Dropdown>
+            <Menu.Item onClick={puzzle.open}>Puzzle</Menu.Item>
+            <Menu.Item onClick={meta.open}>Group</Menu.Item>
+          </Menu.Dropdown>
+        </Menu>
+      ) : (
+        // Someone who cannot make a group has one thing to make, so no menu for it.
+        <Group gap="xs">
+          <Button size={merged ? "sm" : "xs"} variant="light" leftSection={<IconPlus size={14} />} onClick={puzzle.open}>
+            New puzzle
           </Button>
-        )}
-      </Group>
+          {canManage && (
+            <Button size="xs" variant="light" color="grape" leftSection={<IconPlus size={14} />} onClick={meta.open}>
+              New Group
+            </Button>
+          )}
+        </Group>
+      )}
 
       <Modal opened={puzzleOpen} onClose={puzzle.close} title="New puzzle" centered
 >

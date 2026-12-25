@@ -32,6 +32,12 @@ interface HuntInfoPanelProps {
   canManage: boolean;
   username: string;
   password: string;
+  /** Phone width: the login folds behind a button beside the links, and the clock takes
+   *  a line of its own with `solvedText` at its far end. */
+  compact?: boolean;
+  /** "10/21 solved", shown on the clock's line when compact (the page's progress bar
+   *  is not drawn at that width). */
+  solvedText?: string;
 }
 
 /** A short, locale-aware day and time with no seconds: "Sat 5 Dec, 18:00". */
@@ -176,6 +182,8 @@ export function HuntInfoPanel({
   canManage,
   username,
   password,
+  compact = false,
+  solvedText,
 }: HuntInfoPanelProps) {
   const [revealPassword, setRevealPassword] = useState(false);
   const now = useNow();
@@ -190,9 +198,106 @@ export function HuntInfoPanel({
   const nothingSet = !url && !hasStart && !sheet_url && !solved_sheet_url && !username && !password
     && hunt_sheets.length === 0;
 
-  // One line under the hunt's name. Everything here is read once or reached for
-  // now and then, so it stays out of the board's way: links first, then the
-  // shared login, then the clock.
+  /* The hunt's own working sheets — somewhere to pick at something found in
+          the hunt's alt text before anyone knows which puzzle it belongs to.
+          Mirrors the puzzle drawer's Sheets section, and is the web equivalent
+          of !add_sheet in the hunt's general channel. */
+  const sheetsButton = (hunt_sheets.length > 0 || editable) && (
+    // trapFocus: the list holds links and a text box, and Escape closes a
+    // popover only while the focus is inside it.
+    <Popover position="bottom-start" withArrow shadow="md" width={340} trapFocus>
+      <Popover.Target>
+        <Button
+          variant="subtle"
+          size="compact-sm"
+          fw={400}
+          // Its own padding would otherwise read as a wider gap than the links have.
+          mx={-8}
+          rightSection={<IconChevronDown size={14} />}
+        >
+          Hunt working sheets ({hunt_sheets.length})
+        </Button>
+      </Popover.Target>
+      <Popover.Dropdown>
+        <HuntSheetsList uid={uid} hunt_sheets={hunt_sheets} editable={editable} canManage={canManage} />
+      </Popover.Dropdown>
+    </Popover>
+  );
+
+  const usernameField = username && (
+    <Group gap={2} wrap="nowrap">
+      <Text size="sm" ff="monospace">{username}</Text>
+      <CopyIcon value={username} what="username" />
+    </Group>
+  );
+  const passwordField = password && (
+    <Group gap={2} wrap="nowrap">
+      {revealPassword
+        ? <Text size="sm" ff="monospace" style={{ wordBreak: "break-all" }}>{password}</Text>
+        : <Text size="sm">••••••••</Text>}
+      <ActionIcon
+        variant="subtle"
+        color="gray"
+        size="sm"
+        onClick={() => setRevealPassword((v) => !v)}
+        data-tip={revealPassword ? "Hide password" : "Show password"}
+        aria-label={revealPassword ? "Hide password" : "Show password"}
+      >
+        {revealPassword ? <IconEyeOff size={14} /> : <IconEye size={14} />}
+      </ActionIcon>
+      <CopyIcon value={password} what="password" />
+    </Group>
+  );
+  // The hunt site's shared login. On a laptop it sits in the line; on a phone it opens
+  // from a button, so it shares the links' row.
+  const login = (username || password) && (compact ? (
+    <Popover position="bottom-start" withArrow shadow="md" trapFocus>
+      <Popover.Target>
+        <Button variant="subtle" size="compact-sm" fw={400} mx={-8} rightSection={<IconChevronDown size={14} />}>
+          Login
+        </Button>
+      </Popover.Target>
+      <Popover.Dropdown>
+        <Stack gap={6}>
+          {username && (
+            <Group gap="sm" wrap="nowrap" justify="space-between">
+              <Text size="sm" c="dimmed">Username</Text>
+              {usernameField}
+            </Group>
+          )}
+          {password && (
+            <Group gap="sm" wrap="nowrap" justify="space-between">
+              <Text size="sm" c="dimmed">Password</Text>
+              {passwordField}
+            </Group>
+          )}
+        </Stack>
+      </Popover.Dropdown>
+    </Popover>
+  ) : (
+    <Group gap={6} wrap="nowrap">
+      <Text size="sm" c="dimmed">Login</Text>
+      {usernameField}
+      {passwordField}
+    </Group>
+  ));
+
+  const clockText = (
+    <Text size="sm" data-tip={clockTip}>
+      {clock.kind === "open" && "No end date"}
+      {clock.kind === "ended" && `Ended ${shortWhen(clock.at)}`}
+      {(clock.kind === "starts" || clock.kind === "ends") && (
+        <>
+          {clock.kind === "starts" ? "Starts" : "Ends"} {shortWhen(clock.at)}{" "}
+          <Text span c="dimmed" inherit>(in {formatRemaining(clock.remainingMs)})</Text>
+        </>
+      )}
+    </Text>
+  );
+
+  // One line under the hunt's name on a laptop. Everything here is read once or reached
+  // for now and then, so it stays out of the board's way. A phone gets the links and the
+  // login on one row, then the working sheets, then the clock with the solved count.
   return (
     <Group gap="lg" wrap="wrap" align="center" style={{ rowGap: 4 }}>
       {url && <InfoLink href={url} label="Hunt website" tip={url} />}
@@ -201,73 +306,13 @@ export function HuntInfoPanel({
       {drive_folder_url && (
         <InfoLink href={drive_folder_url} label="Drive folder" tip="Every puzzle's sheet" />
       )}
-
-      {/* The hunt's own working sheets — somewhere to pick at something found in
-          the hunt's alt text before anyone knows which puzzle it belongs to.
-          Mirrors the puzzle drawer's Sheets section, and is the web equivalent
-          of !add_sheet in the hunt's general channel. */}
-      {(hunt_sheets.length > 0 || editable) && (
-        // trapFocus: the list holds links and a text box, and Escape closes a
-        // popover only while the focus is inside it.
-        <Popover position="bottom-start" withArrow shadow="md" width={340} trapFocus>
-          <Popover.Target>
-            <Button
-              variant="subtle"
-              size="compact-sm"
-              fw={400}
-              // Its own padding would otherwise read as a wider gap than the links have.
-              mx={-8}
-              rightSection={<IconChevronDown size={14} />}
-            >
-              Hunt working sheets ({hunt_sheets.length})
-            </Button>
-          </Popover.Target>
-          <Popover.Dropdown>
-            <HuntSheetsList uid={uid} hunt_sheets={hunt_sheets} editable={editable} canManage={canManage} />
-          </Popover.Dropdown>
-        </Popover>
-      )}
-
-      {(username || password) && (
-        <Group gap={6} wrap="nowrap">
-          <Text size="sm" c="dimmed">Login</Text>
-          {username && (
-            <Group gap={2} wrap="nowrap">
-              <Text size="sm" ff="monospace">{username}</Text>
-              <CopyIcon value={username} what="username" />
-            </Group>
-          )}
-          {password && (
-            <Group gap={2} wrap="nowrap">
-              {revealPassword
-                ? <Text size="sm" ff="monospace" style={{ wordBreak: "break-all" }}>{password}</Text>
-                : <Text size="sm">••••••••</Text>}
-              <ActionIcon
-                variant="subtle"
-                color="gray"
-                size="sm"
-                onClick={() => setRevealPassword((v) => !v)}
-                data-tip={revealPassword ? "Hide password" : "Show password"}
-                aria-label={revealPassword ? "Hide password" : "Show password"}
-              >
-                {revealPassword ? <IconEyeOff size={14} /> : <IconEye size={14} />}
-              </ActionIcon>
-              <CopyIcon value={password} what="password" />
-            </Group>
-          )}
+      {compact ? <>{login}{sheetsButton}</> : <>{sheetsButton}{login}</>}
+      {compact ? (
+        <Group justify="space-between" wrap="nowrap" gap="sm" style={{ flex: "1 1 100%" }}>
+          {clockText}
+          {solvedText && <Text size="sm" style={{ whiteSpace: "nowrap" }}>{solvedText}</Text>}
         </Group>
-      )}
-
-      <Text size="sm" data-tip={clockTip}>
-        {clock.kind === "open" && "No end date"}
-        {clock.kind === "ended" && `Ended ${shortWhen(clock.at)}`}
-        {(clock.kind === "starts" || clock.kind === "ends") && (
-          <>
-            {clock.kind === "starts" ? "Starts" : "Ends"} {shortWhen(clock.at)}{" "}
-            <Text span c="dimmed" inherit>(in {formatRemaining(clock.remainingMs)})</Text>
-          </>
-        )}
-      </Text>
+      ) : clockText}
 
       {nothingSet && <Text size="sm" c="dimmed">No hunt settings configured yet.</Text>}
     </Group>

@@ -434,6 +434,7 @@ export const PuzzleTable = memo(function PuzzleTable({
         onChange={onFilterChange}
         shown={filtered.length}
         total={puzzles.length}
+        sortActive={!!sort}
       >
         {canManage && (
           <Checkbox

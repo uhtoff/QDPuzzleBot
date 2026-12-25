@@ -77,3 +77,20 @@ Use the same hunt, with someone sitting in a puzzle's voice channel for check 17
     export matches what was on screen, in the new face. Open a picture that already had text
     marks: they are where they were.
 22. Switch to dark and repeat 17 and 20.
+
+## Step 4: the board on a phone
+
+On a real phone (the automated tests use a desktop browser at phone width, with no touch).
+
+23. The hunt's name is followed by one row of links ending in **Login**, then **Hunt working
+    sheets**, then the "Ends …" line with "n/m solved" at its end. There is no green bar and
+    no voice badge beside the name.
+24. Tap **Login**: the username and password open under it. Tap each copy button and paste
+    somewhere: the right text is pasted. Tap outside: it closes.
+25. Beside the view picker, tap **New**: Puzzle and Group are offered. Tap Puzzle: the New
+    puzzle window opens. Sign in as someone who cannot make groups: they see a plain **New
+    puzzle** button instead.
+26. Tap **Filter and sort**: Status, Priority, Type, Hide solved and Sort open, two pickers to
+    a line. Set a status and a sort: the button reads "Filter and sort (2)". Tap it again:
+    they fold away and the count stays.
+27. Turn the phone sideways. Nothing is cut off and the page does not scroll sideways.

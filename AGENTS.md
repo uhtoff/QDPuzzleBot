@@ -466,6 +466,21 @@ colour on it has to mean something about a puzzle; the chrome has none of its ow
   Mantine reads). Do not reach for `primaryShade` or `autoContrast` to adjust it: the first moves
   every colour's shade, the second cannot read a virtual colour.
 
+### The board on a phone
+
+The user's own list (2026-12-24), to get the puzzles higher up a phone screen. Below 768px:
+
+- The search box stays in view; Status, Priority, Type, Hide solved and the sort open from one
+  **Filter and sort** button, which counts what is set (`PuzzleFilterBar`, `filterCount`).
+- No progress bar: "10/21 solved" is text at the end of the clock's line. No voice badge beside the
+  hunt's name (so no link to the hunt's voice channel there; people on a phone join from Discord).
+- The hunt site's login opens from a **Login** button on the links' row (`HuntInfoPanel` `compact`).
+
+And wherever the view tabs give way to the view picker (below Mantine's `md`): **New puzzle** and
+**New Group** are one **New** menu beside the picker (`CreateControls` `merged`).
+
+A laptop has none of these. Do not "tidy" them onto it: it has the room, and each costs a click.
+
 ## Hunt sites, teams and page matching: what we deliberately do not guard against
 
 Read this before "fixing" a cross-hunt or cross-site case in the extension's page matching

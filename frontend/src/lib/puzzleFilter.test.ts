@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { boardGroupRows, EMPTY_FILTER, filterActive, puzzleMatches, type PuzzleFilter } from "./puzzleFilter";
+import { boardGroupRows, EMPTY_FILTER, filterActive, filterCount, puzzleMatches, type PuzzleFilter } from "./puzzleFilter";
 
 type P = Parameters<typeof puzzleMatches>[0];
 const puzzle = (over: Partial<P>): P => ({
@@ -84,5 +84,19 @@ describe("boardGroupRows (By group)", () => {
     expect(names(boardGroupRows("Name That Tune", [tune, birds, jump], f({ search: "jumping" })))).toEqual([
       "Jumping to Conclusions",
     ]);
+  });
+});
+
+// What the phone's "Filter and sort" button counts: the filters folded away behind it.
+describe("filterCount", () => {
+  it("counts each kind of filter in use once, however many values it holds", () => {
+    expect(filterCount(EMPTY_FILTER)).toBe(0);
+    expect(filterCount({ ...EMPTY_FILTER, statuses: ["Stuck", "In Progress"] })).toBe(1);
+    expect(filterCount({ ...EMPTY_FILTER, statuses: ["Stuck"], hideSolved: true })).toBe(2);
+    expect(filterCount({ search: "", statuses: ["Stuck"], priorities: ["high"], types: ["ciphers"], hideSolved: true })).toBe(4);
+  });
+  it("leaves the search box out: it stays in view beside the button", () => {
+    expect(filterCount({ ...EMPTY_FILTER, search: "coat" })).toBe(0);
+    expect(filterCount({ ...EMPTY_FILTER, search: "coat", types: ["ciphers"] })).toBe(1);
   });
 });

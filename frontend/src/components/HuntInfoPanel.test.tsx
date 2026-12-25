@@ -97,4 +97,22 @@ describe("HuntInfoPanel", () => {
     expect(ended).not.toContain("(in ");
     expect(panel({ end_timestamp: null })).toContain("No end date");
   });
+
+  it("folds the login behind a button at phone width, and puts the solved count on the clock's line", () => {
+    const login = { username: "quarantine-team", password: "carousel-42" };
+    const phone = panel({ ...login, compact: true, solvedText: "10/21 solved" });
+    expect(phone).toMatch(/<button[^>]*>.*?Login.*?<\/button>/s);
+    // Closed until it is opened: neither the name nor its copy button is in the page.
+    expect(phone).not.toContain("quarantine-team");
+    expect(phone).not.toContain("Copy username");
+    expect(phone).toContain("10/21 solved");
+    // A laptop has the login in the line and the count in the page's own bar, not here.
+    const laptop = panel({ ...login, solvedText: "10/21 solved" });
+    expect(laptop).toContain("quarantine-team");
+    expect(laptop).not.toContain("10/21 solved");
+  });
+
+  it("has no Login button at phone width for a hunt with no login", () => {
+    expect(panel({ compact: true })).not.toContain("Login");
+  });
 });
