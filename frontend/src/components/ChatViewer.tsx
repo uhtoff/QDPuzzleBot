@@ -4,6 +4,7 @@ import { useChannelMessages } from "../hooks/useChannelMessages";
 import type { ChatMessage } from "../types";
 import { emojify } from "../emoji";
 import { safeHref } from "../lib/safeHref";
+import { shortDateTime } from "../lib/when";
 
 interface Props {
   opened: boolean;
@@ -76,7 +77,7 @@ export function ChatViewer({ opened, onClose, channelId, live, title, discordDee
               )}
               <Group gap={6}>
                 <Text size="sm" fw={600}>{m.author_name}</Text>
-                <Text size="xs" c="dimmed">{new Date(m.created_at).toLocaleString()}</Text>
+                <Text size="xs" c="dimmed">{shortDateTime(m.created_at)}</Text>
                 {m.edited_at && <Text size="xs" c="dimmed">(edited)</Text>}
               </Group>
               {m.content && (

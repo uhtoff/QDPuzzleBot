@@ -15,7 +15,7 @@ describe("theme: light buttons", () => {
     expect(html(<ActionIcon variant="light" aria-label="Add" />)).toContain(`--ai-bg:${BLUE}`);
   });
   it("leaves a light button that names its colour alone", () => {
-    const grape = html(<Button variant="light" color="grape">New Group</Button>);
+    const grape = html(<Button variant="light" color="grape">New group</Button>);
     expect(grape).toContain("--button-bg:var(--mantine-color-grape-light)");
     expect(grape).not.toContain(BLUE);
     expect(html(<ActionIcon variant="light" color="green" aria-label="Save" />)).not.toContain(BLUE);

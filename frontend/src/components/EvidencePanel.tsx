@@ -42,6 +42,7 @@ import { postDestination } from "../lib/postToDiscord";
 import { isEvidenceUsed, solvedPuzzleIds } from "../lib/evidenceUsed";
 import { evidenceSourceLabel } from "../lib/stripItems";
 import { DiscordMarkdown } from "./DiscordMarkdown";
+import { shortDateTime } from "../lib/when";
 
 interface Props {
   uid: string;
@@ -565,7 +566,7 @@ const EvidenceRow = memo(function EvidenceRow({
 
   // created_at is a UTC-offset ISO string (#33); parse it so the display is in
   // the viewer's local time, like every other dashboard timestamp.
-  const loggedAt = item.created_at ? new Date(item.created_at).toLocaleString() : "";
+  const loggedAt = item.created_at ? shortDateTime(item.created_at) : "";
 
   const itemId = item.id;
   const itemNote = item.note;

@@ -14,6 +14,7 @@ import type { HuntSheet } from "../types";
 import { useAddHuntSheet, useRemoveHuntSheet } from "../api";
 import { notifyError } from "../util";
 import { formatRemaining, huntClock } from "../lib/huntClock";
+import { shortDateTime } from "../lib/when";
 
 interface HuntInfoPanelProps {
   uid: string;
@@ -191,8 +192,8 @@ export function HuntInfoPanel({
   const hasStart = start_timestamp != null && start_timestamp > 0;
   // Both times in full, for anyone who wants more than the next one.
   const clockTip = [
-    hasStart ? `Start: ${new Date(start_timestamp * 1000).toLocaleString()}` : null,
-    end_timestamp != null ? `End: ${new Date(end_timestamp * 1000).toLocaleString()}` : "No end date",
+    hasStart ? `Start: ${shortDateTime(start_timestamp * 1000)}` : null,
+    end_timestamp != null ? `End: ${shortDateTime(end_timestamp * 1000)}` : "No end date",
   ].filter(Boolean).join("\n");
 
   const nothingSet = !url && !hasStart && !sheet_url && !solved_sheet_url && !username && !password

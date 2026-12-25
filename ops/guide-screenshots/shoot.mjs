@@ -571,7 +571,7 @@ shots["17"] = async () => {
 shots["16"] = async () => {
   const { page, ctx } = await openPage(`/hunts/${HUNT_UID}`, { h: 900 });
   await waitBoard(page);
-  await page.getByRole("button", { name: "New Group" }).click();
+  await page.getByRole("button", { name: "New group" }).click();
   const dlg = page.getByRole("dialog");
   await dlg.getByLabel("Group name").fill("The Haunted House");
   await dlg.getByLabel("Type").click();

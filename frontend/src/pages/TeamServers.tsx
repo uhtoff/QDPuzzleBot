@@ -29,8 +29,9 @@ import { MarkCompleteModal } from "../components/MarkCompleteModal";
 import { TypedConfirmModal } from "../components/TypedConfirmModal";
 import { historyLine } from "../lib/accessHistory";
 import type { TeamHuntSummary } from "../types";
+import { shortDateTime } from "../lib/when";
 
-const when = (iso: string) => new Date(iso).toLocaleString();
+const when = (iso: string) => shortDateTime(iso);
 
 function HuntDetail({ guildId, hunt }: { guildId: number; hunt: TeamHuntSummary }) {
   const { data, isLoading, error } = useTeamHunt(guildId, hunt.uid);

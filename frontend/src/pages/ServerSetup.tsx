@@ -33,6 +33,7 @@ import {
 } from "../lib/setupForm";
 import type { SetupResult, SetupStatus } from "../types";
 import { UTC_OFFSET_OPTIONS, browserOffsetMinutes } from "../util";
+import { shortDateTime } from "../lib/when";
 
 function initialForm(status: SetupStatus): SetupForm {
   const form = emptySetupForm(browserOffsetMinutes());
@@ -328,7 +329,7 @@ export default function ServerSetup() {
       {data.already_set_up ? (
         !mut.data && (
           <Stack gap="xs">
-            <Text>Already set up on {new Date(data.already_set_up).toLocaleString()}.</Text>
+            <Text>Already set up on {shortDateTime(data.already_set_up)}.</Text>
             {data.hunt_uid && (
               <Anchor component={Link} to={`/hunts/${data.hunt_uid}`}>
                 Open the hunt board

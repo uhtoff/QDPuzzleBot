@@ -477,7 +477,7 @@ The user's own list (2026-12-24), to get the puzzles higher up a phone screen. B
 - The hunt site's login opens from a **Login** button on the links' row (`HuntInfoPanel` `compact`).
 
 And wherever the view tabs give way to the view picker (below Mantine's `md`): **New puzzle** and
-**New Group** are one **New** menu beside the picker (`CreateControls` `merged`).
+**New group** are one **New** menu beside the picker (`CreateControls` `merged`).
 
 A laptop has none of these. Do not "tidy" them onto it: it has the room, and each costs a click.
 

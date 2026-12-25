@@ -198,7 +198,7 @@ export function CreateControls({ detail, uid, merged = false }: CreateControlsPr
           </Button>
           {canManage && (
             <Button size="xs" variant="light" color="grape" leftSection={<IconPlus size={14} />} onClick={meta.open}>
-              New Group
+              New group
             </Button>
           )}
         </Group>

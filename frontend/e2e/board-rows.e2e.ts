@@ -79,4 +79,30 @@ test.describe("R. board rows", () => {
     await expect(row(page, "Ring Toss").getByText("HOOPLA", { exact: true }))
       .toHaveCSS("font-family", /^"?Atkinson Hyperlegible Mono Variable/);
   });
+
+  // A badge's words come from a fixed list, so none is ever cut short with "…": the name
+  // beside it wraps, or its column takes the room.
+  const whole = (label: Locator) => label.evaluate((node) => node.scrollWidth <= node.clientWidth);
+  const label = (page: Page, text: string) => page.locator(".mantine-Badge-label:visible", { hasText: text }).first();
+
+  test("no status or kind label is cut short on All puzzles in a narrower window", async ({ page }) => {
+    await page.setViewportSize({ width: 1100, height: 900 });
+    await openBoard(page);
+    await page.locator(".hunt-view-tabs").getByText("All puzzles", { exact: true }).click();
+    for (const text of ["Needs Extraction", "CAPSTONE", "MINIMETA", "In Progress"]) {
+      await expect(label(page, text)).toBeVisible();
+      expect(await whole(label(page, text)), text).toBe(true);
+    }
+  });
+
+  test("no label is cut short on any Arrange card", async ({ page }) => {
+    await openBoard(page);
+    await page.locator(".hunt-view-tabs").getByText("Arrange", { exact: true }).click();
+    // Every card, not the first: the one with the longest name is the one that was cut.
+    await expect(label(page, "2 groups")).toBeVisible();
+    const cut = await page.locator(".mantine-Badge-label:visible").evaluateAll((nodes) =>
+      nodes.filter((n) => n.scrollWidth > n.clientWidth).map((n) => n.textContent));
+    expect(cut).toEqual([]);
+    expect(await page.locator(".mantine-Badge-label:visible", { hasText: "2 groups" }).count()).toBeGreaterThan(1);
+  });
 });

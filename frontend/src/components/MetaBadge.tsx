@@ -46,7 +46,8 @@ export const MetaBadge = memo(function MetaBadge({ puzzle }: { puzzle: Puzzle })
   const kind = getKind(puzzle);
   if (!kind) return null;
   return (
-    <Badge size="xs" color={kind.color}>
+    // miw: the label is never cut short to fit; the name beside it wraps instead.
+    <Badge size="xs" color={kind.color} miw="max-content">
       {kind.label}
     </Badge>
   );

@@ -36,7 +36,7 @@ That is a whole hunt for most people. The rest of this guide is for when you wan
 The whole thing, start to finish, for whoever is keeping the hunt in order:
 
 1. **An admin starts the hunt** with **New hunt** on the front page.
-2. **Puzzles open.** An organiser clicks **New Group** and names it.
+2. **Puzzles open.** An organiser clicks **New group** and names it.
    Leave the type as **Group** unless you already know how the group works (see below).
 3. Anyone clicks **New puzzle** for each one and picks its group under
    **Meta**. Each gets a sheet and a Discord channel straight away.
@@ -185,7 +185,7 @@ live as people work.
   **Evidence**, **Matching**, and **Canvas** when the hunt uses one. Organisers see
   **Arrange** and **Manage** as well (Arrange takes the place of Matching for them). On a
   narrow window the bar becomes a dropdown.
-- **New puzzle** is at the right of that bar, with **New Group** for organisers, and
+- **New puzzle** is at the right of that bar, with **New group** for organisers, and
   **Close solved tabs** if you have Puzzle Chat.
 
 ### By group
@@ -292,7 +292,7 @@ each one: "Making puzzle…", then "Created puzzle…" or the reason it failed.
 To add several, click **Add several at once** under the name box, press **Shift+Enter** in
 it, or paste a list into it, and type one name per line. **Ctrl+Enter** creates from either box. The button says how many will be made, and a note names any
 that already exist (they are skipped). One notice then follows the whole list and says what
-was created and what was not. The same link is in the **New Group** dialog and under the
+was created and what was not. The same link is in the **New group** dialog and under the
 **Add mini** box.
 
 <img src="img/userguide/09-new-puzzle-modal.png" alt="New puzzle" width="500">
@@ -1814,7 +1814,7 @@ is one.
 
 ### Creating a group
 
-Click **New Group** at the top right of the hunt board, name it and pick its **Type**:
+Click **New group** at the top right of the hunt board, name it and pick its **Type**:
 
 <img src="img/userguide/16-new-group-modal.png" alt="New group" width="500">
 

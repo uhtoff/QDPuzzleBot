@@ -53,7 +53,7 @@ test.describe("H. board header", () => {
     await expect(page.getByRole("progressbar")).toBeVisible();
     await expect(page.getByLabel("Join hunt voice")).toBeVisible();
     await expect(page.getByRole("button", { name: "New puzzle" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "New Group" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "New group" })).toBeVisible();
     await expect(page.getByLabel("Sort by").first()).toBeVisible();
     await expect(page.getByRole("button", { name: /^Filter and sort/ })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Login", exact: true })).toHaveCount(0);

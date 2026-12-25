@@ -228,6 +228,7 @@ const PuzzleCard = memo(function PuzzleCard({
               size="xs"
               color="orange"
               variant="light"
+              miw="max-content"
               title={`In ${metaCount} groups — dragging moves it and removes it from the others`}
             >
               {metaCount} groups
@@ -392,7 +393,7 @@ const PuzzleCard = memo(function PuzzleCard({
             </Badge>
           )}
           {answerProgress(puzzle) && (
-            <Badge size="xs" variant="outline" color="gray">
+            <Badge size="xs" variant="outline" color="gray" miw="max-content">
               {answerProgress(puzzle)}
             </Badge>
           )}
