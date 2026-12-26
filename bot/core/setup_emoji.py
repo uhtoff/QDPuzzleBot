@@ -57,7 +57,7 @@ SLOTS_FULL = "this server's emoji slots are full"
 
 
 def parse(text) -> list:
-    """Names from `a, b, c` (commas or spaces; `:name:` is accepted), in order,
+    """Names from `a, b, c` (commas or spaces; a name typed between colons, as Discord shows it, is accepted), in order,
     each once. Names are case-sensitive, as Discord shows them."""
     names = []
     for part in re.split(r"[,\s]+", text or ""):
