@@ -1032,6 +1032,13 @@ class TestConvertToPuzzleDemoteGuard:
             sheet["tables"] = tables
         gsheet.sheet_list = AsyncMock(return_value={"sheets": [sheet]})
         gsheet.demote_tab_to_puzzle = AsyncMock()
+        # A Table under another name is judged by the cog's real rule (is it
+        # the bot's, renamed?), over a tab whose cells read back empty.
+        from bot.cogs.puzzles_gsheet import GoogleSheets
+        real = GoogleSheets.__new__(GoogleSheets)
+        real._values_get = AsyncMock(return_value={})
+        real.batch_update = AsyncMock()
+        gsheet._find_own_table = real._find_own_table
         svc._gsheet_cog = MagicMock(return_value=gsheet)
         return svc, gsheet
 
