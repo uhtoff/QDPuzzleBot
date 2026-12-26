@@ -42,7 +42,7 @@ from bot.core.team_name import clean_team_name
 from bot.core.errors import ChannelNameClash, SheetRefreshError
 from bot.core.sheet_tables import (
     EVIDENCE_TABLE_NAME, MATCHING_FEEDERS_TABLE_NAME, MATCHING_METAS_TABLE_NAME,
-    contribution_table_name, given_answers_table_name, given_minis_table_name, select_table,
+    AmbiguousTables, contribution_table_name, given_answers_table_name, given_minis_table_name, select_table,
 )
 from bot.utils import config, urls
 from bot.core.discord_channels import (
@@ -619,15 +619,28 @@ class PuzzleService:
         minimeta made but never rendered; a promote-in-place convert whose
         promote_tab_to_group failed after is_target was committed), and demoting
         then destroys columns A-D of their grid with no undo. Matching is by the
-        name the bot gives its own Table — see bot/core/sheet_tables.py.
+        name the bot gives its own Table — see bot/core/sheet_tables.py — and a
+        Table a solver renamed is recognised by place and header and renamed
+        back (GoogleSheets._find_own_table), so a rename does not leave the
+        bot's columns on a tab that is no longer a target. Two Tables that both
+        look like it are no licence.
         """
         page_id = puzzle.google_page_id
-        sheets = (await gsheet_cog.sheet_list(gsheet_cog.spreadsheet_of(puzzle)))["sheets"]
-        return any(
-            select_table(s.get("tables"), contribution_table_name(page_id)) is not None
-            for s in sheets
-            if s["properties"]["sheetId"] == int(page_id)
-        )
+        spreadsheet = gsheet_cog.spreadsheet_of(puzzle)
+        sheets = (await gsheet_cog.sheet_list(spreadsheet))["sheets"]
+        for s in sheets:
+            if s["properties"]["sheetId"] != int(page_id):
+                continue
+            if select_table(s.get("tables"), contribution_table_name(page_id)) is not None:
+                return True
+            if not s.get("tables"):
+                continue
+            try:
+                if await gsheet_cog._find_own_table(s, page_id, spreadsheet, puzzle):
+                    return True
+            except AmbiguousTables:
+                pass        # logged by the cog
+        return False
 
     def _gsheet_cog(self, hunt):
         """Resolve the GoogleSheets cog and point it at this hunt's spreadsheets.
@@ -8417,6 +8430,8 @@ class PuzzleService:
                 desired_rows=rows,
                 data_col_count=5,
                 table_name=EVIDENCE_TABLE_NAME,
+                # A Table a solver renamed is renamed back, not skipped for good.
+                adopt=gsheet_cog.EVIDENCE_ADOPT,
             )
 
     async def refresh_evidence_safe(self, hunt):
