@@ -1,15 +1,16 @@
-# Hand-test: split reconcile, renamed tables, backsolve
+# Hand-test: split reconcile, renamed tables, backsolve, emoji for team servers
 
 **Status: not run. The setup itself has not been run either**, so if a step misbehaves,
 suspect the script before the code. Written from the three build reports and the diffs, not
 from a real server.
 
-Three features built on 2026-12-26 and merged to staging together:
+Four features built on 2026-12-26 and merged to staging together:
 
 - Reconcile can run only its Discord half or only its Sheets half (`docs/PLANS.md`, row
   "Split reconcile").
 - A bot table renamed by a solver is recognised and renamed back (`docs/PLANS.md`, row
   "Survive a renamed roll-up Table").
+- A new team server gets the hub's pinned emoji, then its newest, up to 40 (migration 093).
 - `!backsolve`, solve messages that vary, and a toast on every dashboard when a puzzle is
   solved (`.ai/plans/2026-12-08-backsolve-and-solve-messages.md`).
 
@@ -62,6 +63,19 @@ logins.
 - [ ] **BS10** Remove the `backsolved` emoji from the server and backsolve again: the embed shows ⏪ in its place.
 - [ ] **BS11** Add `"solve_lines_by_user": {"<your Discord id>": ["Test line."]}` to the top level of `config.json` on test, restart, and solve several puzzles: "Test line." turns up now and then (about one solve in eleven). Remove it afterwards.
 
+## Part EM: Emoji for team servers
+
+Needs migration 093 on test. On the test hub, and on a fresh team server made from the
+template. Do EM4 to EM6 first: they rest on real Discord, which the suite only mocks.
+
+- [ ] **EM1** On the hub, in its bot channel, `!show_setup_emoji`: lists the seventeen pinned names in order, marks any the hub does not have, and says "up to 40 in all".
+- [ ] **EM2** `!set_setup_emoji solved, qd` (wrong capitals): the bot says the hub has no emoji named `qd` and that nothing was saved, and `!show_setup_emoji` is unchanged.
+- [ ] **EM3** `!set_setup_emoji_fill 51` is refused and `!set_setup_emoji_fill 40` is accepted. On the dashboard's Server settings, the Team servers card shows the same list and number; change the order there, save, and `!show_setup_emoji` agrees.
+- [ ] **EM4** On the fresh team server run `!setup_server …` in `#bot-commands`. The usual summary comes promptly and says emoji are being copied and where the result will be posted. A minute or two later a second message says how many pinned were copied, how many more were filled in, and that the server now has 40 emoji. The server's emoji list has the pinned ones plus the hub's most recently added.
+- [ ] **EM5** Add one emoji by hand, then `!copy_emoji`: it reports 0 pinned copied, the pinned ones as already here, and that the server already has 41 so none were added. Nothing is removed.
+- [ ] **EM6** `!copy_emoji` on the hub itself, or on a server with no team hunt: it explains the server is not linked to a hub.
+- [ ] **EM7** From the dashboard's setup page on another fresh server: the same line appears in the result and the summary is posted in that server's `#bot-commands`.
+
 ## Known gaps, not bugs
 
 - A Sheets-only reconcile that has to make a puzzle's missing matching tab also refreshes
@@ -73,6 +87,8 @@ logins.
 - A puzzle that becomes solved by a partial or added answer meeting its count gets a line
   from the general pool, never a person's own, and the person who did it from the dashboard
   sees both "Marked solved" and the toast.
+- If Discord limits how fast emoji can be made, the copy stops and says to run
+  `!copy_emoji` later; a bot restart mid-copy stops it silently.
 - The extension's desktop notification shows the text `:backsolved:` where the chat panel
   shows the emoji's picture. Left for the next extension release.
 - A backsolved puzzle that is reopened and solved again by an added answer comes back as
