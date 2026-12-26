@@ -595,9 +595,10 @@ async def solve_puzzle(puzzle_id):
     """Mark a puzzle solved / partially solved / change or add solution via the bot.
 
     Body: {"solution": "...", "mode": "full"|"partial"|"change"|"add",
-    "allow_short": bool}.  A full solve below a declared answer count is a 409
+    "allow_short": bool, "backsolved": bool}.  A full solve below a declared answer count is a 409
     answers_short unless allow_short is set.  Default mode is "full".  mark-complete = frontend sends
-    mode:"full", solution:"✅" (no new mode needed).
+    mode:"full", solution:"✅" (no new mode needed).  backsolved (mirrors !backsolve) records a
+    full solve with the backsolved status; it means nothing to the other modes.
     """
     ctx, hunt_obj, cog, guild, err = await _route_ctx(_visible_hunt_for_puzzle(puzzle_id))
     if err:
@@ -646,11 +647,14 @@ async def solve_puzzle(puzzle_id):
         warning = None
         was_solved = bool(puzzle.solved)
         expected_before, declared_before = puzzle.expected_answers, is_declared(puzzle)
-        by = _display_name(current_user() or {})
+        user = current_user() or {}
+        by = _display_name(user)
         try:
             if mode == "full":
                 await cog.service.solve(guild, hunt_obj, puzzle, solution, solved_by=by,
-                                        allow_short=bool(body.get("allow_short")))
+                                        allow_short=bool(body.get("allow_short")),
+                                        backsolved=bool(body.get("backsolved")),
+                                        solver_id=user.get("id"))
             elif mode == "partial":
                 await cog.service.add_partial(guild, hunt_obj, puzzle, solution, by=by)
             elif mode == "change":

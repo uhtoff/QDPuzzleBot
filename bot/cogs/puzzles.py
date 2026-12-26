@@ -2768,7 +2768,8 @@ class Puzzles(commands.Cog):
             sheet_warning = None
             try:
                 await self.service.solve(ctx.guild, hunt, mini, solution,
-                                         solved_by=ctx.author.display_name)
+                                         solved_by=ctx.author.display_name,
+                                         solver_id=ctx.author.id)
             except ValueError as exc:
                 await ctx.send(f":x: {exc}")
                 return None
@@ -6082,7 +6083,9 @@ class Puzzles(commands.Cog):
         await self._partial_impl(ctx, *answer.split())
 
 
-    async def _solve_impl(self, ctx, *args):
+    async def _solve_impl(self, ctx, *args, backsolved: bool = False):
+        """The shared body of !solve and !backsolve: `backsolved` is passed to
+        the one service solve and changes nothing else here."""
         solution = self._normalize_solution(args)
         puzzle = self.get_puzzle(ctx)
         assert puzzle is not None  # the commands calling this guard non-puzzle channels
@@ -6093,14 +6096,15 @@ class Puzzles(commands.Cog):
         sheet_warning = None
         try:
             applied = await self.service.solve(self.get_guild(ctx), hunt, puzzle, solution,
-                                               solved_by=ctx.author.display_name)
+                                               solved_by=ctx.author.display_name,
+                                               backsolved=backsolved, solver_id=ctx.author.id)
         except SheetRefreshError as exc:
             # The solve is fully applied; one or more meta sheets are stale (and
             # badged on the dashboard). Tell the channel rather than tracebacking.
             applied = True
             sheet_warning = exc
         except AnswerCountShort as short:
-            await self._solve_cut_short(ctx, puzzle, hunt, solution, short)
+            await self._solve_cut_short(ctx, puzzle, hunt, solution, short, backsolved=backsolved)
             return
         except AnswerTooLong as exc:  # refused before any change
             await ctx.send(f":x: {exc}")
@@ -6115,7 +6119,8 @@ class Puzzles(commands.Cog):
             ctx, puzzle, was_solved=False, mode="full", sheet_warning=sheet_warning,
             note=count_lowered_note(puzzle, expected_before, declared_before))
 
-    async def _solve_cut_short(self, ctx, puzzle, hunt, solution, short, *, parent=None):
+    async def _solve_cut_short(self, ctx, puzzle, hunt, solution, short, *, parent=None,
+                               backsolved: bool = False):
         """!solve would leave fewer answers than the declared count: ask whether
         to solve anyway (the count drops to the answers in), just add the
         answer, or cancel. Nothing is written until a choice is made.
@@ -6150,7 +6155,8 @@ class Puzzles(commands.Cog):
                     await ctx.send(":x: This puzzle's answers changed while you were choosing "
                                    "— nothing recorded. Run `!solve` again.")
                     return
-                await self._write_cut_short(ctx, hunt, fresh, solution, view.value)
+                await self._write_cut_short(ctx, hunt, fresh, solution, view.value,
+                                            backsolved=backsolved)
                 if parent is not None:
                     # A mini's solve: the mini list is on the PARENT's pin, and
                     # the relock pointed the command's environment at the mini.
@@ -6159,13 +6165,16 @@ class Puzzles(commands.Cog):
 
         await after_puzzle_unlock(prompt_then_write)
 
-    async def _write_cut_short(self, ctx, hunt, puzzle, solution, choice):
-        """The write the !solve cut-short prompt chose, under the puzzle lock."""
+    async def _write_cut_short(self, ctx, hunt, puzzle, solution, choice, *, backsolved: bool = False):
+        """The write the !solve cut-short prompt chose, under the puzzle lock.
+        `backsolved` (the prompt came from !backsolve) applies to "solve" only:
+        just adding the answer solves nothing."""
         if choice == "solve":
             sheet_warning = None
             try:
                 await self.service.solve(self.get_guild(ctx), hunt, puzzle, solution,
-                                         solved_by=ctx.author.display_name, allow_short=True)
+                                         solved_by=ctx.author.display_name, allow_short=True,
+                                         backsolved=backsolved, solver_id=ctx.author.id)
             except SheetRefreshError as exc:
                 sheet_warning = exc
             await self._present_answer_write(ctx, puzzle, was_solved=False, mode="full",
@@ -6201,6 +6210,27 @@ class Puzzles(commands.Cog):
             await ctx.send(":x: This puzzle appears to already be solved")
             return
         await self._solve_impl(ctx, *solution.split())
+
+    @commands.hybrid_command(aliases=["bs"], description="Mark this puzzle solved by backsolving: the same as solve, recorded as backsolved")
+    @with_puzzle_mutex(wait=False)
+    async def backsolve(self, ctx, *, solution: str = ""):
+        """*Mark this puzzle solved by backsolving: the same as `!solve`, recorded as backsolved.*
+
+        Usage: `!backsolve answer`
+        Example: `!backsolve BLUE WHALE`
+        Run in an unsolved puzzle channel. Alias: `!bs`. Everything `!solve`
+        does happens here too (the answer, the count prompt, the sheet, the
+        channel move); only the status (Backsolved) and the message differ.
+        Fix a typo with `!change_solution`; undo with `!unsolve`."""
+
+        puzzle = self.get_puzzle(ctx)
+        if not puzzle:
+            await self.send_not_puzzle_channel(ctx)
+            return
+        elif puzzle.solved:
+            await ctx.send(":x: This puzzle appears to already be solved")
+            return
+        await self._solve_impl(ctx, *solution.split(), backsolved=True)
 
 
     async def _change_or_add_solution_impl(self, ctx, answer, *, mode):

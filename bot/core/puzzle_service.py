@@ -32,7 +32,7 @@ from bot.core.placements import (
     answer_state, auto_place, effective_placements, eligible_targets, is_multi_answer, place, place_all,
     place_on_join, set_answer_feeds_nothing, set_puzzle_feeds_nothing, unplace, unplace_all,
 )
-from bot.core.constants import STATUSES, PRIORITIES, UNSOLVED_STATUS, DEFAULT_HEADER_STYLE, HEADER_COMPACT, HEADER_FULL, HEADER_STYLES
+from bot.core.constants import STATUSES, PRIORITIES, UNSOLVED_STATUS, BACKSOLVED_STATUS, DEFAULT_HEADER_STYLE, HEADER_COMPACT, HEADER_FULL, HEADER_STYLES
 from bot.store.puzzle_data import PuzzleData, AdditionalSheetData
 from bot.store.rollup_data import RollupData
 from bot.store.tag_group_data import MINIMETA_GROUP_TYPE, TagGroupData
@@ -5309,11 +5309,16 @@ class PuzzleService:
         return failed_group_ids, failed_puzzle_ids
 
     @pushes_board(matching=True)
-    async def solve(self, guild, hunt, puzzle, solution, *, solved_by=None, allow_short: bool = False):
+    async def solve(self, guild, hunt, puzzle, solution, *, solved_by=None, allow_short: bool = False,
+                    backsolved: bool = False, solver_id=None):
         """Mark a puzzle solved: set status/solution/solve_time, refresh metas,
         stamp the round solve_time if this is the round's meta, archive the sheet,
         and persist. RAISES on Sheets failure; edges decide tolerance and
         presentation (channel reposition + embed live at the edges).
+
+        `backsolved` records the solve with the `backsolved` status instead of
+        `solved`; nothing else differs. `solver_id` is the solver's Discord user
+        id, for the line the solve is announced with (notifier.choose_solve_line).
 
         Returns True if the solve was applied, False if rejected (empty solution
         with no existing solution — matches _solve_impl's guard). Raises
@@ -5335,9 +5340,13 @@ class PuzzleService:
         with self._mini_count_follows(puzzle):
             puzzle.status = "solved"
             added = record_solve(puzzle, solution, by=solved_by)
+            if backsolved:
+                # After record_solve, which labels a puzzle entering solved "solved".
+                puzzle.status = BACKSOLVED_STATUS
             targets = self._placed_targets(puzzle, self._auto_place_new(puzzle))
             puzzle.solve_time = datetime.datetime.now(tz=pytz.UTC)
             puzzle.solved_by = solved_by
+            self._choose_solve_line(puzzle, solver_id)
             PuzzleJsonDb.commit(puzzle)
             if not was_solved:
                 await self._announce_to_fed(guild, puzzle, "solved", old_solution, puzzle.solution,
@@ -6079,6 +6088,14 @@ class PuzzleService:
             guild, hunt, HuntCategoryDb, channel, puzzle.solved
         )
 
+    @staticmethod
+    def _choose_solve_line(puzzle, solver_id=None) -> None:
+        """Choose the line this solve is announced with, once, as the puzzle
+        enters solved: the channel's embed (Notifier.answer_written) reads the
+        same one from the puzzle."""
+        from bot.core.notifier import choose_solve_line
+        choose_solve_line(puzzle, solver_id)
+
     async def _finish_answer_write(self, guild, hunt, puzzle, *, was_solved: bool,
                                    old_solution: str, kind: str, by: str | None,
                                    answer: str | None = None) -> None:
@@ -6101,6 +6118,7 @@ class PuzzleService:
         if puzzle.solved and not was_solved:
             puzzle.solve_time = datetime.datetime.now(tz=pytz.UTC)
             puzzle.solved_by = by
+            self._choose_solve_line(puzzle)
             PuzzleJsonDb.commit(puzzle)
             await self._announce_to_fed(guild, puzzle, "solved", old_solution, puzzle.solution,
                                         targets=new_targets)
