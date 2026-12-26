@@ -19,7 +19,7 @@ import {
   IconBrandGoogle,
   IconCheck,
   IconEye,
-  IconChartLine,
+  IconChartLine, IconLifebuoy,
   IconLogout,
   IconShieldLock,
   IconSettings,
@@ -185,6 +185,12 @@ export function AppShellLayout({ user, children }: { user: User; children: React
                     onClick={() => navigate("/root/load")}
                   >
                     Load
+                  </Menu.Item>
+                  <Menu.Item
+                    leftSection={<IconLifebuoy size={16} />}
+                    onClick={() => navigate("/root/hunts")}
+                  >
+                    Helping
                   </Menu.Item>
                   <Menu.Divider />
                 </>

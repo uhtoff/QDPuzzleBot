@@ -2,11 +2,14 @@ import { notifications } from "@mantine/notifications";
 import { Badge, Button, Group, Stack, Text, TextInput } from "@mantine/core";
 import { useState } from "react";
 import { ConfirmModal } from "./ConfirmModal";
-import { useSetHuntRole } from "../api";
+import { useChangeHuntRole, useHuntRoles, useSetHuntRole } from "../api";
+import { roleErrorMessage } from "../lib/roleErrors";
+import { ChangeRoleModal } from "./ChangeRoleModal";
 
 /**
  * Admin panel to gate an OPEN hunt behind a Discord team role (web + Discord
- * visibility). Already-gated hunts just show their current role. Mirrors the
+ * visibility). An already-gated hunt shows its role and can be moved to another
+ * existing one. Mirrors the
  * create-flow confirm: if the named role already exists the backend returns
  * needs_confirm, and we re-submit with confirmExisting after the admin agrees.
  */
@@ -22,6 +25,9 @@ export function GateHuntPanel({
   const [role, setRole] = useState("");
   const [confirm, setConfirm] = useState<{ message: string } | null>(null);
   const mut = useSetHuntRole(uid);
+  const [changing, setChanging] = useState(false);
+  const change = useChangeHuntRole(uid);
+  const choices = useHuntRoles(uid, changing);
 
   if (isGated) {
     return (
@@ -32,7 +38,32 @@ export function GateHuntPanel({
           <Text size="sm">
             {roleName ? `Gated to @${roleName}.` : "This hunt is gated to a team role."}
           </Text>
+          <Button size="xs" variant="light" onClick={() => setChanging(true)}>Change role</Button>
         </Group>
+        <ChangeRoleModal
+          opened={changing}
+          onClose={() => setChanging(false)}
+          currentRole={roleName}
+          roles={choices.data?.roles}
+          failed={choices.isError}
+          loading={change.isPending}
+          joinNote="You are added to the new role."
+          onConfirm={(role) =>
+            change.mutate(role.id, {
+              onSuccess: (data) => {
+                setChanging(false);
+                notifications.show({ message: `Hunt gated to "${role.name}".`, color: "green" });
+                if (data.failed_categories && data.failed_categories.length > 0) {
+                  notifications.show({
+                    message: `Some categories weren't updated: ${data.failed_categories.join(", ")}`,
+                    color: "yellow",
+                  });
+                }
+              },
+              onError: (e) => notifications.show({ message: roleErrorMessage(e), color: "red" }),
+            })
+          }
+        />
       </Stack>
     );
   }

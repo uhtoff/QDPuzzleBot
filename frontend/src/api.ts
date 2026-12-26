@@ -4,7 +4,9 @@ import { subscribeActivity } from "./hooks/activityStream";
 import { applyMarkupChange, mergeFetched, patchMark, pendingMark, pendingToken, replaceMark, settleMark, withMark, withoutMark, type MarkPatch, type MarkPayload, type MarkupChange } from "./lib/markupCache";
 import { onAuthLost } from "./queryClient";
 import type { GivenOp } from "./lib/givenMatching";
-import type { ActivityEvent, GivenAnswer, BoardGroup, CanvasRegion, ChatMessage, EvidenceItem, Guild, GuildSettingsPatch, GuildSettingsResponse, HuntCanvas, HuntDetail, HuntList, MarkStyle, MediaMark, PuzzleImage, RegionRole, RegionShape, RollupAnswers, CompleteResult, SetupResult, SetupStatus, TeamHuntDetail, TeamHuntSummary, User } from "./types";
+import type {
+  HelpingHunt,
+  RoleChoice, ActivityEvent, GivenAnswer, BoardGroup, CanvasRegion, ChatMessage, EvidenceItem, Guild, GuildSettingsPatch, GuildSettingsResponse, HuntCanvas, HuntDetail, HuntList, MarkStyle, MediaMark, PuzzleImage, RegionRole, RegionShape, RollupAnswers, CompleteResult, SetupResult, SetupStatus, TeamHuntDetail, TeamHuntSummary, User } from "./types";
 import type { LoadPanel, LoadServer } from "./lib/loadChart";
 import type { SiteInfo } from "./lib/siteInfo";
 import { withEvidenceUsed } from "./lib/evidenceUsed";
@@ -1811,6 +1813,70 @@ export function useSetHuntRole(uid: string) {
           : { role_name: roleName }
       ),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
+  });
+}
+
+/** The server's roles this hunt can be moved to (admins). */
+export function useHuntRoles(uid: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["hunt-roles", uid],
+    queryFn: () => apiGet<{ roles: RoleChoice[] }>(`/api/hunts/${uid}/roles`),
+    enabled,
+    staleTime: 0,
+  });
+}
+
+export function useChangeHuntRole(uid: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (roleId: string) =>
+      apiSend<SetHuntRoleResult>(`/api/hunts/${uid}/role`, "POST", { role_id: roleId }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
+  });
+}
+
+// --- Root's Helping page ----------------------------------------------------
+
+export function useHelpingHunts(enabled: boolean) {
+  return useQuery({
+    queryKey: ["helping"],
+    queryFn: () => apiGet<{ hunts: HelpingHunt[] }>("/api/root/hunts"),
+    enabled,
+  });
+}
+
+export function useHelpingRoles(uid: string | null) {
+  return useQuery({
+    queryKey: ["helping-roles", uid],
+    queryFn: () => apiGet<{ roles: RoleChoice[] }>(`/api/root/hunts/${uid}/roles`),
+    enabled: uid !== null,
+    staleTime: 0,
+  });
+}
+
+export type HelpingAction =
+  | { kind: "role"; uid: string; roleId: string }
+  | { kind: "archive"; uid: string; archived: boolean }
+  | { kind: "hubArchive"; uid: string; confirmName: string }
+  | { kind: "delete"; uid: string; confirmName: string };
+
+export function useHelpingAction() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (a: HelpingAction) => {
+      const base = `/api/root/hunts/${a.uid}`;
+      type Result = { failed_count?: number };
+      if (a.kind === "role") return apiSend<Result>(`${base}/role`, "POST", { role_id: a.roleId });
+      if (a.kind === "archive") return apiSend<Result>(`${base}/archive`, "POST", { archived: a.archived });
+      if (a.kind === "hubArchive") {
+        return apiSend<Result>(`${base}/archive-to-hub`, "POST", { confirm_name: a.confirmName });
+      }
+      return apiSend<Result>(base, "DELETE", { confirm_name: a.confirmName });
+    },
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ["helping"] });
+      qc.invalidateQueries({ queryKey: ["hunts"] });
+    },
   });
 }
 

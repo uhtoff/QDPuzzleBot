@@ -10,6 +10,7 @@ import GuildSettings from "./pages/GuildSettings";
 import TeamServers from "./pages/TeamServers";
 import ServerSetup from "./pages/ServerSetup";
 import Load from "./pages/Load";
+import Helping from "./pages/Helping";
 import { ViewAsProvider } from "./context/ViewAsContext";
 
 /** Pages that render for anyone, signed in or not (checked before the auth gate). */
@@ -47,6 +48,7 @@ export default function App() {
           <Route path="/guilds/:guildId/teams" element={<TeamServers />} />
           <Route path="/guilds/:guildId/setup" element={<ServerSetup />} />
           <Route path="/root/load" element={<Load />} />
+          <Route path="/root/hunts" element={<Helping />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </AppShellLayout>

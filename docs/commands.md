@@ -87,7 +87,7 @@ Two things the table can't show:
 | `!set_team` | | `[team name]` | hunt channel | admins/mods | Set the team playing this hunt (shown on the dashboard and hunt info); no name clears it. |
 | `!set_start` | | `timestamp` (UNIX seconds) | hunt channel | admins/mods | Set the hunt start time. |
 | `!set_end` | | `timestamp` (UNIX seconds) or `none` | hunt channel | admins/mods | Set the hunt end time; `none` = no end date (the default). |
-| `!set_hunt_role` | | `hunt-name, role-name` | bot channel | admins/mods | Gate an existing OPEN hunt behind a team role (applies to web + Discord); confirms if the role already exists. |
+| `!set_hunt_role` | | `hunt-name, role-name` | bot channel | admins/mods | Gate an existing OPEN hunt behind a team role (applies to web + Discord); confirms if the role already exists. On a hunt that already has a role, moves it to another EXISTING role (never creates one) and adds you to it. Dashboard: Manage → **Team role** → **Change role**. |
 | `!delete_hunt` | | — | Hunt channel | admins/mods | Permanently delete the whole hunt (confirms). Not recoverable. |
 
 ## Groups
