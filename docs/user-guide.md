@@ -455,15 +455,23 @@ the answer and press **Solve**, or just press Enter.
 <img src="img/userguide/13-solve-window.png" alt="The solve window" width="500">
 
 The window closes at once and the board shows the answer straight away, while a notice in
-the corner follows it: "Solving…", then "Marked … solved". If the answer is refused, the
-window reopens with what you typed still in the box.
+the corner follows it: "Solving…", then "Marked … solved" and the line the bot has picked
+to celebrate with. If the answer is refused, the window reopens with what you typed still
+in the box.
 
-*From Discord:* `!s ANSWER` in the puzzle's channel.
+Got the answer by working backwards from the meta? Switch **Backsolved** on before you press
+Solve. It is an ordinary solve in every way, recorded with the status *Backsolved*, and the
+bot teases you about it.
+
+*From Discord:* `!s ANSWER` in the puzzle's channel, or `!backsolve ANSWER` (`!bs`).
 
 ### What happens when a puzzle is solved
 
 The bot records the answer, updates the sheet, celebrates in the puzzle's channel and
-moves the channel to the solved section of its category. The answer appears on the roll-up
+moves the channel to the solved section of its category. The celebration opens with a line
+picked at random, and everyone with the hunt's board open sees a notice in the corner with
+the same line and who solved it. A backsolve gets a teasing line of its own and, if your
+server has a custom emoji named `backsolved`, that emoji. The answer appears on the roll-up
 table of every meta it is placed on, and one line is posted in each of those metas'
 channels (`✅ #feeder solved: APPLE`), so meta solvers see answers arrive without watching
 the sheet. Nobody is pinged.
@@ -1194,7 +1202,8 @@ two minis is in both tables. The table stays when the mini has nothing on it.
 The table sits in a few columns of its own at the left of the tab, with your working space to the
 right of it, exactly as a meta's roll-up table does. The grey cells underneath it, in those
 columns, are the bot's: rows move up and down there as answers come and go, so keep your own work
-to the right. Please don't rename the table.
+to the right. If the table is renamed the bot renames it back at the next change; don't
+rename or move its Answer, Length and Notes columns.
 
 A mini is given its table when its puzzle has given answers:
 
@@ -1712,11 +1721,14 @@ move up. Don't put columns between Source, Type, Content and Image: the bot rewr
 those columns, and anything inserted among them will be overwritten. Don't name a column
 of your own "Image" directly after Content either: the bot would take it for its own.
 
-**Don't rename a roll-up table.** Google Sheets shows a small toolbar at a table's top-left
-corner, with a menu that can rename the table. The bot finds its table by that name
-(`Contributions …` on a meta), so a renamed table stops updating — and the next refresh
-can add a second table and push the sheet's columns across. Sorting, filtering and
-resizing columns from that menu are fine; it's only the name that must stay.
+**If someone renames a roll-up table,** from the small toolbar Google Sheets shows at its
+top-left corner, the bot renames it back at the next refresh. It recognises its table by
+where it sits and by its first column headings (Source, Type, Content), so don't move the
+table and don't rename or reorder those columns. If both the table's name and one of those
+headings have been changed, the bot no longer recognises it: the table stops updating and
+the puzzle's row on the board shows a warning that says which headings to put back. Put
+them back and the next refresh repairs it. Sorting, filtering and resizing columns are
+fine. The Evidence table is looked after the same way.
 
 ### The Meta Matching tab
 
@@ -1817,6 +1829,7 @@ slash commands, which autocomplete as you type.
 | Add a puzzle | `!p Puzzle Name` (in the hunt's main channel, or a group's channel to put it in that group) |
 | Add several puzzles | `!p Alpha, Beta, Gamma`: the bot shows the list and asks before making them. For one puzzle whose name has a comma, press **One puzzle with the whole name**, or put the name in quotes: `!p "Hello, World"` |
 | Record the answer | `!s ANSWER` |
+| Record a backsolved answer | `!backsolve ANSWER` (or `!bs`) |
 | Record one answer of several | `!partial ANSWER` |
 | Undo a solve | `!unsolve` |
 | Set the status | `!status stuck` (*Unstarted, In Progress, Stuck, Needs Extraction* or *Needs Submission* on an unsolved puzzle; *Solved* or *Backsolved* on a solved one; capitals don't matter) |
@@ -2103,7 +2116,11 @@ see only this section and the **Canvas view** switch.
   and the **Feeds:** links, and in a files-mode hunt puts misplaced or misnamed puzzle
   files back. **Report (dry run)** shows what it would do; **Apply fixes** does it.
   Deleting leftovers that belong to nothing is a separate step that asks you to type
-  `delete orphans`.
+  `delete orphans`. It can do just one half: choose **Discord only** or **Sheets only**
+  before pressing Report or Apply (**Both** is the default). Discord only checks channels
+  and categories and makes no Google Sheets calls, so it is the one to use when the Sheets
+  quota is tight; Sheets only checks tabs and files and refreshes the tables, and leaves
+  Discord's channels alone. The report says which half was run.
 - **Reclaim image storage** deletes pictures nothing points at any more (replaced clue
   pictures, images taken off a puzzle, a deleted canvas). **Report** counts them first;
   the sweep asks you to type `sweep images`. Only pictures more than a day old are
@@ -2121,7 +2138,7 @@ A few tidy-ups exist only as Discord commands, because they are about Discord it
 | `!refresh_pins` | hunt's main channel | Re-posts every pinned message in the hunt with the current layout; run it once on a hunt started before the pins were redesigned. It works in the background, then names any it couldn't refresh. |
 | `!tidy_category` | any channel of the category | Puts the category's channels back in order. A group's category without a solved divider (groups made before 27 November 2026) gets one first. |
 | `!backfill_glyphs` | any hunt channel | Adds the emoji to meta channels on a hunt created before they existed. |
-| `!reconcile apply` | hunt's main channel | The same repair as **Apply fixes**. `!media_sweep` is the image clean-up. |
+| `!reconcile apply` | hunt's main channel | The same repair as **Apply fixes**. Add `discord` or `sheets` for one half only, for example `!reconcile apply sheets`. `!media_sweep` is the image clean-up. |
 
 ---
 
@@ -2199,7 +2216,11 @@ Avatar menu → **Server settings**, one page per Discord server:
   new hunts' folders are made in, **New hunts get a voice channel for every puzzle by
   default**, and the **Archive category** that archived hunts' channels go into.
 - **Team servers**: the **Team-server template link**, the **Multi-team hunt channels
-  category**, and a button to the **Team servers** page.
+  category**, and a button to the **Team servers** page. On a hub, also the **emoji new
+  team servers get**: a pinned list, copied first and in order, and the number of emoji a
+  team server is filled up to (40 to begin with) with the hub's most recently added ones.
+  Names are exact, capitals included. On a team server, **Copy emoji from the hub** copies
+  them again and posts the result in that server's `#bot-commands`.
 
 *From Discord:* `!set_admin_roles @Role`, `!set_organiser_roles @Role`, `!show_auth_roles`
 and `!update_settings key value` (for a server setting, run it outside any hunt's
@@ -2271,7 +2292,11 @@ one-off preparation.
 
    The page checks the server first and says what is wrong if it doesn't match the
    template. Press **Set up**. The page lists each step as it happens; if it stops, fix
-   what it names and press **Set up** again. Other hunt settings (sheet header style,
+   what it names and press **Set up** again. A minute or two after setup finishes the new
+   server gets the hub's emoji: the pinned ones, then the hub's newest, up to 40, which
+   leaves ten slots for the team's own. The result is posted in `#bot-commands`. Nothing
+   already on the server is removed or replaced, and `!copy_emoji` (or **Copy emoji from
+   the hub** on the server's settings page) repeats it later. Other hunt settings (sheet header style,
    voice channels, the canvas view) are on the hunt board's **Manage** view afterwards.
 8. **Click Join in `#lobby`.** That gives your account the team role and, because you are a
    hub admin, `mod`, which you need to run commands on the team server. (**Leave** takes
@@ -2410,7 +2435,8 @@ appear under your own name.
 **A puzzle has no channel, or no sheet, or its sheet is in the wrong folder.** Ask an
 organiser to run **Reconcile** ([Maintenance](#maintenance)).
 
-**A meta's table has stopped updating.** Someone may have renamed the table: see
+**A meta's table has stopped updating.** Someone may have moved the table or renamed one
+of its first columns (the warning on the puzzle's row says which to put back): see
 [Roll-up tables on a meta's sheet](#roll-up-tables-on-a-metas-sheet). An organiser can
 rebuild it from the **sheet stale** badge on the board.
 
