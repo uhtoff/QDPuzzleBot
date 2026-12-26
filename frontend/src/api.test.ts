@@ -153,6 +153,14 @@ describe("withSolveApplied", () => {
     expect(g.puzzles[0].mini_puzzles?.map((m) => m.solved)).toEqual([false, false]);
   });
 
+  it("a backsolve shows as solved at once, with the backsolved status", () => {
+    const [g] = withSolveApplied(board(), 20, "RUIN", "full", true);
+    expect(g.puzzles[1]).toMatchObject({ id: 20, solved: true, solution: "RUIN", status: "backsolved" });
+    // The tick means nothing to an added or partial answer.
+    const [h] = withSolveApplied(board(), 20, "RU", "partial", true);
+    expect(h.puzzles[1]).toMatchObject({ solved: false, status: "unstarted" });
+  });
+
   it("a partial answer shows the text without marking the child solved", () => {
     const [g] = withSolveApplied(board(), 11, "RU", "partial");
     expect(g.puzzles[0].mini_puzzles?.[0]).toMatchObject({ solved: false, solution: "RU", status: "unstarted" });

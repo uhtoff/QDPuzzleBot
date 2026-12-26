@@ -208,6 +208,7 @@ EXPECTED = [
     ("remove_from", "anyone"),         # Tag area: tidying up without an organiser
     ("setup_server", "anyone"),        # Bang-only; hub-admin check is runtime
     ("solve", "anyone"),
+    ("backsolve", "anyone"),           # a solve, recorded as backsolved
     ("solve_mini", "anyone"),
     ("starttime", "anyone"),           # Utility cog
     ("status", "anyone"),

@@ -36,7 +36,7 @@ reading all of them. Tiers nest — `ORGANISER_ROLES` includes the admin role na
 | Tier | Area | Commands |
 |---|---|---|
 | **Anyone** | Create | `!puzzle` (`!p`) · `!add_mini` · `!add_sheet` |
-| | Solve | `!solve` (`!s`) · `!unsolve` (`!u`) · `!mark_as_complete` · `!add_answer` · `!change_solution` · `!partial` (`!ps`) · `!answers` · `!feeders` · `!remove_answer` · `!solve_mini` · `!unsolve_mini` · `!add_given` · `!edit_given` · `!remove_given` · `!given` |
+| | Solve | `!solve` (`!s`) · `!backsolve` (`!bs`) · `!unsolve` (`!u`) · `!mark_as_complete` · `!add_answer` · `!change_solution` · `!partial` (`!ps`) · `!answers` · `!feeders` · `!remove_answer` · `!solve_mini` · `!unsolve_mini` · `!add_given` · `!edit_given` · `!remove_given` · `!given` |
 | | Tag | `!feeds` · `!feeds_only` · `!informs` · `!informs_only` · `!groups_with` · `!groups_only_with` · `!remove_from` · `!feeds_nothing` · `!feeds_something` |
 | | Annotate | `!note` · `!erase_note` · `!clue` · `!clues` · `!link` · `!status` · `!priority` · `!type` |
 | | Voice | `!voice` (`!vc`) |
@@ -182,7 +182,8 @@ answer `AC/DC`). For several answers enter each separately, e.g. `!partial AC` t
 
 | Command | Aliases | Arguments | Where | Who | Does |
 |---|---|---|---|---|---|
-| `!solve` *(slash)* | `!s` | `answer` | unsolved puzzle | anyone | Mark fully solved, record the answer, move to solved section. If `!answers N` set a count this answer would fall short of, it warns first and offers *Solve with k answers* (the count drops to the answers in), *Just add the answer*, or *Cancel*. |
+| `!solve` *(slash)* | `!s` | `answer` | unsolved puzzle | anyone | Mark fully solved, record the answer, move to solved section. If `!answers N` set a count this answer would fall short of, it warns first and offers *Solve with k answers* (the count drops to the answers in), *Just add the answer*, or *Cancel*. The message opens with a line picked at random. |
+| `!backsolve` *(slash)* | `!bs` | `answer` | unsolved puzzle | anyone | The same as `!solve` in every way (answer forms, the count prompt, the sheet, the channel move), but the puzzle's status is recorded as Backsolved and the message uses its own lines and the server's custom emoji named `backsolved` (a standard emoji if the server has none). On the dashboard: the **Backsolved** tick in the solve window. |
 | `!partial` *(slash)* | `!ps` | `partial answer` | unsolved puzzle | anyone | Record one answer of several; each `!partial` adds one more (shown joined with `/`). Solves the puzzle if it meets a count set with `!answers N`. |
 | `!change_solution` *(slash)* | `!update_solution`, `!update_answer` | `answer` | puzzle channel | anyone | Only ever replaces, never adds: replaces the answer of a puzzle that has exactly one, solved or not (an unsolved puzzle keeps its answer count and solves only if that count is met). With several answers, solved or not, it refuses and writes nothing. On an unsolved puzzle with no answers yet it solves with the answer, as `!solve` does. To fix one of several, take the wrong one back with `!remove_answer` and add the right one with `!add_answer`, or edit it on the dashboard. |
 | `!add_answer` *(slash)* | `!add_solution`, `!add_to_solution` | `answer` | puzzle channel | anyone | Add another answer. On a solved puzzle the count grows with it; on an unsolved one it adds the answer and solves when the expected count is reached (a fresh puzzle expects one). |

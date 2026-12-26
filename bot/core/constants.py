@@ -30,6 +30,10 @@ STATUSES = ["unstarted", "in progress", "stuck", "needs extraction",
 UNSOLVED_STATUS = "unsolved"          # PuzzleService.unsolve
 PARTIAL_STATUS = "partially solved"   # PuzzleService.add_partial
 
+# A solve recorded as a backsolve (!backsolve, the dashboard's Backsolved tick):
+# one of STATUSES, named here because the solve flow writes it too.
+BACKSOLVED_STATUS = "backsolved"
+
 # Everything that can legitimately appear in puzzles.status.
 ALL_STATUS_VALUES = tuple(STATUSES) + (UNSOLVED_STATUS, PARTIAL_STATUS)
 

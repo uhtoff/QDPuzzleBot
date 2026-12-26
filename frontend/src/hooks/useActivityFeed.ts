@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { ActivityEvent } from "../types";
 import { subscribeActivity } from "./activityStream";
 
 export interface LiveActivity {
@@ -8,9 +9,10 @@ export interface LiveActivity {
 
 /**
  * Keep a map of channel_id -> most recent activity off the shared activity
- * stream, and invoke `onBoard` on board-change events.
+ * stream, and invoke `onBoard` on board-change events (with the event, which
+ * carries a solve's line when the change is a solve).
  */
-export function useActivityFeed(onBoard?: (uid: string) => void): Record<string, LiveActivity> {
+export function useActivityFeed(onBoard?: (uid: string, event: ActivityEvent) => void): Record<string, LiveActivity> {
   const [live, setLive] = useState<Record<string, LiveActivity>>({});
   const cb = useRef(onBoard);
   cb.current = onBoard;
@@ -23,7 +25,7 @@ export function useActivityFeed(onBoard?: (uid: string) => void): Record<string,
       }));
     }
     if (event.type === "board" && event.uid) {
-      cb.current?.(event.uid);
+      cb.current?.(event.uid, event);
     }
   }), []);
 

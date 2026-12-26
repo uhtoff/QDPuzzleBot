@@ -1007,7 +1007,8 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
     # saved whole must not clear it, or its voice channel is never cleaned up).
     SPECIAL_ATTR = ['tags', 'additional_sheets', 'tag_edges', 'is_target', 'is_minimeta',
                     'voice_channel_id', 'answers', 'answers_dirty', 'given_answers', 'mini_of',
-                    'mini_group_id', 'given_ready', 'shared_file', 'sheet_moved_once']
+                    'mini_group_id', 'given_ready', 'shared_file', 'sheet_moved_once',
+                    'solve_line']
 
     def construct_puzzle(self, row):
         return self.construct_puzzles([row])[0]

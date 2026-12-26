@@ -32,7 +32,7 @@ from bot.core.placements import (
     answer_state, auto_place, effective_placements, eligible_targets, is_multi_answer, place, place_all,
     place_on_join, set_answer_feeds_nothing, set_puzzle_feeds_nothing, unplace, unplace_all,
 )
-from bot.core.constants import STATUSES, PRIORITIES, UNSOLVED_STATUS, DEFAULT_HEADER_STYLE, HEADER_COMPACT, HEADER_FULL, HEADER_STYLES
+from bot.core.constants import STATUSES, PRIORITIES, UNSOLVED_STATUS, BACKSOLVED_STATUS, DEFAULT_HEADER_STYLE, HEADER_COMPACT, HEADER_FULL, HEADER_STYLES
 from bot.store.puzzle_data import PuzzleData, AdditionalSheetData
 from bot.store.rollup_data import RollupData
 from bot.store.tag_group_data import MINIMETA_GROUP_TYPE, TagGroupData
@@ -69,6 +69,11 @@ RENAME_WAIT_SECONDS = 5
 # Re-entrancy depth for board-push dedupe. A contextvar (not an instance attr) so
 # concurrent operations in separate asyncio tasks each get an independent count.
 _board_push_depth = contextvars.ContextVar("_board_push_depth", default=0)
+# What the outermost operation's board push says about a puzzle that entered
+# solved inside it (notifier.solved_note), or None. A contextvar for the same
+# reason.
+_board_push_solved: "contextvars.ContextVar[dict | None]" = contextvars.ContextVar(
+    "_board_push_solved", default=None)
 
 
 # Channel slots below the guild limit that automatic per-puzzle voice leaves free.
@@ -198,7 +203,11 @@ def pushes_board(hunt: "str | Callable[[dict[str, Any]], Any]" = "hunt", when=No
 
         @functools.wraps(fn)
         async def wrapper(*args, **kwargs):
+            outermost = _board_push_depth.get() == 0
             token = _board_push_depth.set(_board_push_depth.get() + 1)
+            # A puzzle entering solved inside this call leaves a note here
+            # (_choose_solve_line); the outermost call's push carries it.
+            note_token = _board_push_solved.set(None) if outermost else None
             sheet_error = None
             try:
                 result = await fn(*args, **kwargs)
@@ -208,12 +217,18 @@ def pushes_board(hunt: "str | Callable[[dict[str, Any]], Any]" = "hunt", when=No
             finally:
                 depth = _board_push_depth.get()
                 _board_push_depth.reset(token)
+                solved = _board_push_solved.get()
+                if note_token is not None:
+                    _board_push_solved.reset(note_token)
             if depth == 1 and (when is None or when(result)):
                 bound = sig.bind(*args, **kwargs)
                 bound.apply_defaults()
                 self = bound.arguments["self"]
                 target = hunt(bound.arguments) if callable(hunt) else bound.arguments.get(hunt)
-                await self.notifier.board_changed(target)
+                if solved is None:
+                    await self.notifier.board_changed(target)
+                else:
+                    await self.notifier.board_changed(target, solved=solved)
             if sheet_error is not None:
                 raise sheet_error
             return result
@@ -5353,11 +5368,16 @@ class PuzzleService:
         return failed_group_ids, failed_puzzle_ids
 
     @pushes_board(matching=True)
-    async def solve(self, guild, hunt, puzzle, solution, *, solved_by=None, allow_short: bool = False):
+    async def solve(self, guild, hunt, puzzle, solution, *, solved_by=None, allow_short: bool = False,
+                    backsolved: bool = False, solver_id=None):
         """Mark a puzzle solved: set status/solution/solve_time, refresh metas,
         stamp the round solve_time if this is the round's meta, archive the sheet,
         and persist. RAISES on Sheets failure; edges decide tolerance and
         presentation (channel reposition + embed live at the edges).
+
+        `backsolved` records the solve with the `backsolved` status instead of
+        `solved`; nothing else differs. `solver_id` is the solver's Discord user
+        id, for the line the solve is announced with (notifier.choose_solve_line).
 
         Returns True if the solve was applied, False if rejected (empty solution
         with no existing solution — matches _solve_impl's guard). Raises
@@ -5379,9 +5399,13 @@ class PuzzleService:
         with self._mini_count_follows(puzzle):
             puzzle.status = "solved"
             added = record_solve(puzzle, solution, by=solved_by)
+            if backsolved:
+                # After record_solve, which labels a puzzle entering solved "solved".
+                puzzle.status = BACKSOLVED_STATUS
             targets = self._placed_targets(puzzle, self._auto_place_new(puzzle))
             puzzle.solve_time = datetime.datetime.now(tz=pytz.UTC)
             puzzle.solved_by = solved_by
+            self._choose_solve_line(puzzle, solver_id)
             PuzzleJsonDb.commit(puzzle)
             if not was_solved:
                 await self._announce_to_fed(guild, puzzle, "solved", old_solution, puzzle.solution,
@@ -6123,6 +6147,16 @@ class PuzzleService:
             guild, hunt, HuntCategoryDb, channel, puzzle.solved
         )
 
+    @staticmethod
+    def _choose_solve_line(puzzle, solver_id=None) -> None:
+        """Choose the line this solve is announced with, once, as the puzzle
+        enters solved: the channel's embed (Notifier.answer_written) reads the
+        same one from the puzzle, and the board push of the call under way
+        carries it to the dashboards (pushes_board)."""
+        from bot.core.notifier import choose_solve_line, solved_note
+        choose_solve_line(puzzle, solver_id)
+        _board_push_solved.set(solved_note(puzzle, solver_id))
+
     async def _finish_answer_write(self, guild, hunt, puzzle, *, was_solved: bool,
                                    old_solution: str, kind: str, by: str | None,
                                    answer: str | None = None) -> None:
@@ -6145,6 +6179,7 @@ class PuzzleService:
         if puzzle.solved and not was_solved:
             puzzle.solve_time = datetime.datetime.now(tz=pytz.UTC)
             puzzle.solved_by = by
+            self._choose_solve_line(puzzle)
             PuzzleJsonDb.commit(puzzle)
             await self._announce_to_fed(guild, puzzle, "solved", old_solution, puzzle.solution,
                                         targets=new_targets)

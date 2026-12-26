@@ -159,7 +159,7 @@ async def _solve(pid, choice, *, on_wait=None):
     cog, _env = _cog(puzzle, ctx)
     held = []
 
-    async def solve(_g, _h, p, solution, *, solved_by=None, allow_short=False):
+    async def solve(_g, _h, p, solution, *, solved_by=None, allow_short=False, **kw):
         if not allow_short:
             raise AnswerCountShort(2, 3)
         held.append(("solve", _PUZZLE_LOCKS[pid].locked()))

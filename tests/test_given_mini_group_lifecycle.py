@@ -16,7 +16,7 @@ import itertools
 import re
 import time
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import discord
 
@@ -351,6 +351,10 @@ async def test_a_mini_with_a_given_group_solves_exactly_as_one_without():
     """Same solve, two identical setups but for the given group: the Discord, Sheets
     and notifier calls and the announcement text are the same."""
     h = _new_hunt()
+    # A solve's board push carries a line picked at random (bot/core/solve_lines.py):
+    # pinned, so the two runs' notifier calls can be compared exactly.
+    pick = patch("bot.core.solve_lines.random.choice", lambda lines: lines[0])
+    pick.start()
     try:
         svc = _service()
         # The parent's own matching tab (stage 3) is refreshed in the background,
@@ -399,6 +403,7 @@ async def test_a_mini_with_a_given_group_solves_exactly_as_one_without():
         assert a == b
         assert given_runs == [[with_group["p"]], []]
     finally:
+        pick.stop()
         _cleanup(h)
 
 

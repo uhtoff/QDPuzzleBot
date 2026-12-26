@@ -19,6 +19,25 @@ default_config = {
     "max_channels_per_category": 50,
 }
 
+def _lines_by_user(raw) -> "dict[int, list[str]]":
+    """{Discord user id: that person's lines} from the config value. Anything
+    malformed (a key that is not an id, a value that is not a list, a line that
+    is not text) is left out with a warning, never raised."""
+    if not isinstance(raw, dict):
+        if raw:
+            logger.warning("solve_lines_by_user must be an object of user id -> list of lines")
+        return {}
+    result = {}
+    for key, lines in raw.items():
+        if not str(key).isdigit() or not isinstance(lines, list):
+            logger.warning("solve_lines_by_user: entry %r ignored", key)
+            continue
+        kept = [line.strip() for line in lines if isinstance(line, str) and line.strip()]
+        if kept:
+            result[int(key)] = kept
+    return result
+
+
 class Config:
     def __init__(self, filename="config.json"):
         self.filename = filename
@@ -115,6 +134,9 @@ class Config:
         self.development = self.config.get("development", default_config.get("development"))
         self.max_channels_per_category = int(self.config.get(
             "max_channels_per_category", default_config.get("max_channels_per_category")))
+        # Extra solve lines for particular people (bot/core/solve_lines.py):
+        # {"<Discord user id>": ["line", ...]}. Empty by default: nobody.
+        self.solve_lines_by_user = _lines_by_user(self.config.get("solve_lines_by_user"))
 
     @property
     def web_google_oauth_enabled(self) -> bool:

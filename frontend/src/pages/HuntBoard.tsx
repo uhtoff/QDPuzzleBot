@@ -19,7 +19,8 @@ import { useMediaQuery } from "@mantine/hooks";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { notifications } from "@mantine/notifications";
 import { IconArrowLeft, IconBrowserX } from "@tabler/icons-react";
-import { givenWritesInFlight, useEvidence, useHunt } from "../api";
+import { givenWritesInFlight, useEvidence, useHunt, useMe } from "../api";
+import { solveToast } from "../lib/solveToast";
 import { boardLinkFromMessage, closeSolved, extensionSupports } from "../lib/extension";
 import { boardViews, type BoardView } from "../lib/boardViews";
 import { boardGroupRows, filterActive, type PuzzleFilter } from "../lib/puzzleFilter";
@@ -250,8 +251,13 @@ export default function HuntBoard() {
   const { data: evidence, isPending: evidencePending } = useEvidence(uid ?? "");
   const { viewAs } = useViewAs();
   const qc = useQueryClient();
-  const live = useActivityFeed((u) => {
+  const { data: me } = useMe();
+  const live = useActivityFeed((u, event) => {
     if (u === uid) {
+      // A solve's push carries the line it was announced with: shown from the
+      // event itself, so no tab asks the server for anything more.
+      const toast = solveToast(event.solved, me?.id);
+      if (toast) notifications.show({ ...toast, color: "green", autoClose: 6000 });
       // Not while this tab has a given-answer write in flight: the refetch would
       // take the later taps' shown state off the screen. The last write to
       // settle refetches the board itself (api.ts, givenWritesInFlight).

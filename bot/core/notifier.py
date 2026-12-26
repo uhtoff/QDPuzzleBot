@@ -15,6 +15,10 @@ import abc
 import logging
 from typing import TYPE_CHECKING, List, Optional, cast
 
+from bot.core import solve_lines
+from bot.core.constants import BACKSOLVED_STATUS
+from bot.utils import config
+
 if TYPE_CHECKING:
     from discord.ext.commands import AutoShardedBot, Bot
 
@@ -53,8 +57,11 @@ class Notifier(abc.ABC):
         targeted group kept) after a type change."""
 
     @abc.abstractmethod
-    async def board_changed(self, hunt) -> None:
-        """Notify that the board state has changed for this hunt (Phase B)."""
+    async def board_changed(self, hunt, solved=None) -> None:
+        """Notify that the board state has changed for this hunt (Phase B).
+        `solved` is given only when the change is a puzzle entering solved:
+        solved_note's dict, which rides the same board push so every open
+        dashboard of the hunt can show the solve's line without asking."""
 
     async def sheet_moved(self, hunt, puzzle_ids) -> None:
         """Tell open browser tabs that these puzzles' sheets have a new address
@@ -131,7 +138,7 @@ class NullNotifier(Notifier):
     async def refresh_group_info(self, guild=None, hunt=None, tag_group=None) -> None:
         return None
 
-    async def board_changed(self, hunt=None) -> None:
+    async def board_changed(self, hunt=None, solved=None) -> None:
         return None
 
     async def feeder_answer_changed(self, guild=None, puzzle=None, targets=None,
@@ -157,7 +164,7 @@ class DiscordNotifier(Notifier):
     def _cog(self) -> "Puzzles | None":
         return cast("Puzzles | None", self.bot.get_cog("Puzzles"))
 
-    async def board_changed(self, hunt=None) -> None:
+    async def board_changed(self, hunt=None, solved=None) -> None:
         return None
 
     async def feeder_answer_changed(self, guild, puzzle, targets, kind, old, new, *,
@@ -198,7 +205,8 @@ class DiscordNotifier(Notifier):
         if post is not None:
             try:
                 embed = build_answer_embed(self._emoji(guild), puzzle, transition, mode, origin,
-                                           prev_solution=prev_solution, note=note)
+                                           prev_solution=prev_solution, note=note,
+                                           backsolved_emoji=backsolved_emoji(guild))
                 await post(embed=embed)
             except Exception:
                 logger.exception("answer_written: failed to post the %s embed for puzzle %s",
@@ -424,9 +432,13 @@ class CompositeNotifier(Notifier):
         for n in self._notifiers:
             await n.refresh_group_info(guild, hunt, tag_group)
 
-    async def board_changed(self, hunt=None) -> None:
+    async def board_changed(self, hunt=None, solved=None) -> None:
         for n in self._notifiers:
-            await n.board_changed(hunt)
+            # Passed only when there is one, so a plain push stays board_changed(hunt).
+            if solved is None:
+                await n.board_changed(hunt)
+            else:
+                await n.board_changed(hunt, solved=solved)
 
     async def sheet_moved(self, hunt, puzzle_ids) -> None:
         for n in self._notifiers:
@@ -587,14 +599,81 @@ def build_unsolved_embed(emoji, prev_solution, follow_up):
     return embed
 
 
-def build_solved_embed(emoji, puzzle, follow_up):
+def is_backsolve(puzzle) -> bool:
+    """True for a solve recorded as a backsolve (the `backsolved` status)."""
+    return str(getattr(puzzle, "status", "") or "").lower() == BACKSOLVED_STATUS
+
+
+def choose_solve_line(puzzle, solver_id=None, picker=None) -> str:
+    """Choose the line this full solve (or backsolve) of `puzzle` is announced
+    with, and keep it on the puzzle so the channel's embed and the dashboard's
+    toast show the same one. The pool follows the puzzle's status; `solver_id`
+    (a Discord user id) adds that person's own lines, if config.json lists any
+    (`solve_lines_by_user`). `picker` is for tests (solve_lines.choose_line)."""
+    extra = ()
+    if solver_id is not None and str(solver_id).isdigit():
+        extra = (getattr(config, "solve_lines_by_user", None) or {}).get(int(solver_id), ())
+    puzzle.solve_line = solve_lines.choose_line(is_backsolve(puzzle), extra=extra, picker=picker)
+    return puzzle.solve_line
+
+
+def solve_line(puzzle) -> str:
+    """The line this solve is announced with: the one the solve chose
+    (PuzzleService), or one chosen now when none was kept."""
+    line = getattr(puzzle, "solve_line", None)
+    return line if isinstance(line, str) and line else choose_solve_line(puzzle)
+
+
+def solved_note(puzzle, solver_id=None) -> dict:
+    """What a board push says about a puzzle that has just entered solved, for
+    the dashboard's toast: the puzzle, the line (the same one the channel's
+    embed shows), whether it was a backsolve, and who solved it. `solver_id` is
+    the solver's Discord user id when known: their own dashboard skips the
+    toast, since the solve they sent already ends with the line."""
+    return {
+        "puzzle_id": puzzle.id,
+        "name": puzzle.name,
+        "line": solve_line(puzzle),
+        "backsolved": is_backsolve(puzzle),
+        "by": getattr(puzzle, "solved_by", None),
+        "solver_id": int(solver_id) if solver_id is not None and str(solver_id).isdigit() else None,
+    }
+
+
+# The server's own emoji for a backsolve is looked up by this name each time
+# (custom emoji belong to one server, so its id is never stored or written
+# here); a server without one gets the standard emoji below.
+BACKSOLVED_EMOJI_NAME = BACKSOLVED_STATUS
+BACKSOLVED_FALLBACK_EMOJI = "⏪"
+
+
+def backsolved_emoji(guild) -> str:
+    """The guild's custom emoji named "backsolved", as message text, or the
+    standard fallback when the guild has none."""
+    try:
+        for emoji in getattr(guild, "emojis", None) or ():
+            if emoji.name == BACKSOLVED_EMOJI_NAME:
+                return str(emoji)
+    except TypeError:
+        pass
+    return BACKSOLVED_FALLBACK_EMOJI
+
+
+def build_solved_embed(emoji, puzzle, follow_up, backsolved_emoji=BACKSOLVED_FALLBACK_EMOJI):
     """Shared "PUZZLE SOLVED!" embed formula (#79: this title/description was
     independently copied in the bang !solve command, web_post_solved_embed, and
     this module's cog-unavailable fallback — a wording/emoji change had to be
     made in three places). Only the Follow-up text is caller-specific (bang vs.
-    dashboard copy is deliberately different)."""
+    dashboard copy is deliberately different).
+
+    The opening line varies (solve_line, from the pools in solve_lines.py); a
+    backsolve has its own title, pool and emoji. This is the puzzle's own
+    channel only: what a fed meta's channel is told stays plain
+    (build_feeder_announcement)."""
     discord = __import__("discord")
-    description = f"{emoji} :partying_face: Great work! Marked the solution as `{puzzle.solution}`"
+    backsolved = is_backsolve(puzzle)
+    icon = backsolved_emoji if backsolved else ":partying_face:"
+    description = f"{emoji} {icon} {solve_line(puzzle)} Marked the solution as `{puzzle.solution}`"
     # "k of n" only for a multi-answer puzzle; a single answer reads as before.
     from bot.core.answers import answer_progress
     progress = answer_progress(puzzle)
@@ -603,8 +682,10 @@ def build_solved_embed(emoji, puzzle, follow_up):
     # Who solved it (migration 063): a dashboard solve has no !s message above it.
     solver = getattr(puzzle, "solved_by", None)
     if solver:
-        description += f"\nMarked solved by **{discord.utils.escape_markdown(solver)}**"
-    embed = discord.Embed(title="PUZZLE SOLVED!", description=description)
+        how = "backsolved" if backsolved else "solved"
+        description += f"\nMarked {how} by **{discord.utils.escape_markdown(solver)}**"
+    embed = discord.Embed(title="PUZZLE BACKSOLVED!" if backsolved else "PUZZLE SOLVED!",
+                          description=description)
     embed.add_field(name="Follow-up", value=follow_up)
     return embed
 
@@ -684,10 +765,12 @@ def count_lowered_note(puzzle, expected_before, declared_before) -> "Optional[st
     return None
 
 
-def build_answer_embed(emoji, puzzle, transition, mode, origin, *, prev_solution="", note=None):
+def build_answer_embed(emoji, puzzle, transition, mode, origin, *, prev_solution="", note=None,
+                       backsolved_emoji=BACKSOLVED_FALLBACK_EMOJI):
     """The one embed answer_written posts for `transition` (answer_transition)."""
     if transition == "solved":
-        embed = build_solved_embed(emoji, puzzle, _answer_follow_up(origin, "solved"))
+        embed = build_solved_embed(emoji, puzzle, _answer_follow_up(origin, "solved"),
+                                   backsolved_emoji=backsolved_emoji)
         if note:
             embed.description = f"{embed.description}\n{note}"
         return embed
