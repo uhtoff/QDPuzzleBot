@@ -1,5 +1,10 @@
 # Hand-test: one combined run (sheet engine, mode choice, board design)
 
+**RUN FINISHED 2026-12-26 on test (staging d5776112).** Everything passed or was fixed and
+re-checked, except: **R12 (the fold after the one-parent-per-request fix) was not ticked**;
+D37 to D39 (the Shell Game) were skipped as covered by D10, D3/D9 and C29; Part J see below.
+Re-checks R1 to R11 and R13 passed, including the browser tab following (R9, R10).
+
 **Parts F, G, H and J ticked 2026-12-26:** all passed (F17 on a second try, once the tester knew the
 dashboard follows the system's dark setting: "all legible"). Part J's eight lines were ticked inside ten
 seconds, so treat them as not individually run unless the user says otherwise.
