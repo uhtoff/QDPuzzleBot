@@ -891,7 +891,7 @@ class PuzzleService:
         solved line, solved ones at the end, all at the end when there is no
         line; every other channel of the category keeps its order. Computed
         once, from the channels as they are before anything moves. Raises when
-        the request fails; nothing has moved then."""
+        a request fails; the channels of the requests before it have moved."""
         if not items:
             return
         async with category_layout.layout_lock:
@@ -7064,7 +7064,7 @@ class PuzzleService:
 
         Raises RuntimeError("no_target_puzzle") if meta's target is missing,
         "discord_error" if the one request that moves the channels failed
-        (nothing has changed then),
+        (channels moved before the failed request stay moved; try again),
         "bad_destination" if the destination has no category, or "would_overflow"
         if placing the channels would push the destination past the soft cap and not
         *force*. Returns *destination*."""
@@ -7101,8 +7101,10 @@ class PuzzleService:
                 await self._place_channels_together(
                     guild, dest_primary, items, reason="consolidate_to")
             except Exception as error:
-                # One request, so nothing has moved: stop here, with the
-                # group's category and everything in it as they were.
+                # Stop here. Discord takes one channel per request, so the
+                # channels of the requests before the failed one HAVE moved;
+                # the group keeps its category, and a second try moves the
+                # rest (those already in the destination are left out above).
                 logger.exception("consolidate_to: could not place the channels of group %s "
                                  "in category %s", meta.id, dest_primary.id)
                 raise RuntimeError("discord_error") from error

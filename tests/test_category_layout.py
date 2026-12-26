@@ -883,7 +883,8 @@ async def test_unsplit_merges_solved_back_under_divider(monkeypatch):
     of the unsolved category, move the solved channels below it, delete the
     solved category, and delete the rows LAST.
 
-    The move is ONE bulk position update scoped to the unsolved category, built
+    The move is bulk position updates scoped to the unsolved category (one per
+    incoming channel), built
     from a single snapshot of its order: per-channel edit(position=...) calls
     each renumber the whole guild from the cache, which goes stale between
     calls, so later movers landed above the divider / above general (live bug
@@ -902,16 +903,23 @@ async def test_unsplit_merges_solved_back_under_divider(monkeypatch):
     goc.assert_awaited_once_with(
         guild=guild, category=u0, channel_name=SOLVE_DIVIDER,
         channel_type="text", position=3)    # 1 + max position (2) in u0
-    guild._state.http.bulk_channel_update.assert_awaited_once()
-    args, kwargs = guild._state.http.bulk_channel_update.await_args
-    assert args[0] == 42
-    assert args[1] == [
+    # Changed 2026-12-26: this used to expect ONE request naming both solved
+    # channels' new parent, which is the request Discord refuses (code 40009,
+    # one parent change per request; seen on the test server). Same final
+    # positions, same order, still worked out from one snapshot: now one
+    # request per incoming channel.
+    calls = guild._state.http.bulk_channel_update.await_args_list
+    assert [c.args[0] for c in calls] == [42, 42]
+    staying = [
         {"id": 1002, "position": 0},
         {"id": 1001, "position": 1},
         {"id": 1000, "position": 2},
         {"id": 999, "position": 3},                      # divider
-        {"id": 2001, "position": 4, "parent_id": 100},  # solved, original order
-        {"id": 2000, "position": 5, "parent_id": 100},
+    ]
+    assert [c.args[1] for c in calls] == [
+        staying + [{"id": 2001, "position": 4, "parent_id": 100}],   # solved, original order
+        staying + [{"id": 2001, "position": 4},
+                   {"id": 2000, "position": 5, "parent_id": 100}],
     ]
     for ch in s0.channels:
         ch.edit.assert_not_awaited()
@@ -1567,3 +1575,50 @@ async def test_add_missing_divider_reports_none_if_it_never_reaches_the_cache(mo
     _creates_divider(monkeypatch, cat, reaches_cache=False)
     monkeypatch.setattr(layout, "_DIVIDER_WAIT_DELAY", 0)
     assert await layout.add_missing_divider(MagicMock(), cat) is None
+
+
+# Discord changes one channel's parent per request (code 40009; test server
+# 2026-12-25, hand-test D13: a fold of several channels was refused whole).
+
+def _outsider(name, cid):
+    ch = MagicMock(); ch.name = name; ch.id = cid
+    return ch
+
+
+@pytest.mark.asyncio
+async def test_several_incoming_channels_go_one_parent_change_per_request():
+    cat = _tidy_cat([("general", 1), (SOLVE_DIVIDER, 99), ("s-a", 11)])
+    a, b = _outsider("kid", 31), _outsider("extra", 32)
+    general, divider, solved = cat.text_channels
+    guild = MagicMock(id=42)
+    guild._state.http.bulk_channel_update = AsyncMock()
+
+    await layout.apply_category_order(guild, cat, [general, a, b, divider, solved],
+                                      reason="fold")
+
+    calls = [c.args[1] for c in guild._state.http.bulk_channel_update.await_args_list]
+    # Every request names exactly one parent change, and the final positions
+    # of everything in the category by then.
+    assert calls == [
+        [{"id": 1, "position": 0}, {"id": 31, "position": 1, "parent_id": 100},
+         {"id": 99, "position": 3}, {"id": 11, "position": 4}],
+        [{"id": 1, "position": 0}, {"id": 31, "position": 1},
+         {"id": 32, "position": 2, "parent_id": 100},
+         {"id": 99, "position": 3}, {"id": 11, "position": 4}],
+    ]
+
+
+@pytest.mark.asyncio
+async def test_one_incoming_channel_is_still_one_request():
+    cat = _tidy_cat([("general", 1), (SOLVE_DIVIDER, 99)])
+    a = _outsider("kid", 31)
+    general, divider = cat.text_channels
+    guild = MagicMock(id=42)
+    guild._state.http.bulk_channel_update = AsyncMock()
+
+    await layout.apply_category_order(guild, cat, [general, a, divider], reason="move")
+
+    guild._state.http.bulk_channel_update.assert_awaited_once()
+    assert guild._state.http.bulk_channel_update.await_args.args[1] == [
+        {"id": 1, "position": 0}, {"id": 31, "position": 1, "parent_id": 100},
+        {"id": 99, "position": 2}]
