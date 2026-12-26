@@ -6,6 +6,8 @@ export function roleErrorMessage(error: unknown): string {
     role_not_allowed: "That role can't be used as a team role.",
     same_role: "The hunt already uses that role.",
     role_empty: "Nobody is in that role, so nobody could see the hunt.",
+    not_a_member: "You need to be on that server to do this.",
+    hub_unavailable: "You need to be an admin on the hub to archive to it.",
     confirm_mismatch: "The name didn't match.",
     use_hub_archive: "A team hunt is archived to its hub.",
   };
