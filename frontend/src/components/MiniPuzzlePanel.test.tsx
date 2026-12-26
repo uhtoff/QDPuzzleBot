@@ -29,6 +29,13 @@ describe("MiniPuzzlePanel row", () => {
     expect(html).not.toContain("Delete mini-puzzle");
     expect(html).not.toContain("Answer…");
   });
+  it("takes its background and border from the colour scheme, not a fixed light grey", () => {
+    // Dark mode (user, 2026-12-26): the panel was a near-white band with pale text on it.
+    const html = wrap(<MiniPuzzlePanel parentId={9} minis={minis} uid="h" onOpen={open} />);
+    expect(html).toContain("light-dark(var(--mantine-color-gray-0), var(--mantine-color-dark-6))");
+    expect(html).toContain("var(--mantine-color-default-border)");
+    expect(html).not.toMatch(/(background|border-top)[^;"]*:\s*[^;"]*var\(--mantine-color-gray-[0-9]\)\s*[;"]/);
+  });
   it("numbers each child and shows a solved one's answer", () => {
     const html = wrap(<MiniPuzzlePanel parentId={9} minis={minis} uid="h" onOpen={open} />);
     expect(html.indexOf("1.")).toBeLessThan(html.indexOf("First Mini"));
