@@ -41,6 +41,10 @@ export interface GuildSettingsValues {
   multi_team_category: string;
   /** Category archive channels go at the top of ("" = top level). */
   archive_category: string;
+  /** Hub: the emoji names pinned for new team servers, in copy order. */
+  setup_emoji: string[];
+  /** Hub: how many still emoji a team server is filled up to (0 = pinned only). */
+  setup_emoji_fill: number;
   admin_role_ids: string[];
   organiser_role_ids: string[];
 }
@@ -52,6 +56,8 @@ export interface GuildSettingsResponse {
   roles: GuildRole[];
   /** This server's category names, in channel-list order. */
   categories: string[];
+  /** This server's custom emoji names. */
+  emoji: string[];
   your_role_ids: string[];
 }
 
