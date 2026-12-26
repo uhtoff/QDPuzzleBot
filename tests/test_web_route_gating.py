@@ -36,6 +36,7 @@ EXPECTED = {
     # --- admin ---------------------------------------------------------------
     ("POST", "/hunts"): "admin",
     ("DELETE", "/hunts/<uid>"): "admin",
+    ("GET", "/hunts/<uid>/roles"): "admin",
     ("PATCH", "/hunts/<uid>/settings"): "admin",
     ("POST", "/hunts/<uid>/archive"): "admin",
     ("POST", "/hunts/<uid>/archive-to-hub"): "admin",
@@ -198,6 +199,14 @@ PUBLIC = {
 # a new one cannot land ungated and vanish into an unnamed residue: adding a
 # route means choosing a list, which is the decision this file exists to force.
 UNGATED_REMAINDER = [
+    # Root's Helping page: no role tier, @root_required instead (404 to others),
+    # pinned by test_every_root_route_carries_root_required.
+    ("DELETE", "/root/hunts/<uid>"),
+    ("GET", "/root/hunts"),
+    ("GET", "/root/hunts/<uid>/roles"),
+    ("POST", "/root/hunts/<uid>/archive"),
+    ("POST", "/root/hunts/<uid>/archive-to-hub"),
+    ("POST", "/root/hunts/<uid>/role"),
     ("DELETE", "/evidence/<int:item_id>"),
     ("DELETE", "/media/<int:media_id>/markup/<int:mark_id>"),
     ("DELETE", "/puzzles/<int:puzzle_id>/images/<int:image_id>"),

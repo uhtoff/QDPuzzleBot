@@ -1,0 +1,169 @@
+"""Root's Helping page: fix any hunt's team role, archive it or delete it
+without being on its team (spec 2026-12-26-root-helping-page-design).
+
+Separate routes on purpose: ``hunt_visible`` is untouched, so root gains no
+board, chat or extension data. Nothing here returns a puzzle, group or category
+name; failures are counts. Every route answers 404 to anyone who is not root.
+Each change is posted to the server's bot channel.
+"""
+import discord
+from quart import Blueprint, jsonify, request
+
+from bot.core import hub_channel
+
+from . import actions, data
+from .auth import current_user, login_required
+from .load import root_required
+from .typed_app import bot_app, puzzles_cog
+
+helping_bp = Blueprint("helping", __name__, url_prefix="/api/root")
+
+
+@helping_bp.route("/hunts")
+@root_required
+@login_required
+async def helping_hunts():
+    rows = await data.fetch_all(
+        "SELECT hunts.uid, hunts.name, hunts.role_id, hunts.archived, "
+        "hunts.roster_role_id, guilds.guild_id AS guild_snowflake, "
+        "(SELECT COUNT(*) FROM puzzle WHERE puzzle.hunt_id = hunts.id) AS puzzle_count "
+        "FROM `hunts` JOIN `guilds` ON hunts.guild_id = guilds.id "
+        "ORDER BY hunts.archived ASC, hunts.id DESC")
+    out = []
+    for row in rows:
+        if not row["uid"]:
+            continue
+        guild = bot_app().bot.get_guild(int(row["guild_snowflake"]))
+        role_id = int(row["role_id"] or 0)
+        role = guild.get_role(role_id) if guild is not None and role_id else None
+        out.append({
+            "uid": row["uid"],
+            "name": row["name"],
+            "server": guild.name if guild is not None else None,
+            "is_gated": bool(role_id),
+            "role_name": role.name if role is not None else None,
+            "puzzle_count": int(row["puzzle_count"]),
+            "archived": bool(row["archived"]),
+            "is_team_hunt": bool(row["roster_role_id"]),
+        })
+    return jsonify({"hunts": out})
+
+
+async def _hunt(uid):
+    """(hunt, guild or None, guild snowflake, None), or a refusal in the last."""
+    from bot.store import HuntJsonDb
+
+    row = await data.get_hunt_by_uid(uid)
+    hunt_obj = HuntJsonDb.get_by_attr(id=row["id"]) if row else None
+    if hunt_obj is None:
+        return None, None, None, (jsonify({"error": "hunt_not_found"}), 404)
+    snowflake = (await data.get_guilds_map()).get(row["guild_id"], {}).get("guild_snowflake")
+    guild = bot_app().bot.get_guild(int(snowflake)) if snowflake else None
+    return hunt_obj, guild, snowflake, None
+
+
+async def _note(guild, hunt_name, what):
+    """Tell the server what root did from outside the hunt. Never raises."""
+    if guild is None:
+        return
+    who = (current_user() or {}).get("username") or "the bot operator"
+    await hub_channel.post(guild, f":wrench: **{who}** {what} **{hunt_name}** from the dashboard.",
+                           allowed_mentions=discord.AllowedMentions.none())
+
+
+def _succeeded(response) -> bool:
+    status = response[1] if isinstance(response, tuple) else response.status_code
+    return status < 300
+
+
+@helping_bp.route("/hunts/<uid>/roles")
+@root_required
+@login_required
+async def helping_roles(uid):
+    _hunt_obj, guild, _snowflake, refused = await _hunt(uid)
+    if refused:
+        return refused
+    cog = puzzles_cog()
+    if cog is None or guild is None:
+        return jsonify({"error": "bot_unavailable"}), 503
+    return jsonify({"roles": actions.role_choices(cog, guild)})
+
+
+@helping_bp.route("/hunts/<uid>/role", methods=["POST"])
+@root_required
+@login_required
+async def helping_set_role(uid):
+    hunt_obj, guild, snowflake, refused = await _hunt(uid)
+    if refused:
+        return refused
+    assert hunt_obj is not None
+    cog = puzzles_cog()
+    if cog is None or guild is None:
+        return jsonify({"error": "bot_unavailable"}), 503
+    body = await request.get_json(silent=True) or {}
+    role_id = str(body.get("role_id") or "")
+    # actor None: root is never added to the team it is helping.
+    failed, refused = await actions.regate_from_body(cog, guild, hunt_obj, role_id, None)
+    if refused is not None:
+        return refused
+    assert failed is not None
+    actions._notify_board(hunt_obj.uid, snowflake)
+    await actions._audit("set_hunt_role", hunt_uid=uid, detail=f"root role_id={role_id}")
+    role = guild.get_role(int(role_id))
+    await _note(guild, hunt_obj.name,
+                f"changed the team role to **{role.name if role else role_id}** on")
+    return jsonify({"ok": True, "failed_count": len(failed)})
+
+
+@helping_bp.route("/hunts/<uid>/archive", methods=["POST"])
+@root_required
+@login_required
+async def helping_archive(uid):
+    hunt_obj, guild, snowflake, refused = await _hunt(uid)
+    if refused:
+        return refused
+    assert hunt_obj is not None
+    response = await actions.set_archived(hunt_obj, snowflake, uid)
+    if _succeeded(response):
+        await _note(guild, hunt_obj.name,
+                    "archived" if hunt_obj.archived else "unarchived")
+    return response
+
+
+@helping_bp.route("/hunts/<uid>/archive-to-hub", methods=["POST"])
+@root_required
+@login_required
+async def helping_archive_to_hub(uid):
+    hunt_obj, guild, _snowflake, refused = await _hunt(uid)
+    if refused:
+        return refused
+    assert hunt_obj is not None
+    cog = puzzles_cog()
+    if cog is None or guild is None:
+        return jsonify({"error": "bot_unavailable"}), 503
+    response = await actions.start_hub_archive(hunt_obj, guild, cog, uid)
+    if _succeeded(response):
+        await _note(guild, hunt_obj.name, "started archiving to the hub")
+    return response
+
+
+@helping_bp.route("/hunts/<uid>", methods=["DELETE"])
+@root_required
+@login_required
+async def helping_delete(uid):
+    hunt_obj, guild, _snowflake, refused = await _hunt(uid)
+    if refused:
+        return refused
+    assert hunt_obj is not None
+    body = await request.get_json(silent=True) or {}
+    if body.get("confirm_name") != hunt_obj.name:
+        return jsonify({"error": "confirm_mismatch"}), 400
+    cog = puzzles_cog()
+    if cog is None:
+        return jsonify({"error": "bot_unavailable"}), 503
+    failed, refused = await actions.run_delete_hunt(hunt_obj, guild, cog, uid)
+    if refused is not None:
+        return refused
+    assert failed is not None
+    await _note(guild, hunt_obj.name, "deleted")
+    return jsonify({"ok": True, "failed_count": len(failed)})
