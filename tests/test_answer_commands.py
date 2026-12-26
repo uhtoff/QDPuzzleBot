@@ -127,7 +127,7 @@ class TestSolveCutShort:
         puzzle = _short_puzzle()
         cog = _wire(make_cog(puzzle=puzzle))
 
-        async def _solve(guild, hunt, p, solution, *, solved_by=None, allow_short=False):
+        async def _solve(guild, hunt, p, solution, *, solved_by=None, allow_short=False, **kw):
             if not allow_short:
                 raise AnswerCountShort(2, 3)
             p.solved = True
@@ -201,7 +201,7 @@ class TestSolveLowersGuess:
         puzzle.expected_answers_confirmed = False
         cog = _wire(make_cog(puzzle=puzzle))
 
-        async def _solve(guild, hunt, p, solution, *, solved_by=None, allow_short=False):
+        async def _solve(guild, hunt, p, solution, *, solved_by=None, allow_short=False, **kw):
             p.solved = True
             p.solution = "APPLE/KIWI"
             p.answers = _rows("APPLE", "KIWI")
@@ -221,7 +221,7 @@ class TestSolveLowersGuess:
         puzzle = make_puzzle(id=1, solved=False)
         cog = _wire(make_cog(puzzle=puzzle))
 
-        async def _solve(guild, hunt, p, solution, *, solved_by=None, allow_short=False):
+        async def _solve(guild, hunt, p, solution, *, solved_by=None, allow_short=False, **kw):
             p.solved = True
             p.solution = "KIWI"
             p.answers = _rows("KIWI")

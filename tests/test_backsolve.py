@@ -284,3 +284,106 @@ async def test_web_backsolved_means_nothing_to_a_partial(web):
     assert resp.status_code == 200
     web.cog.service.solve.assert_not_awaited()
     assert web.cog.service.add_partial.await_args.kwargs == {"by": "Ann"}
+
+
+# ------------------------------------------------------------------ where the sheet goes
+# The four placements a solve chooses between (PuzzleService._enter_solved),
+# and the delayed move's worker: a backsolve must take each exactly as a solve.
+from tests.test_solve_move_deferred import _patched, _service, _solvable  # noqa: E402
+from tests.test_solve_move_worker import NOW, ROW, _World, _kid  # noqa: E402
+
+
+def _group_file_case():
+    kid = _solvable()
+    kid.google_sheet_id, kid.shared_file = "GROUPFILE", True
+    return make_hunt(), kid
+
+
+def _mini_case():
+    return make_hunt(), _solvable(mini_of=7)
+
+
+def _delayed_case():
+    return make_hunt(), _solvable()
+
+
+def _immediate_case():
+    return make_hunt(solved_sheet_id=""), _solvable()
+
+
+PLACEMENTS = {
+    "group_file": (_group_file_case, "_solve_in_group_file"),
+    "mini_in_place": (_mini_case, "mark_solved_in_place"),
+    "delayed_move": (_delayed_case, "move_puzzle_to_solved_sheet"),
+    "immediate_move": (_immediate_case, "move_puzzle_to_solved_sheet"),
+}
+
+
+async def _placed(case, backsolved):
+    """Solve one fresh puzzle; returns what was done with its sheet."""
+    patchers, moves = _patched()
+    try:
+        svc, cog = _service()
+        svc._solve_in_group_file = AsyncMock()
+        svc._settle_group_file_folder = AsyncMock()
+        hunt, kid = case()
+        assert await svc.solve(None, hunt, kid, "ANSWER", backsolved=backsolved) is True
+        return {
+            "status": kid.status,
+            "solved": kid.solved,
+            "group_file": svc._solve_in_group_file.await_count,
+            "in_place": cog.mark_solved_in_place.await_count,
+            "move": [(c.args[1:], c.kwargs.get("defer_move"))
+                     for c in cog.move_puzzle_to_solved_sheet.await_args_list],
+            "scheduled": [c.args[:5] for c in moves.schedule.call_args_list],
+        }
+    finally:
+        for p in patchers:
+            p.stop()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", list(PLACEMENTS))
+async def test_a_backsolve_places_the_sheet_exactly_as_a_solve_does(name):
+    case, used = PLACEMENTS[name]
+    solve = await _placed(case, False)
+    back = await _placed(case, True)
+    assert (solve.pop("status"), back.pop("status")) == ("solved", "backsolved")
+    assert back == solve and back["solved"] is True
+    # Guard against agreeing on nothing: each case takes the placement it names.
+    took = {"_solve_in_group_file": back["group_file"], "mark_solved_in_place": back["in_place"],
+            "move_puzzle_to_solved_sheet": len(back["move"])}
+    assert {k for k, n in took.items() if n} == {used}
+    assert bool(back["scheduled"]) is (name == "delayed_move")
+    if name == "delayed_move":
+        assert back["move"] == [((), True)]
+        assert back["scheduled"] == [(10, 1, "solve", "SHEET1", "111")]
+
+
+@pytest.mark.asyncio
+async def test_the_delayed_move_carries_a_backsolved_puzzle_across():
+    kid, _extra = _kid()
+    kid.status = "backsolved"
+    with _World(kid) as w:
+        moved = await w.svc.apply_due_solve_move(ROW, NOW)
+        assert moved is kid
+        assert (kid.google_page_id, kid.on_solved_sheet) == ("911", True)
+        w.moves.mark_done.assert_called_once_with(77, "ARCHIVE1", "911", NOW)
+        w.moves.mark_cancelled.assert_not_called()
+        assert kid.status == "backsolved"
+
+
+@pytest.mark.asyncio
+async def test_unsolving_a_backsolved_puzzle_cancels_its_pending_move():
+    patchers, moves = _patched()
+    try:
+        svc, cog = _service()
+        kid = _solvable(solved=True, solution="ANSWER", status="backsolved")
+        await svc.unsolve(None, make_hunt(), kid)
+        moves.cancel_pending.assert_called_once()
+        assert moves.cancel_pending.call_args.args[:2] == (1, "solve")
+        cog.restore_puzzle_from_solved_sheet.assert_awaited_once()
+        assert kid.status == "unsolved" and not kid.solved
+    finally:
+        for p in patchers:
+            p.stop()
