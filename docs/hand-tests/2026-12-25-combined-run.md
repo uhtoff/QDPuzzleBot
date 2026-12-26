@@ -1,7 +1,7 @@
 # Hand-test: one combined run (sheet engine, mode choice, board design)
 
-**Parts D and E run 2026-12-25/26:** D7 was a script error (corrected below); D8, D13 and D25
-are open questions with the user; D12 fixed (R11); D37 to D39 (the Shell Game) skipped.
+**Parts D and E run 2026-12-25/26:** D7 was a script error (corrected below); D8 is an open question with the user; D12, D13 and D25 fixed (R11, R12, R13;
+`d5776112`); D37 to D39 (the Shell Game) skipped.
 
 **Status: Parts 0, A, B and C run on test on 2026-12-25** (B6, B7, B11, B14, B15, B22, C11,
 C31 and C36 failed; see Part R for what was fixed and what to re-run; B9 was not ticked, and
@@ -132,6 +132,8 @@ spreadsheet), which needs both the push and the rebuilt extension.
 - [ ] **R9** `!solve X` in Two's channel: two minutes later the browser tab open on Two follows it to the solved spreadsheet. (was B6)
 - [ ] **R10** `!unsolve` in Two's channel: the tab comes back at once and the browser tab follows it back. (was B11)
 - [ ] **R11** After `!extract_target_to_category` on a target whose sheet shares a file, the offer's two buttons read "Give it its own spreadsheet" and "Leave its sheet where it is" (not "Cancel"). (was D12)
+- [ ] **R12** In a groups hunt, extract a target that has at least two other channels in its group to its own category, then fold it back (`!consolidate_to` or the dashboard): every channel lands in the destination, unsolved above the solved line, and the emptied category is deleted. (was D13: Discord refused the fold with "Only one channel can have a parent_id modified at a time")
+- [ ] **R13** `!g Spare` in a groups hunt: the welcome message in its channel has a **Group spreadsheet** link that opens its file. (was D25)
 
 ## Part D: HT Groups (a groups hunt)
 
