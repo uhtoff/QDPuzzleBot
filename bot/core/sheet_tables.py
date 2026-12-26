@@ -27,6 +27,17 @@ Legacy names, for the record: contribution Tables were created unnamed
 confirmed no live spreadsheet still carries one of the older forms. If a rollup
 ever does come back blank on an old sheet, the one-line remedy is an allowlist
 of those legacy names here — not a return of the positional fallback.
+
+A renamed Table (2026-12-26). Sheets' Table toolbar offers Rename, and a renamed
+Table misses the name match. That is healed, without bringing the fallback back:
+when no Table carries the bot's name, a Table is adopted (renamed back, nothing
+else) only when it is BOTH anchored where the bot puts that kind of Table
+(`anchored_tables`: column A, at an expected header row) AND its header row
+starts with the column names the bot writes for that kind (`header_matches`:
+solver columns after the bot's are fine). Exactly one such Table is adopted;
+two are `AmbiguousTables` and neither is touched. The reads and the rename are
+GoogleSheets._adopt_renamed_table; a solver's own table fails one test or the
+other, so it is still never taken for the bot's.
 """
 
 EVIDENCE_TABLE_NAME = "Evidence"
@@ -75,3 +86,30 @@ def select_table(tables, name=None):
         if name is not None and t.get("name") == name:
             return t
     return None
+
+
+class AmbiguousTables(RuntimeError):
+    """More than one Table on a tab looks like the bot's renamed one: none is
+    adopted, and the tab is left as it is."""
+
+
+class UnrecognisedTable(RuntimeError):
+    """A Table sits where the bot's own belongs, under another name and with
+    other headings: it is not adopted, and nothing is built over it. The text
+    is shown to people (the roll-up's warning on the dashboard), so it is plain."""
+
+
+def anchored_tables(tables, header_rows):
+    """The Tables among `tables` anchored where the bot puts its own: starting
+    in column A, with their header on one of `header_rows` (0-based)."""
+    return [t for t in tables or []
+            if t.get("range", {}).get("startColumnIndex", 0) == 0
+            and t.get("range", {}).get("startRowIndex", 0) in header_rows]
+
+
+def header_matches(cells, headers):
+    """Whether a Table's header row `cells` starts with exactly one of the
+    bot's `headers` (lists of column names). A prefix, so columns a solver
+    added after the bot's still match; anything before or between them does not."""
+    cells = [str(c) for c in cells or []]
+    return any(cells[:len(h)] == list(h) for h in headers)

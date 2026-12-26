@@ -21,7 +21,8 @@ from bot.core.sheet_location import (Link, has_own_file, in_group_file, in_own_f
                                      new_sheets_get_own_file, spreadsheet_for)
 from bot.core.sheet_tables import (
     EVIDENCE_TABLE_NAME, MATCHING_FEEDERS_TABLE_NAME, MATCHING_METAS_TABLE_NAME,
-    contribution_table_name, page_table_renames, select_table,
+    AmbiguousTables, UnrecognisedTable, anchored_tables, contribution_table_name,
+    header_matches, page_table_renames, select_table,
 )
 from bot.utils.gsheets import get_sheet, get_drive, execute_with_retry, _is_retryable
 
@@ -1996,6 +1997,58 @@ class GoogleSheets(commands.Cog):
     # Evidence tab columns — all bot-owned. Column A (id) is the hidden key the
     # reconcile diffs on (the evidence item id; Source Puzzle names are not unique).
     EVIDENCE_HEADER = ["id", "Source Puzzle", "Note", "Target Puzzle", "Logged At"]
+    # Where a renamed Evidence Table is recognised (reconcile_table's `adopt`):
+    # header on the top row, starting with EVIDENCE_HEADER.
+    EVIDENCE_ADOPT = ((0,), (EVIDENCE_HEADER,))
+
+    async def _adopt_renamed_table(self, sheet, name, header_rows, headers, spreadsheet_id):
+        """The Table on `sheet` (one entry of a sheet_list) that is the bot's
+        `name` under another name, renamed back; None when there is none.
+
+        Called only after select_table missed. Strict, see bot/core/sheet_tables.py:
+        the Table must be anchored in column A with its header on one of
+        `header_rows` AND its header row must start with one of `headers` (the
+        column names the bot writes; solver columns after them are fine). One
+        header read per Table in the right place. The adoption is one
+        updateTable of the name: no row or column is touched. `sheet` is
+        updated in place, so a snapshot it came from stays usable.
+
+        Two matching Tables raise AmbiguousTables (logged), nothing sent. A
+        rename back that fails raises too: the caller must not go on as if the
+        tab had no Table."""
+        title = sheet["properties"].get("title")
+        page_id = sheet["properties"].get("sheetId")
+        placed = anchored_tables(sheet.get("tables"), header_rows)
+        if not placed or not title:
+            return None
+        safe_name = title.replace("'", "''")
+        width = max(len(h) for h in headers)
+        found = []
+        for t in placed:
+            rng = t.get("range", {})
+            row = rng.get("startRowIndex", 0) + 1
+            last = self._col_letter(max(rng.get("endColumnIndex", width), width) - 1)
+            resp = await self._values_get(spreadsheet_id, f"'{safe_name}'!A{row}:{last}{row}")
+            vals = resp.get("values") or []
+            if header_matches(vals[0] if vals else [], headers):
+                found.append(t)
+        if not found:
+            return None
+        if len(found) > 1:
+            logger.error(
+                "no Table named %r on page %s, and %d Tables there look like it (%s): "
+                "adopting none, the tab is left as it is", name, page_id, len(found),
+                ", ".join(repr(t.get("name")) for t in found))
+            raise AmbiguousTables(
+                f"{len(found)} Tables on page {page_id} look like {name!r}; none adopted")
+        table = found[0]
+        logger.warning("Table %r on page %s is the bot's %r under another name: "
+                       "renaming it back", table.get("name"), page_id, name)
+        await self.batch_update({"requests": [{"updateTable": {
+            "table": {"tableId": table["tableId"], "name": name},
+            "fields": "name"}}]}, spreadsheet_id=spreadsheet_id)
+        table["name"] = name
+        return table
 
     async def ensure_evidence_table(self, page_id, spreadsheet_id: str | None = None):
         """Prepare the Evidence tab: pin it just after Meta Matching, clear any
@@ -2274,7 +2327,8 @@ class GoogleSheets(commands.Cog):
                               whole_rows: bool = False,
                               skip_unchanged: bool = False,
                               rows_for_header=None,
-                              in_order: bool = False) -> bool:
+                              in_order: bool = False,
+                              adopt=None) -> bool:
         """Incrementally reconcile the native Table on `page_id` against the FULL
         `desired_rows` (the single source of truth — callers pass the whole desired
         set, not a pre-diff).
@@ -2340,6 +2394,11 @@ class GoogleSheets(commands.Cog):
         sends no batch at all. Fewer rows written is also fewer rows that a sort
         mid-refresh can misplace (review 2026-11-29, M5).
 
+        `adopt`, when given, is (header_rows, headers): where a Table that lost
+        `table_name` to a solver's rename is recognised and renamed back before
+        the reconcile refuses (_adopt_renamed_table; the Evidence tab passes
+        EVIDENCE_ADOPT). Two Tables that match are both left alone.
+
         Returns True when the reconcile ran (whether or not anything needed
         writing), False when it refused: the page is gone, or the Table it was
         asked for is not on it. Callers that report to a person name the False."""
@@ -2365,6 +2424,12 @@ class GoogleSheets(commands.Cog):
         # simply moving a table around the tab can change who comes first.
         tables = sheet.get("tables", []) or []
         table = select_table(tables, table_name)
+        if table is None and tables and adopt is not None:
+            try:
+                table = await self._adopt_renamed_table(
+                    sheet, table_name, adopt[0], adopt[1], spreadsheet_id)
+            except AmbiguousTables:
+                table = None        # logged there; refused below, nothing written
         if table is None and tables:
             # There ARE Tables here and none of them is ours — including the case
             # of a single one, which is a solver's when the name misses. Writing
@@ -2892,12 +2957,39 @@ class GoogleSheets(commands.Cog):
     # and demote removes _own_band_width (5 only when the Table has Image).
     CONTRIBUTION_WIDTH = 4
 
+    def _own_table_rows(self) -> tuple:
+        """The 0-based rows the header of a tab's own Table can be on: below
+        the full header, and a compact tab's (which is one row lower on tabs
+        made since the spacer row, see sheet_layout.COMPACT_TABLE_ROW)."""
+        from bot.cogs import sheet_layout
+        return (sheet_layout.FROZEN_ROWS, sheet_layout.COMPACT_TABLE_ROW)
+
+    async def _find_own_table(self, sheet, page_id, spreadsheet_id, puzzle=None):
+        """`sheet`'s own Table (contribution_table_name): by name, else one a
+        solver renamed, renamed back (_adopt_renamed_table: column A, a row of
+        _own_table_rows, header starting with _own_table_header(puzzle); with
+        no puzzle, with either kind's header). None when the tab has none.
+        Raises AmbiguousTables when two Tables look like it."""
+        name = contribution_table_name(page_id)
+        table = select_table(sheet.get("tables"), name)
+        if table is not None:
+            return table
+        headers = ((self._own_table_header(puzzle),) if puzzle is not None
+                   else (self.LEGACY_CONTRIBUTION_HEADER, self.GIVEN_TABLE_HEADER))
+        return await self._adopt_renamed_table(
+            sheet, name, self._own_table_rows(), headers, spreadsheet_id)
+
     async def _own_table(self, page_id, spreadsheet_id):
         """(table, tab title) of `page_id`'s own contribution Table from one
-        sheet_list read; (None, None) when the tab has none."""
+        sheet_list read; (None, None) when the tab has none. A Table a solver
+        renamed is found and renamed back (_find_own_table); two Tables that
+        look like it read as none."""
         for sh in (await self.sheet_list(spreadsheet_id))["sheets"]:
             if sh["properties"]["sheetId"] == int(page_id):
-                table = select_table(sh.get("tables"), contribution_table_name(page_id))
+                try:
+                    table = await self._find_own_table(sh, page_id, spreadsheet_id)
+                except AmbiguousTables:
+                    table = None
                 return (table, sh["properties"].get("title")) if table else (None, None)
         return None, None
 
@@ -3201,8 +3293,24 @@ class GoogleSheets(commands.Cog):
                 # transient Sheets 500, and in that window a solver's table was
                 # the lone one on the tab, so creation was skipped forever and
                 # the reconciler wrote the rollup into their data instead.
-                if select_table(s.get("tables"), contribution_table_name(page_id)):
+                # A Table a solver renamed is still ours: it is renamed back
+                # here rather than read as "no Table", which used to promote a
+                # compact tab a second time or add a Table over it. Two Tables
+                # that look like it raise (AmbiguousTables): nothing is built.
+                if await self._find_own_table(s, page_id, spreadsheet_id, puzzle):
                     return sheets
+                # A Table in the bot's place that is NOT recognised (renamed, and
+                # a heading changed too): stop here, with a message a person can
+                # act on. Going on used to add a Table over it, which Sheets
+                # refuses with an error about alternating colours (test server,
+                # 2026-12-26), or open four more columns on a compact tab.
+                if anchored_tables(s.get("tables"), self._own_table_rows()):
+                    wanted = ", ".join(self._own_table_header(puzzle)[1:])
+                    raise UnrecognisedTable(
+                        "The bot can't recognise its table on this tab: the table has been "
+                        "renamed and its first column headings have changed. Put the "
+                        f"headings back ({wanted}) and the bot will rename the table and "
+                        "carry on.")
                 break
         header_kw = self._own_table_kw(puzzle)
         tab_name = await self.get_page_name_by_id(page_id, spreadsheet_id)

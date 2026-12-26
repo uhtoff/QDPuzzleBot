@@ -14,6 +14,7 @@
   "debug_port": 29781,
   "development": false,
   "max_channels_per_category": 50,
+  "solve_lines_by_user": {},
   "web": {
     "enabled": false,
     "host": "127.0.0.1",

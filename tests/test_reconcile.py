@@ -13,7 +13,7 @@ from bot.core.reconcile import ReconcileReport
 from bot.cogs.puzzles import Puzzles
 from bot.core.sheet_location import spreadsheet_for
 from bot.store.puzzle_data import PuzzleData
-from tests.conftest import make_hunt
+from tests.conftest import make_cog, make_ctx, make_hunt
 
 
 # --------------------------------------------------------------------------
@@ -880,9 +880,10 @@ def test_orphan_scan_spares_the_hunt_general_channel():
 # Existing hunts pick up sheet links on `reconcile apply`
 # --------------------------------------------------------------------------
 
-def _run_reconcile_with_links(apply, *, fail_groups=(), link_failures=None):
+def _run_reconcile_with_links(apply, *, fail_groups=(), link_failures=None, part=None):
     """Run reconcile over two puzzles (one meta group among two groups) and
-    return (report, call order, refresh_header_links mock, refresh_targets mock)."""
+    return (report, call order, refresh_header_links mock, refresh_targets mock).
+    *part* is passed on only when given, so the default run is today's call."""
     svc = _service()
     p1 = _puzzle(name="A", id=1, google_page_id="11")
     p2 = _puzzle(name="B", id=2, google_page_id="22")
@@ -902,16 +903,27 @@ def _run_reconcile_with_links(apply, *, fail_groups=(), link_failures=None):
         order.append("links")
         return link_failures
 
+    async def channel(*a, **k):
+        order.append("channel")
+        return []
+
     targets_m = AsyncMock(side_effect=targets)
     links_m = AsyncMock(side_effect=links)
+    snapshot_m = AsyncMock(return_value={})
+    kw = {} if part is None else {"part": part}
     with patch.object(ps.PuzzleJsonDb, "get_all_from_hunt", return_value=[p1, p2]), \
          patch.object(ps.TagGroupJsonDb, "get_all", return_value=[meta, plain]), \
-         patch.object(svc, "_fetch_present_tab_ids", new=AsyncMock(return_value={})), \
-         patch.object(svc, "_reconcile_channel", new=AsyncMock(return_value=[])), \
+         patch.object(svc, "_fetch_present_tab_ids", new=snapshot_m), \
+         patch.object(svc, "_reconcile_channel", new=AsyncMock(side_effect=channel)), \
          patch.object(svc, "_reconcile_tabs", side_effect=tabs), \
          patch.object(svc, "refresh_targets", new=targets_m), \
          patch.object(svc, "refresh_header_links", new=links_m):
-        report = asyncio.run(svc.reconcile(_guild_with(), _hunt(), apply=apply))
+        report = asyncio.run(svc.reconcile(_guild_with(), _hunt(), apply=apply, **kw))
+    report.snapshot_m = snapshot_m
+    # The channel step is the Discord half. The tests that predate the split
+    # read the Sheets steps' order only, so `order` keeps just those.
+    report.full_order = list(order)
+    order[:] = [step for step in order if step != "channel"]
     return report, order, links_m, targets_m, (p1, p2), meta
 
 
@@ -1002,7 +1014,7 @@ def test_reconcile_apply_reports_a_failed_minimeta_refresh_and_carries_on():
     links_m.assert_awaited_once()
 
 
-def _run_reconcile_matching(apply, unassigned_side_effect=None, problems=()):
+def _run_reconcile_matching(apply, unassigned_side_effect=None, problems=(), part=None):
     """Run reconcile with every sheet step stubbed; return (report, order)."""
     svc = _service()
     p1 = _puzzle(name="A", id=1, google_page_id="11")
@@ -1032,7 +1044,9 @@ def _run_reconcile_matching(apply, unassigned_side_effect=None, problems=()):
          patch.object(svc, "refresh_targets", new=AsyncMock(side_effect=targets)), \
          patch.object(svc, "refresh_header_links", new=AsyncMock(side_effect=links)), \
          patch.object(svc, "refresh_matching_tab", new=AsyncMock(side_effect=unassigned)):
-        report = asyncio.run(svc.reconcile(_guild_with(), _hunt(), apply=apply))
+        report = asyncio.run(svc.reconcile(
+            _guild_with(), _hunt(), apply=apply,
+            **({} if part is None else {"part": part})))
     report.matching_kwargs = matching_kwargs
     return report, order
 
@@ -1118,7 +1132,7 @@ def _files_gcog(folders, tabs):
     return g
 
 
-def _run_files(gcog, puzzles, *, apply, loose=(), hunt=None):
+def _run_files(gcog, puzzles, *, apply, loose=(), hunt=None, part=None):
     svc = _service_with_gsheet(gcog)
     with patch.object(ps.PuzzleJsonDb, "get_all_from_hunt", return_value=puzzles), \
          patch.object(ps.PuzzleJsonDb, "commit") as commit, \
@@ -1129,7 +1143,8 @@ def _run_files(gcog, puzzles, *, apply, loose=(), hunt=None):
          patch.object(svc, "refresh_parent_rollup", new=AsyncMock()), \
          patch.object(svc, "refresh_header_links", new=AsyncMock(return_value=[])):
         report = asyncio.run(svc.reconcile(_guild_with(), hunt or _files_hunt(),
-                                           apply=apply))
+                                           apply=apply,
+                                           **({} if part is None else {"part": part})))
     return report, commit
 
 
@@ -1686,3 +1701,491 @@ def test_a_report_only_reconcile_places_nothing():
     order, report, _ = _run_placements(None)
     order.assert_not_awaited()
     assert report.failures == []
+
+
+# --------------------------------------------------------------------------
+# Split reconcile: Discord only / Sheets only (default: both, as before)
+# --------------------------------------------------------------------------
+
+def test_the_default_run_does_both_halves_channel_before_tab_for_each_puzzle():
+    report, *_ = _run_reconcile_with_links(True)
+    assert report.full_order == ["channel", "tabs", "channel", "tabs", "targets", "links"]
+    report.snapshot_m.assert_awaited_once()
+    assert report.part == "all"
+
+
+def test_part_all_is_the_default_run():
+    report, *_ = _run_reconcile_with_links(True, part="all")
+    assert report.full_order == ["channel", "tabs", "channel", "tabs", "targets", "links"]
+
+
+def test_a_sheets_only_apply_runs_every_sheet_step_and_no_channel_step():
+    report, *_ = _run_reconcile_with_links(True, part="sheets")
+    assert report.full_order == ["tabs", "tabs", "targets", "links"]
+    report.snapshot_m.assert_awaited_once()
+    assert report.part == "sheets"
+
+
+def test_a_discord_only_apply_runs_the_channel_step_and_no_sheet_step():
+    report, _o, links_m, targets_m, *_ = _run_reconcile_with_links(True, part="discord")
+    assert report.full_order == ["channel", "channel"]
+    report.snapshot_m.assert_not_awaited()
+    targets_m.assert_not_awaited()
+    links_m.assert_not_awaited()
+    assert report.part == "discord"
+
+
+def test_a_discord_only_apply_leaves_the_matching_tab_and_roll_ups_alone():
+    _report, order = _run_reconcile_matching(True, part="discord")
+    assert order == []
+
+
+def test_a_sheets_only_apply_still_rebuilds_the_matching_tab():
+    _report, order = _run_reconcile_matching(True, part="sheets")
+    assert order == ["targets", "unassigned", "links"]
+
+
+def test_an_unknown_part_is_refused_before_anything_runs():
+    svc = _service()
+    with patch.object(ps.PuzzleJsonDb, "get_all_from_hunt") as load:
+        with pytest.raises(ValueError):
+            asyncio.run(svc.reconcile(_guild_with(), _hunt(), apply=True, part="both"))
+    load.assert_not_called()
+
+
+class _UntouchableGuild:
+    """A guild a Sheets-only run must never read: any attribute raises."""
+    def __getattr__(self, name):
+        raise AssertionError(f"Sheets-only reconcile touched guild.{name}")
+
+
+def _run_split(part, *, apply, guild=None):
+    """One hunt with something wrong on BOTH sides, so each half has findings
+    the other half's run must not report: a puzzle whose channel is fine but
+    whose tab is missing, an orphan channel, an orphan tab, and a group whose
+    category is gone. Returns (report, sheets cog, bot)."""
+    cat = _category(500)
+    chan = SimpleNamespace(id=111, name="tide", category=cat, mention="<#111>",
+                           position=0, type=discord.ChannelType.text)
+    stray = SimpleNamespace(id=222, name="stray", category=cat, position=1,
+                            type=discord.ChannelType.text)
+    cat.channels = [chan, stray]
+    scene_guild = _guild_with(channels=[chan, stray], categories=[cat])
+    gcog = _gcog()
+    gcog.sheet_list = AsyncMock(return_value={"sheets": [
+        {"properties": {"sheetId": 999, "title": "old-puzzle"}}]})
+    gcog.write_header_links = AsyncMock(return_value=[])
+    bot = MagicMock()
+    bot.get_cog.return_value = gcog
+    p = _puzzle(id=1, channel_id=111, channel_name="tide", google_page_id="42", tags=[10])
+    groups = [SimpleNamespace(id=10, name="Round", category_id=500, target_puzzle_id=None),
+              SimpleNamespace(id=11, name="Gone", category_id=777, target_puzzle_id=None,
+                              group_code="GONE")]
+    svc = PuzzleService(bot, notifier=AsyncMock())
+    kw = {} if part is None else {"part": part}
+    g_patch, h_patch = _patch_category_daos()
+    with patch.object(ps.PuzzleJsonDb, "get_all_from_hunt", return_value=[p]), \
+         patch.object(ps.PuzzleJsonDb, "commit"), \
+         patch.object(ps.SheetsJsonDb, "get_by_hunt", return_value=[]), \
+         patch.object(ps.TagGroupJsonDb, "get_all", return_value=groups), \
+         patch.object(ps.TagGroupJsonDb, "get_by_attr", return_value=groups[0]), \
+         g_patch, h_patch:
+        report = asyncio.run(svc.reconcile(
+            guild if guild is not None else scene_guild, _hunt(), apply=apply, **kw))
+    return report, gcog, bot
+
+
+def _kinds(report):
+    return sorted(a.kind for a in report.actions)
+
+
+@pytest.mark.parametrize("apply", [False, True])
+def test_the_split_scene_has_findings_on_both_sides_in_a_full_run(apply):
+    """The control for the two tests below: with both halves on, the same
+    scene reports the Discord findings AND the Sheets ones, and reaches the
+    sheets cog."""
+    report, gcog, bot = _run_split(None, apply=apply)
+    assert _kinds(report) == ["round_category_broken", "tab_create"]
+    assert report.orphan_channels == [(222, "stray")]
+    assert report.orphan_tabs == [(999, "old-puzzle")]
+    assert report.failures == []
+    bot.get_cog.assert_called()
+    gcog.sheet_list.assert_awaited()
+    if apply:
+        gcog.add_new_puzzle_sheet.assert_awaited_once()
+        gcog.write_header_links.assert_awaited_once()
+
+
+@pytest.mark.parametrize("apply", [False, True])
+def test_a_discord_only_run_never_reaches_the_sheets_cog(apply):
+    report, gcog, bot = _run_split("discord", apply=apply)
+    # Not even looked up, so no method of it can have been called.
+    bot.get_cog.assert_not_called()
+    assert gcog.mock_calls == []
+    PuzzleService.refresh_matching_tab.assert_not_awaited()
+    assert _kinds(report) == ["round_category_broken"]
+    assert report.orphan_channels == [(222, "stray")]
+    assert report.orphan_tabs == []
+    assert report.failures == []
+
+
+@pytest.mark.parametrize("apply", [False, True])
+def test_a_sheets_only_run_never_reads_the_guild(apply):
+    report, gcog, _bot = _run_split("sheets", apply=apply, guild=_UntouchableGuild())
+    assert _kinds(report) == ["tab_create"]
+    assert report.orphan_tabs == [(999, "old-puzzle")]
+    assert report.orphan_channels == []
+    # A touched guild inside the per-puzzle loop is caught and lands here.
+    assert report.failures == []
+    if apply:
+        gcog.add_new_puzzle_sheet.assert_awaited_once()
+
+
+def test_a_sheets_only_run_does_not_create_a_missing_channel():
+    """A puzzle with no channel: the full run creates one (and posts its
+    welcome); Sheets-only leaves Discord alone and reports no channel action."""
+    def run(part):
+        notifier = AsyncMock()
+        svc = _service(notifier=notifier)
+        p = _puzzle(id=1, channel_id=None, channel_name="tide", google_page_id="1", tags=[])
+        made = SimpleNamespace(id=5, name="tide", mention="<#5>", edit=AsyncMock())
+        get_or_create = AsyncMock(return_value=(made, True))
+        g_patch, h_patch = _patch_category_daos()
+        with patch.object(ps.PuzzleJsonDb, "get_all_from_hunt", return_value=[p]), \
+             patch.object(ps.PuzzleJsonDb, "commit") as commit, \
+             patch.object(ps.TagGroupJsonDb, "get_all", return_value=[]), \
+             patch.object(ps, "get_or_create_channel", new=get_or_create), \
+             g_patch, h_patch:
+            report = asyncio.run(svc.reconcile(_guild_with(), _hunt(), apply=True, part=part))
+        return report, get_or_create, notifier, commit, p
+
+    report, get_or_create, notifier, _commit, p = run("all")
+    assert _kinds(report) == ["channel_create"]
+    get_or_create.assert_awaited_once()
+    notifier.welcome.assert_awaited_once()
+    assert p.channel_id == 5
+
+    report, get_or_create, notifier, commit, p = run("sheets")
+    assert report.actions == []
+    get_or_create.assert_not_awaited()
+    notifier.welcome.assert_not_awaited()
+    commit.assert_not_called()
+    assert p.channel_id is None
+
+
+def test_a_discord_only_run_on_a_files_hunt_lists_no_folder_and_reads_no_file():
+    puzzles, folders, tabs = _healthy_files_hunt()
+    gcog = _files_gcog(folders, tabs)
+    report, _commit = _run_files(gcog, puzzles, apply=True, part="discord",
+                                 loose=[SimpleNamespace(google_page_id="500")])
+    gcog.list_folder.assert_not_awaited()
+    gcog.sheet_list.assert_not_awaited()
+    gcog.get_file.assert_not_awaited()
+    assert report.actions == [] and report.failures == []
+
+
+def test_a_sheets_only_run_on_a_files_hunt_makes_the_same_reads_as_a_full_run():
+    puzzles, folders, tabs = _healthy_files_hunt()
+    gcog = _files_gcog(folders, tabs)
+    _run_files(gcog, puzzles, apply=False, part="sheets",
+               loose=[SimpleNamespace(google_page_id="500")])
+    assert sorted(c.args[0] for c in gcog.list_folder.await_args_list) == ["FOLDER", "SOLVED"]
+    assert sorted(c.args[0] for c in gcog.sheet_list.await_args_list) == ["FMM", "REF"]
+
+
+def _run_engine(part, *, apply):
+    """A files hunt with a finding in every Sheets/Drive step the sheet engine
+    added, so a Discord-only run has something to (wrongly) do in each: a
+    stray file in the folder (_folder_snapshot), a puzzle with no file
+    (_reconcile_own_file), a puzzle in a group's file whose tab is missing
+    (_reconcile_group_file), that group's file in the wrong folder
+    (_reconcile_group_file_folders), and an overdue sheet move
+    (_report_overdue_sheet_moves). Returns (report, sheets cog, bot, channel
+    step, placements step, SheetMovesDb, SheetFilesDb)."""
+    nofile = _puzzle(name="NoFile", id=1, google_sheet_id="", google_page_id="", tags=[])
+    hall = _puzzle(name="Hall", id=2, google_sheet_id="GRP", google_page_id="7",
+                   shared_file=True, tags=[])
+    folders = {"FOLDER": [("GRP", "Plum"), ("REF", "Hunt Reference"),
+                          ("SOLVED", "Solved", _FOLDER_MIME), ("XTRA", "old copy")],
+               "SOLVED": []}
+    tabs = {"GRP": [(1, "Plum Meta")], "REF": [(1, "REFERENCE")]}
+    gcog = _files_gcog(folders, tabs)
+    gcog.create_puzzle_file = AsyncMock()
+    bot = MagicMock()
+    bot.get_cog.return_value = gcog
+    svc = PuzzleService(bot, notifier=AsyncMock())
+    channel_m = AsyncMock(return_value=[])
+    place_m = AsyncMock()
+    kw = {} if part is None else {"part": part}
+    with patch.object(ps.PuzzleJsonDb, "get_all_from_hunt", return_value=[nofile, hall]), \
+         patch.object(ps.PuzzleJsonDb, "commit"), \
+         patch.object(ps.TagGroupJsonDb, "get_all", return_value=[]), \
+         patch.object(ps.SheetsJsonDb, "get_by_hunt", return_value=[]), \
+         patch.object(ps, "SheetMovesDb") as moves, \
+         patch.object(ps, "SheetFilesDb") as files, \
+         patch.object(svc, "_reconcile_channel", new=channel_m), \
+         patch.object(svc, "_apply_channel_placements", new=place_m), \
+         patch.object(svc, "refresh_targets", new=AsyncMock(return_value=[])), \
+         patch.object(svc, "refresh_parent_rollup", new=AsyncMock()), \
+         patch.object(svc, "refresh_header_links", new=AsyncMock(return_value=[])):
+        moves.pending_stubs_in_hunt.return_value = []
+        moves.overdue_in_hunt.return_value = [
+            {"puzzle_id": 2, "kind": ps.sheet_moves.SOLVE, "attempts": 3}]
+        files.group_files.return_value = [
+            {"spreadsheet_id": "GRP", "in_solved_folder": True}]
+        report = asyncio.run(svc.reconcile(_guild_with(), _files_hunt(), apply=apply, **kw))
+    return report, gcog, bot, channel_m, place_m, moves, files
+
+
+@pytest.mark.parametrize("part", [None, "sheets"])
+@pytest.mark.parametrize("apply", [False, True])
+def test_the_engine_scene_has_a_finding_in_every_sheet_step(part, apply):
+    """The control for the test below, and the Sheets-only run does the same."""
+    report, gcog, _bot, _channel, _place, moves, files = _run_engine(part, apply=apply)
+    assert sorted((a.kind, a.target) for a in report.actions) == [
+        ("file_create", "NoFile"), ("file_move", "Plum"), ("tab_create", "Hall")]
+    assert report.stray_files == [("XTRA", "old copy")]
+    assert [t for t, _ in report.failures] == ["sheet move (Hall)"]
+    assert sorted(c.args[0] for c in gcog.list_folder.await_args_list) == ["FOLDER", "SOLVED"]
+    assert "GRP" in [c.args[0] for c in gcog.sheet_list.await_args_list]
+    moves.overdue_in_hunt.assert_called_once()
+    if apply:
+        gcog.create_puzzle_file.assert_awaited_once()
+        gcog.move_file.assert_awaited_once_with("GRP", "SOLVED", "FOLDER")
+        gcog.add_new_puzzle_sheet.assert_awaited_once()
+
+
+@pytest.mark.parametrize("apply", [False, True])
+def test_a_discord_only_run_does_none_of_the_sheet_engine_steps(apply):
+    report, gcog, bot, channel_m, place_m, moves, files = _run_engine("discord", apply=apply)
+    bot.get_cog.assert_not_called()          # the sheets cog is never looked up
+    for call in (gcog.list_folder, gcog.sheet_list, gcog.get_file, gcog.move_file,
+                 gcog.rename_file, gcog.create_puzzle_file, gcog.add_new_puzzle_sheet,
+                 gcog.update_puzzle_info):
+        call.assert_not_awaited()
+    moves.overdue_in_hunt.assert_not_called()
+    moves.pending_stubs_in_hunt.assert_not_called()
+    files.group_files.assert_not_called()
+    assert report.actions == []
+    assert report.stray_files == []
+    assert report.failures == []
+    assert channel_m.await_count == 2
+    place_m.assert_awaited_once()
+
+
+@pytest.mark.parametrize("part,runs", [(None, True), ("discord", True), ("sheets", False)])
+def test_channels_are_placed_only_by_a_run_that_does_the_discord_half(part, runs):
+    _report, _gcog_, _bot, channel_m, place_m, _moves, _files = _run_engine(part, apply=True)
+    assert channel_m.await_count == (2 if runs else 0)
+    assert place_m.await_count == (1 if runs else 0)
+
+
+@pytest.mark.parametrize("part", [None, "discord", "sheets"])
+def test_sheet_files_is_brought_back_in_step_after_any_part(part):
+    """@syncs_sheet_files reads and writes the database only, so it is left
+    on for a Discord-only run too."""
+    *_, files = _run_engine(part, apply=True)
+    files.sync_hunt.assert_called_once_with(1)
+
+
+def _run_misplaced(part):
+    """A solved puzzle whose channel is in another category: the Discord half
+    puts it in place with one bulk request (category_layout.apply_category_order)."""
+    cat = _text_category(("open", 10), (ps.SOLVE_DIVIDER, 11), ("done", 12))
+    elsewhere = _category(600)
+    tide = _chan(999, "tide", 40, elsewhere)
+    tide.type = discord.ChannelType.text
+    elsewhere.channels = [tide]
+    guild = _guild_with(channels=list(cat.channels) + [tide], categories=[cat, elsewhere])
+    p = _puzzle(id=1, channel_id=999, channel_name="tide", google_page_id="1", tags=[10],
+                solved=True)
+    group = SimpleNamespace(id=10, name="Round", category_id=500, target_puzzle_id=None)
+    g_patch, h_patch = _patch_category_daos()
+    with patch.object(ps.PuzzleJsonDb, "get_all_from_hunt", return_value=[p]), \
+         patch.object(ps.PuzzleJsonDb, "commit"), \
+         patch.object(ps.TagGroupJsonDb, "get_all", return_value=[group]), \
+         patch.object(ps.TagGroupJsonDb, "get_by_attr", return_value=group), \
+         patch.object(ps.category_layout, "apply_category_order", AsyncMock()) as order, \
+         g_patch, h_patch:
+        report = asyncio.run(_service().reconcile(
+            guild, _hunt(), apply=True, **({} if part is None else {"part": part})))
+    return report, order, tide
+
+
+def test_a_sheets_only_apply_moves_no_misplaced_channel():
+    report, order, tide = _run_misplaced(None)
+    assert _kinds(report) == ["channel_move"]
+    order.assert_awaited_once()
+
+    report, order, tide = _run_misplaced("sheets")
+    assert report.actions == []
+    order.assert_not_awaited()
+    tide.edit.assert_not_awaited()
+
+
+def test_a_group_whose_category_id_is_a_puzzles_channel_is_still_not_broken_discord_only():
+    """Promoted in place: the group holds its target's channel id. That
+    exemption is part of the Discord half and survives the split."""
+    def run(part, category_id):
+        p = _puzzle(id=1, channel_id=111, channel_name="tide", google_page_id="1", tags=[])
+        chan = SimpleNamespace(id=111, name="tide", category=None, mention="<#111>",
+                               position=0, type=discord.ChannelType.text)
+        group = SimpleNamespace(id=10, name="G", category_id=category_id,
+                                target_puzzle_id=None, group_code="G")
+        g_patch, h_patch = _patch_category_daos()
+        with patch.object(ps.PuzzleJsonDb, "get_all_from_hunt", return_value=[p]), \
+             patch.object(ps.TagGroupJsonDb, "get_all", return_value=[group]), \
+             g_patch, h_patch:
+            return asyncio.run(_service().reconcile(
+                _guild_with(channels=[chan]), _hunt(), apply=False, part=part))
+
+    assert _kinds(run("discord", 111)) == []
+    assert _kinds(run("discord", 777)) == ["round_category_broken"]
+    assert _kinds(run("sheets", 777)) == []
+
+
+def _orphans_of_both_kinds():
+    chan = MagicMock()
+    chan.delete = AsyncMock()
+    guild = MagicMock()
+    guild.get_channel.return_value = chan
+    gcog = _gcog()
+    gcog.delete_sheet_tab = AsyncMock()
+    report = ReconcileReport()
+    report.add_orphan_channel(222, "stray")
+    report.add_orphan_tab(333, "Stray Tab")
+    return chan, guild, gcog, report
+
+
+def test_delete_orphans_discord_only_deletes_channels_and_no_tab():
+    chan, guild, gcog, report = _orphans_of_both_kinds()
+    svc = _service_with_gsheet(gcog)
+    deleted, failures = asyncio.run(
+        svc.delete_orphans(guild, _hunt(), report, part="discord"))
+    assert (deleted, failures) == (1, 0)
+    chan.delete.assert_awaited_once()
+    gcog.delete_sheet_tab.assert_not_awaited()
+    gcog.get_spreadsheet_id.assert_not_called()
+
+
+def test_delete_orphans_sheets_only_deletes_tabs_and_no_channel():
+    chan, _guild, gcog, report = _orphans_of_both_kinds()
+    svc = _service_with_gsheet(gcog)
+    deleted, failures = asyncio.run(
+        svc.delete_orphans(_UntouchableGuild(), _hunt(), report, part="sheets"))
+    assert (deleted, failures) == (1, 0)
+    chan.delete.assert_not_awaited()
+    gcog.delete_sheet_tab.assert_awaited_once_with(333, "SS")
+
+
+def test_delete_orphans_refuses_an_unknown_part():
+    chan, guild, gcog, report = _orphans_of_both_kinds()
+    svc = _service_with_gsheet(gcog)
+    with pytest.raises(ValueError):
+        asyncio.run(svc.delete_orphans(guild, _hunt(), report, part="both"))
+    chan.delete.assert_not_awaited()
+    gcog.delete_sheet_tab.assert_not_awaited()
+
+
+# -- the report says which half ran ----------------------------------------
+
+def test_format_report_of_a_full_run_is_headed_as_before():
+    text = Puzzles._format_reconcile_report(ReconcileReport(), applied=False)
+    assert text.splitlines()[0] == "**Reconcile — would apply:**"
+    assert "- no channel/tab changes needed" in text
+
+
+def test_format_report_names_the_half_that_was_run():
+    text = Puzzles._format_reconcile_report(ReconcileReport(part="discord"), applied=True)
+    assert text.splitlines()[0] == "**Reconcile (Discord only) — applied:**"
+    assert "- no channel changes needed" in text
+    text = Puzzles._format_reconcile_report(ReconcileReport(part="sheets"), applied=False)
+    assert text.splitlines()[0] == "**Reconcile (Sheets only) — would apply:**"
+    assert "- no tab changes needed" in text
+
+
+@pytest.mark.parametrize("part,command", [
+    ("all", "`!reconcile apply orphans`"),
+    ("discord", "`!reconcile apply orphans discord`"),
+    ("sheets", "`!reconcile apply orphans sheets`"),
+])
+def test_format_report_orphan_hint_names_the_command_for_the_same_half(part, command):
+    r = ReconcileReport(part=part)
+    r.add_orphan_channel(1, "stray")
+    r.add_orphan_tab(2, "Stale Tab")
+    text = Puzzles._format_reconcile_report(r, applied=False)
+    hints = [line for line in text.splitlines() if "not deleted unless" in line]
+    assert len(hints) == 2
+    assert all(line.endswith(f"(not deleted unless you run {command})") for line in hints)
+
+
+# -- !reconcile: one more optional word, in any position -------------------
+
+def _reconcile_cog(report=None, confirm=True):
+    hunt = _hunt()
+    cog = make_cog(hunt=hunt)
+    cog.service.reconcile = AsyncMock(return_value=report or ReconcileReport())
+    cog.service.delete_orphans = AsyncMock(return_value=(1, 0))
+    cog._confirm_destructive = AsyncMock(return_value=confirm)
+    return cog, make_ctx(), hunt
+
+
+@pytest.mark.parametrize("words,apply,part", [
+    ((), False, "all"),
+    (("report",), False, "all"),
+    (("apply",), True, "all"),
+    (("apply", "orphans"), True, "all"),
+    (("orphans",), False, "all"),          # as before: `apply` has to come first
+    (("discord",), False, "discord"),
+    (("sheets",), False, "sheets"),
+    (("report", "sheets"), False, "sheets"),
+    (("apply", "sheets"), True, "sheets"),
+    (("sheets", "apply"), True, "sheets"),
+    (("apply", "orphans", "discord"), True, "discord"),
+    (("apply", "discord", "orphans"), True, "discord"),
+    (("DISCORD", "Apply"), True, "discord"),
+])
+async def test_reconcile_command_reads_the_part_word_in_any_position(words, apply, part):
+    cog, ctx, hunt = _reconcile_cog()
+    await cog.reconcile.callback(cog, ctx, *words)
+    cog.service.reconcile.assert_awaited_once_with(ctx.guild, hunt, apply=apply, part=part)
+    cog.service.delete_orphans.assert_not_awaited()   # the report has no orphans
+
+
+@pytest.mark.parametrize("words,part,deletes", [
+    (("apply", "orphans"), "all", True),
+    (("apply", "orphans", "discord"), "discord", True),
+    (("apply", "discord", "orphans"), "discord", True),
+    (("sheets", "apply", "orphans"), "sheets", True),
+    (("apply", "sheets"), "sheets", False),
+    (("orphans", "discord"), "discord", False),
+])
+async def test_reconcile_command_deletes_orphans_within_the_same_part(words, part, deletes):
+    report = ReconcileReport(part=part)
+    report.add_orphan_channel(1, "stray")
+    cog, ctx, hunt = _reconcile_cog(report)
+    await cog.reconcile.callback(cog, ctx, *words)
+    if deletes:
+        cog.service.delete_orphans.assert_awaited_once_with(
+            ctx.guild, hunt, report, part=part)
+    else:
+        cog.service.delete_orphans.assert_not_awaited()
+
+
+async def test_reconcile_command_heads_its_reply_with_the_half_that_ran():
+    cog, ctx, _hunt_obj = _reconcile_cog(ReconcileReport(part="sheets"))
+    await cog.reconcile.callback(cog, ctx, "sheets")
+    assert ctx.send.await_args.args[0].startswith("**Reconcile (Sheets only) — would apply:**")
+
+
+async def test_reconcile_command_refuses_both_part_words_together():
+    cog, ctx, _hunt_obj = _reconcile_cog()
+    await cog.reconcile.callback(cog, ctx, "discord", "sheets")
+    cog.service.reconcile.assert_not_awaited()
+    assert ctx.send.await_args.args[0].startswith(":x:")
+
+
+def test_the_slash_reconcile_offers_the_part_as_an_optional_choice():
+    params = {p.name: p for p in Puzzles.reconcile.app_command.parameters}
+    assert [c.value for c in params["part"].choices] == ["discord", "sheets"]
+    assert params["part"].required is False

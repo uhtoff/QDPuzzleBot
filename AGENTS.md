@@ -559,6 +559,17 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   re-encode makes a new media row/path. `/api/media/<id>` relies on this and is served
   `Cache-Control: private, max-age=31536000, immutable` (tiles `max-age=86400, immutable`). If
   bytes for an id ever had to change, the id must change too, or browsers keep the old picture for a year.
+- **A team server's emoji come from its hub** (user, 2026-12-26; migration 093,
+  `bot/core/setup_emoji.py`, whose docstring has the rule). Templates carry no emoji and a new
+  server has 50 slots, so the hub keeps a pinned list of names (`guilds.setup_emoji`; NULL = the
+  default list, `''` = cleared) and a fill number (`guilds.setup_emoji_fill`, default 40): pinned
+  first and whatever the number, then the hub's newest STILL emoji until the server has that many
+  still emoji counting the team's own. Animated emoji are copied only when pinned. Names match
+  exactly, capitals included. Nothing is ever deleted or replaced. One at a time, never in
+  parallel. Setup starts the copy in the background AFTER its reply (`schedule_copy`: discord.py
+  waits out a rate limit however long, so nothing may await the copy on the way to a reply; one
+  create is given `CREATE_TIMEOUT` and then the copy stops) and `!copy_emoji` repeats it.
+  `tests/conftest.py` stops a mocked setup from starting a real copy.
 - **Jigsaw boards grow, but only as drawn** (user, 2026-12-23: the board grows by itself and
   shrinks back). The board's picture is never replaced. Where a piece reaches past the picture's
   edge the editor, the thumbnail and exports draw the board bigger on that side, in the board's

@@ -193,7 +193,14 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
     case "would_overflow":
       return "That category would overflow and split.";
     case "guild_unavailable":
+    case "bot_unavailable":
       return "The bot can't reach the Discord server right now — try again shortly.";
+    case "not_linked_to_hub":
+      return "This server isn't linked to a hub, so there is nowhere to copy emoji from.";
+    case "no_bot_channel":
+      return "This server has no #bot-commands channel to post the result in. Make one, then try again.";
+    case "already_copying":
+      return d.message || "Emoji are already being copied to this server; wait for that to finish.";
     case "bad_group_code":
       return "That meta no longer exists — refresh and try again.";
     case "discord_error":
@@ -719,11 +726,11 @@ type SolvableGroup = { tag_group_id: number; puzzles: SolvablePuzzle[] } & Recor
 /** The board with a solve of *puzzleId* shown at once, before the server answers:
  *  the puzzle itself, or a child nested under a puzzle's `mini_puzzles`. */
 export function withSolveApplied<G extends SolvableGroup>(
-  board: G[], puzzleId: number, solution: string, mode?: SolveMode,
+  board: G[], puzzleId: number, solution: string, mode?: SolveMode, backsolved = false,
 ): G[] {
   const apply = (p: SolvablePuzzle): SolvablePuzzle => {
     const hit = p.id === puzzleId
-      ? { ...p, solved: mode === "full" || p.solved, solution, status: mode === "full" ? "solved" : p.status }
+      ? { ...p, solved: mode === "full" || p.solved, solution, status: mode === "full" ? (backsolved ? "backsolved" : "solved") : p.status }
       : p;
     return p.mini_puzzles?.some((m) => m.id === puzzleId)
       ? { ...hit, mini_puzzles: p.mini_puzzles.map(apply) }
@@ -735,19 +742,22 @@ export function withSolveApplied<G extends SolvableGroup>(
 export function useSolvePuzzle(uid: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ puzzleId, solution, mode, allowShort }: { puzzleId: number; solution: string; mode?: SolveMode; allowShort?: boolean }) =>
-      apiSend<{ ok: boolean; solution: string; solved: boolean; sheet_warning?: string }>(
+    mutationFn: ({ puzzleId, solution, mode, allowShort, backsolved }: { puzzleId: number; solution: string; mode?: SolveMode; allowShort?: boolean; backsolved?: boolean }) =>
+      apiSend<{ ok: boolean; solution: string; solved: boolean; line?: string; sheet_warning?: string }>(
         `/api/puzzles/${puzzleId}/solve`,
         "POST",
-        { solution, mode: mode ?? "full", ...(allowShort ? { allow_short: true } : {}) }
+        {
+          solution, mode: mode ?? "full", ...(allowShort ? { allow_short: true } : {}),
+          ...(backsolved ? { backsolved: true } : {}),
+        }
       ),
-    onMutate: async ({ puzzleId, solution, mode }) => {
+    onMutate: async ({ puzzleId, solution, mode, backsolved }) => {
       await qc.cancelQueries({ queryKey: ["hunt", uid] });
       const previous = qc.getQueryData(["hunt", uid]) as { board?: SolvableGroup[] } | undefined;
       if (previous?.board) {
         qc.setQueryData(["hunt", uid], {
           ...previous,
-          board: withSolveApplied(previous.board, puzzleId, solution, mode),
+          board: withSolveApplied(previous.board, puzzleId, solution, mode, backsolved),
         });
       }
       return { previous };
@@ -1361,14 +1371,30 @@ export interface ReconcileResult {
   stray_files: { id: string; name: string; url: string | null }[];
   failures: { target: string; error: string }[];
   deleted: number;
+  // The half that was run; the server echoes it.
+  part?: ReconcilePart;
+}
+
+/** Which half of a reconcile to run: both (the default), or only one. A
+ *  Discord-only run makes no Google Sheets call; a Sheets-only run changes
+ *  nothing in Discord. */
+export type ReconcilePart = "all" | "discord" | "sheets";
+
+/** The reconcile request path. `part` rides beside `mode`, and is left off for
+ *  both halves so that request is the one it always was. */
+export function reconcilePath(uid: string, mode: string, part: ReconcilePart): string {
+  const base = `/api/hunts/${uid}/reconcile?mode=${encodeURIComponent(mode)}`;
+  return part === "all" ? base : `${base}&part=${encodeURIComponent(part)}`;
 }
 
 export function useReconcile(uid: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ mode, confirmedOrphans }: { mode: string; confirmedOrphans?: string[] }) =>
+    mutationFn: ({ mode, part = "all", confirmedOrphans }: {
+      mode: string; part?: ReconcilePart; confirmedOrphans?: string[];
+    }) =>
       apiSend<ReconcileResult>(
-        `/api/hunts/${uid}/reconcile?mode=${encodeURIComponent(mode)}`,
+        reconcilePath(uid, mode, part),
         "POST",
         confirmedOrphans ? { confirmed_orphans: confirmedOrphans } : {}
       ),
@@ -1705,6 +1731,17 @@ export function useUpdateGuildSettings(guildId: number | null) {
     // The tiers block is derived server-side from what we just wrote, so refetch
     // rather than patching the cache by hand.
     onSuccess: () => qc.invalidateQueries({ queryKey: ["guild-settings", guildId] }),
+  });
+}
+
+/** Start copying the hub's emoji to this team server (the dashboard's
+ *  !copy_emoji). The reply comes at once: the copy runs on the server and its
+ *  result is posted in the named channel. */
+export function useCopyEmoji(guildId: number | null) {
+  return useMutation({
+    mutationFn: () =>
+      apiSend<{ ok: boolean; hub: string; channel: string }>(
+        `/api/guilds/${guildId}/copy-emoji`, "POST"),
   });
 }
 

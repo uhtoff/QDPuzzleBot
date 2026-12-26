@@ -84,7 +84,12 @@ async def test_solve_emits_board_changed():
         rdb.get_by_attr.return_value = None
         await svc.solve(guild=MagicMock(), hunt=hunt, puzzle=puzzle, solution="ANSWER")
 
-    notifier.board_changed.assert_awaited_once_with(hunt)
+    # Still one push for this hunt. A solve's push now also carries the solve's
+    # line for the dashboard's toast (tests/test_solve_toast_push.py pins it).
+    notifier.board_changed.assert_awaited_once()
+    call = notifier.board_changed.await_args
+    assert call.args == (hunt,)
+    assert list(call.kwargs) == ["solved"] and call.kwargs["solved"]["puzzle_id"] == 1
 
 
 # ---- move_to_meta → tag_edge_only ----

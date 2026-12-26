@@ -117,6 +117,8 @@ EXPECTED = [
     ("set_hunt_role", "admin"),
     ("set_login", "admin"),
     ("set_organiser_roles", "admin"),
+    ("set_setup_emoji", "admin"),
+    ("set_setup_emoji_fill", "admin"),
     ("set_start", "admin"),
     ("set_team", "admin"),
     ("set_end", "admin"),
@@ -125,6 +127,7 @@ EXPECTED = [
     ("show_auth_roles", "admin"),
     ("show_puzzle_settings", "admin"),
     ("show_settings", "admin"),
+    ("show_setup_emoji", "admin"),
     ("show_template_link", "admin"),
     ("update_settings", "admin"),      # D3 dropped Manage Channels, tier unchanged
     ("use_solved_sheet", "admin"),
@@ -206,8 +209,10 @@ EXPECTED = [
     ("puzzle", "anyone"),              # creating a puzzle is a solver action
     ("remove_answer", "anyone"),
     ("remove_from", "anyone"),         # Tag area: tidying up without an organiser
+    ("copy_emoji", "anyone"),          # as setup_server: owner-or-admin check is runtime
     ("setup_server", "anyone"),        # Bang-only; hub-admin check is runtime
     ("solve", "anyone"),
+    ("backsolve", "anyone"),           # a solve, recorded as backsolved
     ("solve_mini", "anyone"),
     ("starttime", "anyone"),           # Utility cog
     ("status", "anyone"),

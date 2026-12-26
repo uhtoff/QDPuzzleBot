@@ -78,7 +78,10 @@ export function MiniPuzzlePanel({ parentId, minis, uid, onOpen }: Props) {
   const [solveMini, setSolveMini] = useState<number | null>(null);
 
   return (
-    <Box p="xs" bg="var(--mantine-color-gray-0)" style={{ borderTop: "1px solid var(--mantine-color-gray-3)" }}>
+    // Both colours follow the scheme: a fixed gray-0 here was a near-white band
+    // under pale text in dark mode (user, 2026-12-26).
+    <Box p="xs" bg="light-dark(var(--mantine-color-gray-0), var(--mantine-color-dark-6))"
+         style={{ borderTop: "1px solid light-dark(var(--mantine-color-gray-3), var(--mantine-color-dark-4))" }}>
       <Stack gap="xs">
         {minis.length === 0 && (
           <Text size="sm" c="dimmed">No mini-puzzles yet.</Text>

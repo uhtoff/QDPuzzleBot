@@ -22,7 +22,7 @@ import { notifications } from "@mantine/notifications";
 import { IconChevronDown, IconChevronUp, IconPencil, IconX } from "@tabler/icons-react";
 import type { Puzzle } from "../types";
 import { ApiError, useEditAnswer, useRemoveAnswer, useSetExpectedAnswers, useSolvePuzzle, useUnsolvePuzzle, type SolveMode } from "../api";
-import { COMPLETE_MARK, SOLVE_BUTTON_TOOLTIPS, answerProgress, canSubmitAnswer, cutShortPrompt, solveShortfall, wouldReopenOnRemove } from "../lib/answers";
+import { BACKSOLVED_TOOLTIP, COMPLETE_MARK, SOLVE_BUTTON_TOOLTIPS, answerProgress, canSubmitAnswer, cutShortPrompt, solveShortfall, wouldReopenOnRemove } from "../lib/answers";
 import { sendSolve, type ShortPrompt, type SolveDraft } from "../lib/solveSend";
 import { notifyError, showSheetWarning, priorityBadgeProps, statusBadgeProps, formatStatus, formatPriority } from "../util";
 
@@ -190,7 +190,8 @@ export const TypeCell = memo(function TypeCell({
  *
  * Shows each recorded answer as a chip (edit inline, or take it back), one
  * Answer box with **Solve** / **Partial** / **Add answer** (each with a
- * tooltip). Solving short of a declared count first offers the three-way
+ * tooltip) and, while unsolved, a **Backsolved** tick that records the Solve as
+ * a backsolve. Solving short of a declared count first offers the three-way
  * choice (solve short / just add / cancel). Solved puzzles keep **Mark
  * unsolved**. Under Advanced: the "Expected answers" editor
  * and, while unsolved, **Mark complete**.
@@ -230,6 +231,8 @@ export function SolveModal({
   const [guessDraft, setGuessDraft] = useState(true);
   // Set when a solve would fall short of the declared count: choose first.
   const [short, setShort] = useState<ShortPrompt | null>(null);
+  // The Backsolved tick: a full solve is recorded as a backsolve (mirrors !backsolve).
+  const [backsolved, setBacksolved] = useState(false);
   // Set when taking back a chip would reopen the solved puzzle: confirm first.
   const [reopen, setReopen] = useState<{ answerId: number; answer: string; have: number; expected: number } | null>(
     null,
@@ -256,7 +259,8 @@ export function SolveModal({
     if (!puzzle || busy) return;
     onClose();
     void sendSolve(
-      { puzzleId: puzzle.id, name: puzzle.name, text, mode, allowShort },
+      // "Mark complete" records no answer, so there is nothing to have backsolved.
+      { puzzleId: puzzle.id, name: puzzle.name, text, mode, allowShort, backsolved: backsolved && text !== COMPLETE_MARK },
       {
         // mutateAsync, not mutate: mutate's per-call callbacks only fire for the
         // latest call when several overlap.
@@ -383,6 +387,7 @@ export function SolveModal({
     setEditingId(null);
     setEditText("");
     setShort(draft?.short ?? null);
+    setBacksolved(draft?.backsolved ?? false);
     setReopen(null);
     setExpectedDraft(Math.max(1, puzzle?.expected_answers ?? 1));
     setGuessDraft(!(puzzle?.expected_answers_confirmed ?? false));
@@ -528,6 +533,18 @@ export function SolveModal({
             }}
             disabled={busy || short !== null}
           />
+
+          {!isSolved && (
+            <Tooltip label={BACKSOLVED_TOOLTIP} position="top-start">
+              <Switch
+                label="Backsolved"
+                checked={backsolved}
+                onChange={(e) => setBacksolved(e.currentTarget.checked)}
+                disabled={busy}
+                style={{ alignSelf: "flex-start" }}
+              />
+            </Tooltip>
+          )}
 
           {short ? (
             <Stack gap="xs">

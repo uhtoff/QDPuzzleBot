@@ -32,7 +32,7 @@ from bot.core.placements import (
     answer_state, auto_place, effective_placements, eligible_targets, is_multi_answer, place, place_all,
     place_on_join, set_answer_feeds_nothing, set_puzzle_feeds_nothing, unplace, unplace_all,
 )
-from bot.core.constants import STATUSES, PRIORITIES, UNSOLVED_STATUS, DEFAULT_HEADER_STYLE, HEADER_COMPACT, HEADER_FULL, HEADER_STYLES
+from bot.core.constants import STATUSES, PRIORITIES, UNSOLVED_STATUS, BACKSOLVED_STATUS, DEFAULT_HEADER_STYLE, HEADER_COMPACT, HEADER_FULL, HEADER_STYLES
 from bot.store.puzzle_data import PuzzleData, AdditionalSheetData
 from bot.store.rollup_data import RollupData
 from bot.store.tag_group_data import MINIMETA_GROUP_TYPE, TagGroupData
@@ -42,7 +42,7 @@ from bot.core.team_name import clean_team_name
 from bot.core.errors import ChannelNameClash, SheetRefreshError
 from bot.core.sheet_tables import (
     EVIDENCE_TABLE_NAME, MATCHING_FEEDERS_TABLE_NAME, MATCHING_METAS_TABLE_NAME,
-    contribution_table_name, given_answers_table_name, given_minis_table_name, select_table,
+    AmbiguousTables, contribution_table_name, given_answers_table_name, given_minis_table_name, select_table,
 )
 from bot.utils import config, urls
 from bot.core.discord_channels import (
@@ -52,6 +52,7 @@ from bot.core.discord_channels import (
     SOLVE_CATEGORY, SOLVE_DIVIDER,
 )
 from bot.core.reconcile import ReconcileReport, ReconcileAction  # noqa: F401
+from bot.core.reconcile import PART_ALL, PART_DISCORD, PART_SHEETS, RECONCILE_PARTS
 from bot.core.sheet_location import Link, additional_sheet_location, hunt_sheet_location, puzzle_location
 from bot.core.target_glyph import GLYPHS, PRIMARY_MARKER, marked_name
 from bot.core.target_extract import select_extract_puzzles
@@ -68,6 +69,11 @@ RENAME_WAIT_SECONDS = 5
 # Re-entrancy depth for board-push dedupe. A contextvar (not an instance attr) so
 # concurrent operations in separate asyncio tasks each get an independent count.
 _board_push_depth = contextvars.ContextVar("_board_push_depth", default=0)
+# What the outermost operation's board push says about a puzzle that entered
+# solved inside it (notifier.solved_note), or None. A contextvar for the same
+# reason.
+_board_push_solved: "contextvars.ContextVar[dict | None]" = contextvars.ContextVar(
+    "_board_push_solved", default=None)
 
 
 # Channel slots below the guild limit that automatic per-puzzle voice leaves free.
@@ -197,7 +203,11 @@ def pushes_board(hunt: "str | Callable[[dict[str, Any]], Any]" = "hunt", when=No
 
         @functools.wraps(fn)
         async def wrapper(*args, **kwargs):
+            outermost = _board_push_depth.get() == 0
             token = _board_push_depth.set(_board_push_depth.get() + 1)
+            # A puzzle entering solved inside this call leaves a note here
+            # (_choose_solve_line); the outermost call's push carries it.
+            note_token = _board_push_solved.set(None) if outermost else None
             sheet_error = None
             try:
                 result = await fn(*args, **kwargs)
@@ -207,12 +217,18 @@ def pushes_board(hunt: "str | Callable[[dict[str, Any]], Any]" = "hunt", when=No
             finally:
                 depth = _board_push_depth.get()
                 _board_push_depth.reset(token)
+                solved = _board_push_solved.get()
+                if note_token is not None:
+                    _board_push_solved.reset(note_token)
             if depth == 1 and (when is None or when(result)):
                 bound = sig.bind(*args, **kwargs)
                 bound.apply_defaults()
                 self = bound.arguments["self"]
                 target = hunt(bound.arguments) if callable(hunt) else bound.arguments.get(hunt)
-                await self.notifier.board_changed(target)
+                if solved is None:
+                    await self.notifier.board_changed(target)
+                else:
+                    await self.notifier.board_changed(target, solved=solved)
             if sheet_error is not None:
                 raise sheet_error
             return result
@@ -619,15 +635,28 @@ class PuzzleService:
         minimeta made but never rendered; a promote-in-place convert whose
         promote_tab_to_group failed after is_target was committed), and demoting
         then destroys columns A-D of their grid with no undo. Matching is by the
-        name the bot gives its own Table — see bot/core/sheet_tables.py.
+        name the bot gives its own Table — see bot/core/sheet_tables.py — and a
+        Table a solver renamed is recognised by place and header and renamed
+        back (GoogleSheets._find_own_table), so a rename does not leave the
+        bot's columns on a tab that is no longer a target. Two Tables that both
+        look like it are no licence.
         """
         page_id = puzzle.google_page_id
-        sheets = (await gsheet_cog.sheet_list(gsheet_cog.spreadsheet_of(puzzle)))["sheets"]
-        return any(
-            select_table(s.get("tables"), contribution_table_name(page_id)) is not None
-            for s in sheets
-            if s["properties"]["sheetId"] == int(page_id)
-        )
+        spreadsheet = gsheet_cog.spreadsheet_of(puzzle)
+        sheets = (await gsheet_cog.sheet_list(spreadsheet))["sheets"]
+        for s in sheets:
+            if s["properties"]["sheetId"] != int(page_id):
+                continue
+            if select_table(s.get("tables"), contribution_table_name(page_id)) is not None:
+                return True
+            if not s.get("tables"):
+                continue
+            try:
+                if await gsheet_cog._find_own_table(s, page_id, spreadsheet, puzzle):
+                    return True
+            except AmbiguousTables:
+                pass        # logged by the cog
+        return False
 
     def _gsheet_cog(self, hunt):
         """Resolve the GoogleSheets cog and point it at this hunt's spreadsheets.
@@ -1295,17 +1324,35 @@ class PuzzleService:
                 report.add_failure(f"group file ({name})", error)
 
     @syncs_sheet_files()
-    async def reconcile(self, guild, hunt, *, apply):
+    async def reconcile(self, guild, hunt, *, apply, part=PART_ALL):
         """Make Discord + Sheets match the DB for an entire hunt. Returns a
         ReconcileReport. Never deletes — orphans are only collected. Each puzzle is
         isolated: one failure is recorded and the run continues. Tags are left
         alone; a mini holds one hidden ``subpuzzle`` tag into its parent's group,
-        and its parent's table is re-rendered from that group."""
-        report = ReconcileReport()
+        and its parent's table is re-rendered from that group.
+
+        *part* (RECONCILE_PARTS) limits the run to one half. ``discord``: the
+        channels (found, then placed together per category), the
+        broken-category check and the orphan channels, with no Google call at
+        all (the sheets cog is not even looked up). ``sheets``: the tabs, the
+        puzzles' own files and the groups' files, the Drive folders, the
+        overdue sheet moves, the apply-step refreshes and the orphan tabs, with
+        no Discord write and no read of *guild*. The halves share nothing
+        within a run: no Sheets step reads a channel, so a Sheets-only run
+        needs nothing the Discord half would have healed. @syncs_sheet_files
+        runs for every part: it reads and writes the database only."""
+        if part not in RECONCILE_PARTS:
+            raise ValueError(f"unknown reconcile part {part!r}")
+        do_discord = part != PART_SHEETS
+        do_sheets = part != PART_DISCORD
+        report = ReconcileReport(part=part)
         puzzles = PuzzleJsonDb.get_all_from_hunt(hunt.id)
         rounds = TagGroupJsonDb.get_all(hunt.id)
-        hunt_category_ids = self._hunt_category_ids(hunt, rounds)
-        reserved_channel_ids = self._reserved_channel_ids(guild, hunt, puzzles, rounds)
+        hunt_category_ids: frozenset = frozenset()
+        reserved_channel_ids: frozenset = frozenset()
+        if do_discord:
+            hunt_category_ids = self._hunt_category_ids(hunt, rounds)
+            reserved_channel_ids = self._reserved_channel_ids(guild, hunt, puzzles, rounds)
 
         # Each puzzle is checked by where its sheet is, not by the hunt's mode:
         # a file of its own against the hunt's Drive folders, a tab of the
@@ -1316,9 +1363,10 @@ class PuzzleService:
         filed = {p.id for p in puzzles if sheet_location.in_own_file(hunt, p)}
         files_check = None
         present_ids = None
-        if filed or sheet_location.new_sheets_get_own_file(hunt):
+        if do_sheets and (filed or sheet_location.new_sheets_get_own_file(hunt)):
             files_check = await self._folder_snapshot(hunt, puzzles, report)
-        if len(filed) < len(puzzles) or not sheet_location.new_sheets_get_own_file(hunt):
+        if do_sheets and (len(filed) < len(puzzles)
+                          or not sheet_location.new_sheets_get_own_file(hunt)):
             try:
                 present_ids = await self._fetch_present_tab_ids(hunt)
             except Exception:  # noqa: BLE001
@@ -1335,13 +1383,16 @@ class PuzzleService:
         placements: "dict | None" = {} if apply else None
         for puzzle in puzzles:
             try:
-                for action in await self._reconcile_channel(
-                        guild, hunt, puzzle, report, apply=apply,
-                        hunt_category_ids=hunt_category_ids,
-                        reserved_channel_ids=reserved_channel_ids,
-                        placements=placements):
-                    report.actions.append(action)
-                if sheet_location.in_group_file(puzzle):
+                if do_discord:
+                    for action in await self._reconcile_channel(
+                            guild, hunt, puzzle, report, apply=apply,
+                            hunt_category_ids=hunt_category_ids,
+                            reserved_channel_ids=reserved_channel_ids,
+                            placements=placements):
+                        report.actions.append(action)
+                if not do_sheets:
+                    pass
+                elif sheet_location.in_group_file(puzzle):
                     report.actions.extend(await self._reconcile_group_file(
                         hunt, puzzle, group_tabs, report, apply=apply))
                 elif puzzle.id in filed:
@@ -1356,12 +1407,14 @@ class PuzzleService:
                 logger.exception("reconcile: failed for puzzle %s", puzzle.name)
                 report.add_failure(puzzle.name, error)
 
-        await self._apply_channel_placements(guild, placements, report)
-        await self._reconcile_group_file_folders(hunt, files_check, report, apply=apply)
-        self._report_overdue_sheet_moves(hunt, puzzles, report)
+        if do_discord:
+            await self._apply_channel_placements(guild, placements, report)
+        if do_sheets:
+            await self._reconcile_group_file_folders(hunt, files_check, report, apply=apply)
+            self._report_overdue_sheet_moves(hunt, puzzles, report)
 
         channel_ids = {p.channel_id for p in puzzles if p.channel_id}
-        for tag_group in rounds:
+        for tag_group in rounds if do_discord else ():
             # A group promoted in place (!convert_to_meta keeping its category)
             # holds its target's CHANNEL id here, by design: not a category,
             # and not broken.
@@ -1373,7 +1426,7 @@ class PuzzleService:
                            getattr(tag_group, "group_code", None) or str(tag_group.id),
                            f"category {tag_group.category_id} missing")
 
-        if apply:
+        if apply and do_sheets:
             # After the tabs are healed: re-render the roll-ups (the metas as
             # !rebuild does, plus minimeta tables, which !rebuild skips; this can
             # re-format an imported meta's tab), then stamp the Feeds
@@ -1411,9 +1464,11 @@ class PuzzleService:
                 report.add_failure(f"header links ({name})",
                                    RuntimeError("Feeds line write failed"))
 
-        self._collect_orphan_channels(
-            guild, hunt, puzzles, report, hunt_category_ids, rounds)
-        await self._collect_orphan_tabs(hunt, puzzles, report)
+        if do_discord:
+            self._collect_orphan_channels(
+                guild, hunt, puzzles, report, hunt_category_ids, rounds)
+        if do_sheets:
+            await self._collect_orphan_tabs(hunt, puzzles, report)
         return report
 
     @staticmethod
@@ -1546,14 +1601,18 @@ class PuzzleService:
                 continue
             report.add_orphan_tab(sheet_id, title or str(sheet_id))
 
-    async def delete_orphans(self, guild, hunt, report):
+    async def delete_orphans(self, guild, hunt, report, *, part=PART_ALL):
         """Delete the orphan channels/tabs recorded in `report`. Tolerant of
         already-missing items. Returns (deleted_count, failure_count).
         report.stray_files are never touched: a file in a hunt's Drive folder
-        that reconcile did not create is reported, never deleted."""
+        that reconcile did not create is reported, never deleted.
+        *part* is reconcile()'s: ``discord`` deletes channels only (no Google
+        call), ``sheets`` tabs only (*guild* is not read)."""
+        if part not in RECONCILE_PARTS:
+            raise ValueError(f"unknown reconcile part {part!r}")
         deleted = 0
         failures = 0
-        for channel_id, name in report.orphan_channels:
+        for channel_id, name in report.orphan_channels if part != PART_SHEETS else ():
             channel = guild.get_channel(channel_id)
             if channel is None:
                 continue
@@ -1564,7 +1623,7 @@ class PuzzleService:
                 logger.exception("reconcile: failed to delete orphan channel %s", channel_id)
                 failures += 1
 
-        gsheet_cog = self._gsheet_cog(hunt)
+        gsheet_cog = self._gsheet_cog(hunt) if part != PART_DISCORD else None
         if gsheet_cog is not None:
             spreadsheet = gsheet_cog.get_spreadsheet_id()
             for sheet_id, title in report.orphan_tabs:
@@ -5309,11 +5368,16 @@ class PuzzleService:
         return failed_group_ids, failed_puzzle_ids
 
     @pushes_board(matching=True)
-    async def solve(self, guild, hunt, puzzle, solution, *, solved_by=None, allow_short: bool = False):
+    async def solve(self, guild, hunt, puzzle, solution, *, solved_by=None, allow_short: bool = False,
+                    backsolved: bool = False, solver_id=None):
         """Mark a puzzle solved: set status/solution/solve_time, refresh metas,
         stamp the round solve_time if this is the round's meta, archive the sheet,
         and persist. RAISES on Sheets failure; edges decide tolerance and
         presentation (channel reposition + embed live at the edges).
+
+        `backsolved` records the solve with the `backsolved` status instead of
+        `solved`; nothing else differs. `solver_id` is the solver's Discord user
+        id, for the line the solve is announced with (notifier.choose_solve_line).
 
         Returns True if the solve was applied, False if rejected (empty solution
         with no existing solution — matches _solve_impl's guard). Raises
@@ -5335,9 +5399,13 @@ class PuzzleService:
         with self._mini_count_follows(puzzle):
             puzzle.status = "solved"
             added = record_solve(puzzle, solution, by=solved_by)
+            if backsolved:
+                # After record_solve, which labels a puzzle entering solved "solved".
+                puzzle.status = BACKSOLVED_STATUS
             targets = self._placed_targets(puzzle, self._auto_place_new(puzzle))
             puzzle.solve_time = datetime.datetime.now(tz=pytz.UTC)
             puzzle.solved_by = solved_by
+            self._choose_solve_line(puzzle, solver_id)
             PuzzleJsonDb.commit(puzzle)
             if not was_solved:
                 await self._announce_to_fed(guild, puzzle, "solved", old_solution, puzzle.solution,
@@ -6079,6 +6147,16 @@ class PuzzleService:
             guild, hunt, HuntCategoryDb, channel, puzzle.solved
         )
 
+    @staticmethod
+    def _choose_solve_line(puzzle, solver_id=None) -> None:
+        """Choose the line this solve is announced with, once, as the puzzle
+        enters solved: the channel's embed (Notifier.answer_written) reads the
+        same one from the puzzle, and the board push of the call under way
+        carries it to the dashboards (pushes_board)."""
+        from bot.core.notifier import choose_solve_line, solved_note
+        choose_solve_line(puzzle, solver_id)
+        _board_push_solved.set(solved_note(puzzle, solver_id))
+
     async def _finish_answer_write(self, guild, hunt, puzzle, *, was_solved: bool,
                                    old_solution: str, kind: str, by: str | None,
                                    answer: str | None = None) -> None:
@@ -6101,6 +6179,7 @@ class PuzzleService:
         if puzzle.solved and not was_solved:
             puzzle.solve_time = datetime.datetime.now(tz=pytz.UTC)
             puzzle.solved_by = by
+            self._choose_solve_line(puzzle)
             PuzzleJsonDb.commit(puzzle)
             await self._announce_to_fed(guild, puzzle, "solved", old_solution, puzzle.solution,
                                         targets=new_targets)
@@ -8417,6 +8496,8 @@ class PuzzleService:
                 desired_rows=rows,
                 data_col_count=5,
                 table_name=EVIDENCE_TABLE_NAME,
+                # A Table a solver renamed is renamed back, not skipped for good.
+                adopt=gsheet_cog.EVIDENCE_ADOPT,
             )
 
     async def refresh_evidence_safe(self, hunt):

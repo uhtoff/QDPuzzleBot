@@ -35,6 +35,13 @@ class GuildSettings:
     # The category archive channels go at the top of, created if missing
     # (migration 056). Empty means top level.
     archive_category: str = ""
+    # Hub only (migration 093, rule in bot/core/setup_emoji.py): the custom emoji
+    # pinned for each new team server, as names, comma-separated. None means
+    # never set: the bot's default list. "" is a cleared list.
+    setup_emoji: Optional[str] = None
+    # Hub only: how many still emoji a team server is filled up to with the
+    # hub's newest, after the pinned ones (0 = pinned only).
+    setup_emoji_fill: int = 40
 
     @classmethod
     def import_dict(cls, settings: dict):
@@ -49,6 +56,9 @@ class GuildSettings:
                     setattr(r,attr,utc_date)
             elif attr == "template_link":
                 setattr(r, attr, settings.get(attr) or "")
+            elif attr == "setup_emoji_fill":
+                value = settings.get(attr)
+                setattr(r, attr, 40 if value is None else int(value))
             elif attr == "archive_category":
                 setattr(r, attr, settings.get(attr) or "")
             elif attr == "multi_team_category":

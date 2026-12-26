@@ -20,6 +20,7 @@ import { rowActivate } from "../lib/rowActivate";
 import type { HuntDetail, MiniPuzzle, Puzzle } from "../types";
 import { notifyError } from "../util";
 import { ConfirmModal } from "./ConfirmModal";
+import { DIVIDER, FILL_BANNER_BG, FILL_BANNER_BORDER, ROW_LINE, rowBg } from "../lib/matchingColours";
 
 // The given-answers counterpart of the hunt's Matching panel (MatchingPanel.tsx): the same
 // two tables worked by tap-then-tap, for one puzzle's given answers and its minis. Every
@@ -28,11 +29,6 @@ import { ConfirmModal } from "./ConfirmModal";
 
 const NONE: GivenSelection = { kind: "none" };
 
-/** The hunt panel's row colours, so the two panels read as one family. */
-const rowBg = (kind: "sel" | "target" | "remove" | null) =>
-  kind === "sel" ? "var(--mantine-color-blue-1)"
-    : kind === "target" ? "var(--mantine-color-green-0)"
-      : kind === "remove" ? "var(--mantine-color-red-1)" : undefined;
 
 /** A pane's most height inside the modal (it shrinks to its rows): the viewport less the modal's chrome. */
 const paneH = (phone: boolean) => (phone ? "max(300px, calc(100dvh - 250px))" : "max(320px, calc(100vh - 300px))");
@@ -382,7 +378,7 @@ export function GivenMatchingPanel({ puzzle, detail, layout, initialFilter = "un
 
   return (
     <Stack gap={0} data-testid="given-matching-panel">
-      <Group gap="sm" px="sm" py="xs" style={{ borderBottom: "1px solid var(--mantine-color-gray-3)" }}>
+      <Group gap="sm" px="sm" py="xs" style={{ borderBottom: `1px solid ${DIVIDER}` }}>
         <Badge variant="light" size="lg" radius="xl" tt="none">{`Still needed ${totals.stillNeeded}`}</Badge>
         <Badge variant="light" size="lg" radius="xl" tt="none">{`Unplaced ${totals.unplaced}`}</Badge>
         {!phone && <Text size="xs" c="dimmed">{hint}</Text>}
@@ -402,7 +398,7 @@ export function GivenMatchingPanel({ puzzle, detail, layout, initialFilter = "un
         {phone && <Text size="xs" c="dimmed" w="100%">{hint}</Text>}
       </Group>
       {fillMini && (
-        <Group px="sm" py={6} bg="yellow.0" justify="space-between" wrap="nowrap" style={{ borderBottom: "1px solid var(--mantine-color-yellow-3)" }}>
+        <Group px="sm" py={6} bg={FILL_BANNER_BG} justify="space-between" wrap="nowrap" style={{ borderBottom: `1px solid ${FILL_BANNER_BORDER}` }}>
           <Text size="sm">
             Filling <Text span fw={700}>{fillMini.name}</Text> — tap each answer that belongs to it
           </Text>
@@ -440,7 +436,7 @@ export function GivenMatchingPanel({ puzzle, detail, layout, initialFilter = "un
             <Stack gap={0}>
               {minis.map((m) => (
                 <UnstyledButton key={m.id} onClick={() => tap({ kind: "mini", id: m.id })} py={12} px="xs"
-                  style={{ borderBottom: "1px solid var(--mantine-color-gray-2)" }}>
+                  style={{ borderBottom: `1px solid ${ROW_LINE}` }}>
                   <Group justify="space-between" wrap="nowrap">
                     <Text size="sm">
                       {m.name}
@@ -451,7 +447,7 @@ export function GivenMatchingPanel({ puzzle, detail, layout, initialFilter = "un
                 </UnstyledButton>
               ))}
               <UnstyledButton onClick={() => tap({ kind: "feedsNothing" })} py={12} px="xs"
-                style={{ borderBottom: canUnplace ? "1px solid var(--mantine-color-gray-2)" : undefined }}>
+                style={{ borderBottom: canUnplace ? `1px solid ${ROW_LINE}` : undefined }}>
                 <Text size="sm" fs="italic">Feeds nothing</Text>
               </UnstyledButton>
               {canUnplace && (
@@ -465,7 +461,7 @@ export function GivenMatchingPanel({ puzzle, detail, layout, initialFilter = "un
       ) : (
         <Group align="flex-start" gap={0} wrap="nowrap">
           {answersPane}
-          <div style={{ borderLeft: "1px solid var(--mantine-color-gray-3)", alignSelf: "stretch" }} />
+          <div style={{ borderLeft: `1px solid ${DIVIDER}`, alignSelf: "stretch" }} />
           {minisPane}
         </Group>
       )}
@@ -491,7 +487,7 @@ export function GivenMatchingPanel({ puzzle, detail, layout, initialFilter = "un
         title={alsoFor !== null ? `Also put ${answerText(alsoFor)} on` : ""}>
         <Stack gap={0}>
           {alsoFor !== null && givenAlsoOnMinis(puzzle, alsoFor).map((m) => (
-            <UnstyledButton key={m.id} py={10} px="xs" style={{ borderBottom: "1px solid var(--mantine-color-gray-2)" }}
+            <UnstyledButton key={m.id} py={10} px="xs" style={{ borderBottom: `1px solid ${ROW_LINE}` }}
               onClick={() => {
                 const pending: GivenPending = { kind: "add", answerId: alsoFor, miniId: m.id };
                 setAlsoFor(null);

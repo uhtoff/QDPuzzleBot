@@ -3,6 +3,7 @@ import { QueryClient } from "@tanstack/react-query";
 import {
   ApiError, addGivenOptions, editGivenOptions, deleteRoundBody, fetchHuntBoard, friendlyError, givenErrorToasts, withSolveApplied,
   givenFeedsNothingOptions, givenWritesInFlight, placeGivenOptions, rebuildGivenMatchingOptions, setGivenExpectedOptions, withGivenState,
+  reconcilePath,
 } from "./api";
 import { notifyError } from "./util";
 
@@ -27,6 +28,19 @@ describe("friendlyError sheet-mode slugs", () => {
   });
 });
 
+describe("reconcilePath", () => {
+  it("leaves the request as it always was when both halves are run", () => {
+    expect(reconcilePath("U1", "report", "all")).toBe("/api/hunts/U1/reconcile?mode=report");
+    expect(reconcilePath("U1", "apply-orphans", "all")).toBe("/api/hunts/U1/reconcile?mode=apply-orphans");
+  });
+
+  it("names the half beside the mode when only one is run", () => {
+    expect(reconcilePath("U1", "apply", "discord")).toBe("/api/hunts/U1/reconcile?mode=apply&part=discord");
+    expect(reconcilePath("U1", "apply-orphans", "sheets")).toBe(
+      "/api/hunts/U1/reconcile?mode=apply-orphans&part=sheets");
+  });
+});
+
 describe("friendlyError mini refusals", () => {
   it("words each refusal", () => {
     expect(friendlyError({ error: "mini_no_tags", message: "x" }, 409)).toBe(
@@ -41,6 +55,23 @@ describe("friendlyError teams_still_playing", () => {
     const msg = "2 team(s) are still playing **Big Hunt** — archive their servers to the hub first.";
     expect(friendlyError({ error: "teams_still_playing", message: msg }, 409)).toBe(msg);
     expect(friendlyError({ error: "teams_still_playing" }, 409)).toMatch(/archive their servers/);
+  });
+});
+
+describe("friendlyError copy-emoji refusals", () => {
+  it("says each one in plain words, never the slug", () => {
+    for (const slug of ["not_linked_to_hub", "no_bot_channel", "already_copying", "bot_unavailable"]) {
+      expect(friendlyError({ error: slug }, 409)).not.toBe(slug);
+    }
+    expect(friendlyError({ error: "not_linked_to_hub" }, 409)).toMatch(/isn't linked to a hub/);
+    expect(friendlyError({ error: "no_bot_channel" }, 409)).toMatch(/#bot-commands/);
+  });
+
+  it("shows the server's own message for a copy already running and a hub it can't find", () => {
+    const running = "Emoji are already being copied to this server; wait for that to finish.";
+    expect(friendlyError({ error: "already_copying", message: running }, 409)).toBe(running);
+    const hub = "The bot can't find the hub for Big Hunt: its hub role has been deleted, or the bot is no longer on the hub.";
+    expect(friendlyError({ error: "hub_unavailable", message: hub }, 503)).toBe(hub);
   });
 });
 
@@ -137,6 +168,14 @@ describe("withSolveApplied", () => {
     const [g] = withSolveApplied(board(), 10, "RUIN", "full");
     expect(g.puzzles[0]).toMatchObject({ id: 10, solved: true, solution: "RUIN", status: "solved" });
     expect(g.puzzles[0].mini_puzzles?.map((m) => m.solved)).toEqual([false, false]);
+  });
+
+  it("a backsolve shows as solved at once, with the backsolved status", () => {
+    const [g] = withSolveApplied(board(), 20, "RUIN", "full", true);
+    expect(g.puzzles[1]).toMatchObject({ id: 20, solved: true, solution: "RUIN", status: "backsolved" });
+    // The tick means nothing to an added or partial answer.
+    const [h] = withSolveApplied(board(), 20, "RU", "partial", true);
+    expect(h.puzzles[1]).toMatchObject({ solved: false, status: "unstarted" });
   });
 
   it("a partial answer shows the text without marking the child solved", () => {

@@ -16,6 +16,15 @@ from tests.conftest import (make_cog, make_ctx, make_puzzle, make_web_app, start
 PARENT_ID = 5
 
 
+@pytest.fixture(autouse=True)
+def _first_solve_line():
+    """A solved embed opens with a line picked at random from a pool
+    (bot/core/solve_lines.py). The service is mocked here, so each edge's embed
+    picks its own; pin the pick so the two edges can be compared exactly."""
+    with patch("bot.core.solve_lines.random.choice", lambda pool: pool[0]):
+        yield
+
+
 def _rows(*texts):
     return [AnswerData(id=i + 1, answer=t, position=i + 1) for i, t in enumerate(texts)]
 

@@ -1,7 +1,14 @@
 # Plan: `!backsolve` and varied solve messages
 
-Status: rough plan, not started (user idea, 2026-12-08). The user answered most of the open
-questions the same day (see "Decisions"); still not for now. Remaining questions are marked open.
+Status: BUILT 2026-12-26 on branch `backsolve` (bot and dashboard; not merged, not pushed, not
+hand-tested). What was built: `!backsolve` (`!bs`) and the solve window's Backsolved tick, both a
+normal solve recorded with the `backsolved` status; two pools of lines in
+`bot/core/solve_lines.py`, chosen for a full solve or backsolve only; the server's custom emoji
+named `backsolved`, looked up by name, with a standard fallback; lines for particular people as
+the top-level `solve_lines_by_user` key of config.json (nobody configured); the line carried on
+the solve's board push and shown as a toast on every open dashboard of the hunt. Not built: the
+extension using the line, and copying the emoji to new team servers. The open questions below
+were answered by the user before the build; the answers are the first lines of this status.
 
 ## The idea (user's words, paraphrased)
 

@@ -33,7 +33,7 @@ from .auth import (
     resolve_membership,
     resolve_member_role_ids,
 )
-from bot.core import multi_team, role_gate, template_link, usage, voice
+from bot.core import multi_team, role_gate, setup_emoji, template_link, usage, voice
 from bot.core.constants import HEADER_STYLES
 from bot.core.team_name import TeamNameTooLong, clean_team_name
 from bot.core.refusals import MINI_REFUSALS, below_minis_message, evidence_target_refusal
@@ -51,6 +51,7 @@ from bot.core.answers import (
     normalize_answer, would_reopen_on_remove,
 )
 from bot.core.errors import ChannelNameClash, SheetRefreshError
+from bot.core.reconcile import PART_ALL, PART_SHEETS, RECONCILE_PARTS
 from bot.core.given import (
     MAX_GIVEN_PER_PASTE, GivenOnMini, GivenTooLong, TooManyGiven, duplicates, given_key,
     parse_given, without_duplicates,
@@ -595,9 +596,10 @@ async def solve_puzzle(puzzle_id):
     """Mark a puzzle solved / partially solved / change or add solution via the bot.
 
     Body: {"solution": "...", "mode": "full"|"partial"|"change"|"add",
-    "allow_short": bool}.  A full solve below a declared answer count is a 409
+    "allow_short": bool, "backsolved": bool}.  A full solve below a declared answer count is a 409
     answers_short unless allow_short is set.  Default mode is "full".  mark-complete = frontend sends
-    mode:"full", solution:"✅" (no new mode needed).
+    mode:"full", solution:"✅" (no new mode needed).  backsolved (mirrors !backsolve) records a
+    full solve with the backsolved status; it means nothing to the other modes.
     """
     ctx, hunt_obj, cog, guild, err = await _route_ctx(_visible_hunt_for_puzzle(puzzle_id))
     if err:
@@ -646,11 +648,14 @@ async def solve_puzzle(puzzle_id):
         warning = None
         was_solved = bool(puzzle.solved)
         expected_before, declared_before = puzzle.expected_answers, is_declared(puzzle)
-        by = _display_name(current_user() or {})
+        user = current_user() or {}
+        by = _display_name(user)
         try:
             if mode == "full":
                 await cog.service.solve(guild, hunt_obj, puzzle, solution, solved_by=by,
-                                        allow_short=bool(body.get("allow_short")))
+                                        allow_short=bool(body.get("allow_short")),
+                                        backsolved=bool(body.get("backsolved")),
+                                        solver_id=user.get("id"))
             elif mode == "partial":
                 await cog.service.add_partial(guild, hunt_obj, puzzle, solution, by=by)
             elif mode == "change":
@@ -687,6 +692,12 @@ async def solve_puzzle(puzzle_id):
             detail=puzzle.solution,
         )
         resp = {"ok": True, "solution": puzzle.solution, "solved": bool(puzzle.solved)}
+        if mode == "full" and puzzle.solved and not was_solved:
+            # The line the solve was announced with: the solver's own toast ends
+            # with it. Everyone else's dashboard gets it on the board push, which
+            # names the solver so this one does not show it twice.
+            from bot.core.notifier import solve_line
+            resp["line"] = solve_line(puzzle)
         if warning:
             resp["sheet_warning"] = warning
         return jsonify(resp)
@@ -3285,6 +3296,10 @@ _GUILD_SETTINGS_KEYS = {
     "multi_team_category", "archive_category",
 }
 _GUILD_ROLE_KEYS = {"admin_role_ids", "organiser_role_ids"}
+# A hub's emoji for its team servers (bot/core/setup_emoji.py): the pinned names
+# as a list, and the fill number. Web equivalent of !set_setup_emoji /
+# !set_setup_emoji_fill / !show_setup_emoji.
+_GUILD_EMOJI_KEYS = {"setup_emoji", "setup_emoji_fill"}
 
 
 def _role_ids_out(raw):
@@ -3771,11 +3786,18 @@ async def get_guild_settings(guild_id):
             **{key: getattr(settings, key, None) for key in _GUILD_SETTINGS_KEYS},
             **{key: _role_ids_out(getattr(settings, key, None))
                for key in _GUILD_ROLE_KEYS},
+            "setup_emoji": setup_emoji.names(settings),
+            "setup_emoji_fill": setup_emoji.fill(settings),
         },
         "tiers": tiers,
         "roles": [{"id": str(r.id), "name": r.name} for r in guild.roles],
         # Suggestions for multi_team_category, in channel-list order.
         "categories": [c.name for c in sorted(guild.categories, key=lambda c: c.position)],
+        # This server's custom emoji names: what setup_emoji may pin.
+        "emoji": sorted({e.name for e in guild.emojis}, key=str.casefold),
+        # A team server linked to a hub (!copy_emoji's own test): the page
+        # offers "Copy emoji from the hub" only then.
+        "can_copy_emoji": HuntJsonDb.live_team_hunt_for_guild(guild.id) is not None,
         "your_role_ids": sorted(str(i) for i in (your_role_ids or ())),
     })
 
@@ -3793,9 +3815,27 @@ async def patch_guild_settings(guild_id):
     row, guild, settings = resolved
 
     body = await request.get_json(silent=True) or {}
-    extra = set(body.keys()) - _GUILD_SETTINGS_KEYS - _GUILD_ROLE_KEYS
+    extra = set(body.keys()) - _GUILD_SETTINGS_KEYS - _GUILD_ROLE_KEYS - _GUILD_EMOJI_KEYS
     if extra:
         return jsonify({"error": "bad_keys", "unknown": sorted(extra)}), 400
+
+    # The pinned emoji: a list of names, each an emoji this server has, as
+    # !set_setup_emoji insists ([] clears it). The fill: 0 to 50.
+    pinned = None
+    if "setup_emoji" in body:
+        raw = body["setup_emoji"]
+        if not isinstance(raw, list) or not all(isinstance(n, str) for n in raw):
+            return jsonify({"error": "bad_value", "field": "setup_emoji"}), 400
+        pinned = setup_emoji.parse(", ".join(raw))
+        unknown = setup_emoji.missing(guild, pinned)
+        if unknown:
+            return jsonify({"error": "unknown_emoji", "field": "setup_emoji",
+                            "names": unknown}), 400
+    fill = None
+    if "setup_emoji_fill" in body:
+        fill = setup_emoji.parse_fill(body["setup_emoji_fill"])
+        if fill is None or isinstance(body["setup_emoji_fill"], str):
+            return jsonify({"error": "bad_value", "field": "setup_emoji_fill"}), 400
 
     guild_role_ids = {r.id for r in guild.roles}
     parsed_roles = {}
@@ -3855,10 +3895,55 @@ async def patch_guild_settings(guild_id):
         setattr(settings, key, body[key])
     for key, ids in parsed_roles.items():
         setattr(settings, key, ",".join(str(i) for i in ids))
+    if pinned is not None:
+        settings.setup_emoji = setup_emoji.stored(pinned)
+    if fill is not None:
+        settings.setup_emoji_fill = fill
     GuildSettingsDb.commit(settings)
 
     await _audit("guild_settings", detail=f"guild_id={guild_id} keys={sorted(body)}")
     return jsonify({"ok": True})
+
+
+@actions_bp.route("/guilds/<int:guild_id>/copy-emoji", methods=["POST"])
+@login_required
+async def post_guild_copy_emoji(guild_id):
+    """Copy the hub's emoji to this team server again. Web equivalent of
+    !copy_emoji, for the same servers (one linked to a hub by a running team
+    hunt) and the Admin tier there. The copy runs in the background, as setup's
+    does, and its summary is posted in the server's #bot-commands: Discord's
+    emoji rate limit must never hold up this reply."""
+    from bot.core import role_panel, server_setup
+    resolved, err = await _guild_settings_ctx(guild_id)
+    if err:
+        return err
+    assert resolved is not None
+    _row, guild, _settings = resolved
+
+    hunt = HuntJsonDb.live_team_hunt_for_guild(guild.id)
+    if hunt is None:
+        return jsonify({"error": "not_linked_to_hub"}), 409
+    bot = bot_app().bot
+    roster = role_panel.find_roster_role(bot, hunt.roster_role_id)
+    hub = roster.guild if roster is not None else None
+    hub_row = GuildSettingsDb.get(hub.id) if hub is not None else None
+    if hub is None or hub_row is None:
+        return jsonify({"error": "hub_unavailable", "message": (
+            f"The bot can't find the hub for {hunt.name}: its hub role has been "
+            "deleted, or the bot is no longer on the hub.")}), 503
+    channel = discord.utils.get(guild.text_channels, name=server_setup.BOT_CHANNEL)
+    if channel is None:
+        return jsonify({"error": "no_bot_channel"}), 409
+    # Checked here, before scheduling: a second copy would only post a second
+    # summary, saying the first is still running.
+    if setup_emoji.copying(guild.id):
+        return jsonify({"error": "already_copying",
+                        "message": setup_emoji.ALREADY_COPYING}), 409
+
+    setup_emoji.schedule_copy(bot, hub, guild, hub_row, channel)
+    await _audit("copy_emoji", detail=f"guild_id={guild_id} hub={hub.id}")
+    return jsonify({"ok": True, "started": True, "hub": hub.name,
+                    "channel": channel.name}), 202
 
 
 # --- Reconcile (organiser only) ----------------------------------------------
@@ -3874,25 +3959,35 @@ async def reconcile(uid):
       apply-orphans — also delete orphan Discord channels/tabs (requires explicit
                       `confirmed_orphans` body field listing all orphan names).
 
-    Returns {ok, actions, orphan_channels, orphan_tabs, stray_files, deleted,
-    failures}. stray_files (files hunts) are reported only, never deleted.
+    Query param `part` (optional; default `all`, both halves):
+      discord      — channels and categories only; no Google Sheets or Drive call.
+      sheets       — tabs, files and the apply-step refreshes only; no Discord change.
+    It limits the orphan delete the same way.
+
+    Returns {ok, part, actions, orphan_channels, orphan_tabs, stray_files,
+    deleted, failures}. stray_files (files hunts) are reported only, never deleted.
     """
     ctx, hunt_obj, cog, guild, err = await _route_ctx(
         _visible_hunt_by_uid(uid), tier="organiser")
     if err:
         return err
     assert ctx is not None and hunt_obj is not None and cog is not None
-    if guild is None:
-        return jsonify({"error": "guild_unavailable"}), 503
 
     mode = request.args.get("mode", "report")
     if mode not in ("report", "apply", "apply-orphans"):
         return jsonify({"error": "invalid_mode", "valid": ["report", "apply", "apply-orphans"]}), 400
+    part = request.args.get("part", PART_ALL)
+    if part not in RECONCILE_PARTS:
+        return jsonify({"error": "invalid_part", "valid": list(RECONCILE_PARTS)}), 400
+    # A Sheets-only run never reads the guild (reconcile, delete_orphans), so
+    # it still works while the bot cannot see the server.
+    if guild is None and part != PART_SHEETS:
+        return jsonify({"error": "guild_unavailable"}), 503
 
     body = await request.get_json(silent=True) or {}
 
     apply = mode in ("apply", "apply-orphans")
-    report = await cog.service.reconcile(guild, hunt_obj, apply=apply)
+    report = await cog.service.reconcile(guild, hunt_obj, apply=apply, part=part)
 
     deleted = 0
     if mode == "apply-orphans":
@@ -3904,12 +3999,15 @@ async def reconcile(uid):
                 "error": "orphan_confirmation_mismatch",
                 "expected": sorted(report_orphan_names),
             }), 400
-        deleted_count, _ = await cog.service.delete_orphans(guild, hunt_obj, report)
+        deleted_count, _ = await cog.service.delete_orphans(
+            guild, hunt_obj, report, part=part)
         deleted = deleted_count
 
-    await _audit("reconcile", hunt_uid=uid, detail=f"mode={mode}")
+    await _audit("reconcile", hunt_uid=uid,
+                 detail=f"mode={mode}" + ("" if part == PART_ALL else f" part={part}"))
     return jsonify({
         "ok": True,
+        "part": part,
         "actions": [{"kind": a.kind, "target": a.target, "detail": a.detail}
                     for a in report.actions],
         "orphan_channels": [{"id": cid, "name": name}

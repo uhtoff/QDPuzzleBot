@@ -310,3 +310,70 @@ async def test_reconcile_payload_lists_stray_files_with_their_links(web):
         {"id": "F2", "name": "old copy",
          "url": "https://docs.google.com/spreadsheets/d/F2"}]
     assert data["orphan_tabs"] == []
+
+
+# -- Split reconcile: the `part` query parameter beside `mode` ---------------
+
+@pytest.mark.parametrize("query,apply,part", [
+    ("mode=report", False, "all"),               # no part: both halves, as before
+    ("mode=apply", True, "all"),
+    ("mode=apply&part=all", True, "all"),
+    ("mode=report&part=discord", False, "discord"),
+    ("mode=apply&part=sheets", True, "sheets"),
+])
+async def test_reconcile_passes_the_part_to_the_service_and_echoes_it(
+        web, query, apply, part):
+    web.roles.return_value = ORGANISER
+    resp = await web.client.post(f"/api/hunts/U1/reconcile?{query}", json={})
+    assert resp.status_code == 200, await resp.get_data()
+    web.cog.service.reconcile.assert_awaited_once()
+    assert web.cog.service.reconcile.await_args.kwargs == {"apply": apply, "part": part}
+    assert (await resp.get_json())["part"] == part
+    web.cog.service.delete_orphans.assert_not_awaited()
+
+
+async def test_reconcile_refuses_an_unknown_part_before_running(web):
+    web.roles.return_value = ORGANISER
+    resp = await web.client.post("/api/hunts/U1/reconcile?mode=apply&part=both", json={})
+    assert resp.status_code == 400
+    assert (await resp.get_json())["error"] == "invalid_part"
+    web.cog.service.reconcile.assert_not_awaited()
+
+
+@pytest.mark.parametrize("query", ["mode=report", "mode=apply&part=all",
+                                   "mode=apply&part=discord"])
+async def test_reconcile_needs_the_guild_for_any_run_that_does_the_discord_half(web, query):
+    web.roles.return_value = ORGANISER
+    web.app.bot.get_guild.return_value = None     # the bot cannot see the server
+    resp = await web.client.post(f"/api/hunts/U1/reconcile?{query}", json={})
+    assert resp.status_code == 503
+    assert (await resp.get_json())["error"] == "guild_unavailable"
+    web.cog.service.reconcile.assert_not_awaited()
+
+
+@pytest.mark.parametrize("mode", ["report", "apply", "apply-orphans"])
+async def test_a_sheets_only_reconcile_runs_without_the_guild(web, mode):
+    """The Sheets half never reads the guild, so it is not held up by it."""
+    web.roles.return_value = ORGANISER
+    web.app.bot.get_guild.return_value = None
+    resp = await web.client.post(f"/api/hunts/U1/reconcile?mode={mode}&part=sheets",
+                                 json={"confirmed_orphans": []})
+    assert resp.status_code == 200, await resp.get_data()
+    web.cog.service.reconcile.assert_awaited_once()
+    assert web.cog.service.reconcile.await_args.args[0] is None
+    assert web.cog.service.reconcile.await_args.kwargs["part"] == "sheets"
+
+
+@pytest.mark.parametrize("query,part", [
+    ("mode=apply-orphans", "all"),
+    ("mode=apply-orphans&part=discord", "discord"),
+    ("mode=apply-orphans&part=sheets", "sheets"),
+])
+async def test_reconcile_orphan_delete_keeps_to_the_same_part(web, query, part):
+    web.roles.return_value = ORGANISER
+    resp = await web.client.post(f"/api/hunts/U1/reconcile?{query}",
+                                 json={"confirmed_orphans": []})
+    assert resp.status_code == 200, await resp.get_data()
+    assert web.cog.service.reconcile.await_args.kwargs == {"apply": True, "part": part}
+    web.cog.service.delete_orphans.assert_awaited_once()
+    assert web.cog.service.delete_orphans.await_args.kwargs == {"part": part}

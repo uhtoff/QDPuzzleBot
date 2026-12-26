@@ -41,6 +41,10 @@ export interface GuildSettingsValues {
   multi_team_category: string;
   /** Category archive channels go at the top of ("" = top level). */
   archive_category: string;
+  /** Hub: the emoji names pinned for new team servers, in copy order. */
+  setup_emoji: string[];
+  /** Hub: how many still emoji a team server is filled up to (0 = pinned only). */
+  setup_emoji_fill: number;
   admin_role_ids: string[];
   organiser_role_ids: string[];
 }
@@ -52,6 +56,10 @@ export interface GuildSettingsResponse {
   roles: GuildRole[];
   /** This server's category names, in channel-list order. */
   categories: string[];
+  /** This server's custom emoji names. */
+  emoji: string[];
+  /** A team server linked to a hub: its emoji can be copied from the hub again. */
+  can_copy_emoji: boolean;
   your_role_ids: string[];
 }
 
@@ -353,6 +361,18 @@ export interface ChatMessage {
   attachments: ChatAttachment[];
 }
 
+/** A puzzle that has just been solved, carried on its hunt's "board" event. */
+export interface SolvedNote {
+  puzzle_id: number;
+  name: string;
+  /** The line the server chose for this solve; also posted in the puzzle's channel. */
+  line: string;
+  backsolved: boolean;
+  by: string | null;
+  /** The solver's Discord user id when known: their own dashboard shows no toast. */
+  solver_id: number | null;
+}
+
 export interface ActivityEvent {
   type: string;
   channel_id?: string;
@@ -371,6 +391,7 @@ export interface ActivityEvent {
   mark?: MediaMark; // for type === "markup", op "upsert": the mark as saved
   mark_id?: number; // for type === "markup", op "delete"
   client_token?: string; // for type === "markup": echoes the creating tab's token
+  solved?: SolvedNote; // for type === "board", when the change is a puzzle entering solved
 }
 
 export interface RollupAnswer {

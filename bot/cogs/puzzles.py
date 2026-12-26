@@ -34,7 +34,7 @@ from bot.core.pin_images import images_field_value, pin_images_for
 from bot.core.team_name import TEAM_NAME_MAX, TeamNameTooLong
 from bot.core.constants import (DEFAULT_HEADER_STYLE, HEADER_FULL, HEADER_STYLES,
                                 HEADER_STYLE_LABELS, ADMIN_ROLES, ORGANISER_ROLES, ORGANISER_ROLE_NAMES, STATUSES, PRIORITIES, format_status, format_priority)
-from bot.core import hub_channel, role_gate, template_link, usage
+from bot.core import hub_channel, role_gate, setup_emoji, template_link, usage
 from bot.core.media_ingest import ingest_image_bytes
 from bot.core.media_store import MediaRejected
 from bot.core.media_tiling import schedule_tiling
@@ -67,6 +67,7 @@ from bot.core.locks import (_PUZZLE_LOCKS, puzzle_lock, puzzles_lock, convert_lo
 from bot.core.errors import ChannelNameClash, SheetRefreshError
 from bot.core.refusals import ALREADY_SOLVED
 from bot.core.name_list import MAX_NAMES, NameList, split_names
+from bot.core.reconcile import PART_ALL, PART_DISCORD, PART_SHEETS
 from bot.core.puzzle_service import TYPE_DEFAULTS, GROUP_TYPES, TARGET_GROUP_TYPES, \
     full_delete_puzzles
 from bot.cogs.ui import ChoiceView, ConfirmView
@@ -110,6 +111,10 @@ PROTECTED_SETTING_KEYS = {
         "This is filled in from Discord when the guild's settings row is created.",
     "template_link":
         "Use !set_template_link, which validates it.",
+    "setup_emoji":
+        "Use !set_setup_emoji, which checks the names against this server's emoji.",
+    "setup_emoji_fill":
+        "Use !set_setup_emoji_fill, which checks the number.",
 }
 
 
@@ -165,6 +170,7 @@ _UNSTORED_SETTING_KEYS = {
         "shared_file": "It's worked out from where the puzzle's sheet is; use "
                        "`!move_sheet_to` / `!own_file`.",
         "sheet_moved_once": "The bot sets it when a puzzle's sheet is moved; it isn't a setting.",
+        "solve_line": "The bot picks it when the puzzle is solved; it isn't stored or a setting.",
     },
     HuntData: {
         "voice_channel_id": "The bot manages voice channels: use `!voice` (`!vc`) and "
@@ -1662,23 +1668,29 @@ class Puzzles(commands.Cog):
     @staticmethod
     def _format_reconcile_report(report, *, applied, limit=20):
         verb = "Applied" if applied else "Would apply"
-        lines = [f"**Reconcile — {verb.lower()}:**"]
+        # A run of one half says so, and names only what it looked at.
+        part = getattr(report, "part", PART_ALL)
+        only, checked = {PART_DISCORD: (" (Discord only)", "channel"),
+                         PART_SHEETS: (" (Sheets only)", "tab")}.get(part, ("", "channel/tab"))
+        # The command that deletes what this run listed: the same half.
+        delete_cmd = "!reconcile apply orphans" + ("" if part == PART_ALL else f" {part}")
+        lines = [f"**Reconcile{only} — {verb.lower()}:**"]
         counts = report.counts()
         if counts:
             lines += [f"- {kind}: {n}" for kind, n in sorted(counts.items())]
         else:
-            lines.append("- no channel/tab changes needed")
+            lines.append(f"- no {checked} changes needed")
         # The Meta Matching repair says what it did in full (old tab, notes).
         lines += [f":wrench: {a.detail}" for a in report.actions
                   if a.kind == "matching_tab_rebuilt"]
         if report.orphan_channels:
             lines.append(f":wastebasket: {len(report.orphan_channels)} orphan channel"
                          f"{'s' if len(report.orphan_channels) != 1 else ''} "
-                         "(not deleted unless you run `!reconcile apply orphans`)")
+                         f"(not deleted unless you run `{delete_cmd}`)")
         if report.orphan_tabs:
             lines.append(f":wastebasket: {len(report.orphan_tabs)} orphan tab"
                          f"{'s' if len(report.orphan_tabs) != 1 else ''} "
-                         "(not deleted unless you run `!reconcile apply orphans`)")
+                         f"(not deleted unless you run `{delete_cmd}`)")
         lines += Puzzles._orphan_name_lines(report, limit=limit)
         strays = report.stray_files
         if strays:
@@ -1709,30 +1721,51 @@ class Puzzles(commands.Cog):
         return "\n".join(lines)
 
     @commands.hybrid_command(description="Reconcile Discord + Sheets against the DB (organiser only)")
+    @app_commands.describe(
+        mode="apply to fix what is found; leave empty for a report only",
+        scope="orphans (with apply) to also delete orphaned channels/tabs",
+        part="Do only one half; leave empty for both")
+    @app_commands.choices(part=[
+        app_commands.Choice(name="Discord only", value=PART_DISCORD),
+        app_commands.Choice(name="Sheets only", value=PART_SHEETS),
+    ])
     @is_organiser()
-    async def reconcile(self, ctx, mode: str = "", scope: str = ""):
+    async def reconcile(self, ctx, mode: str = "", scope: str = "", part: str = ""):
         """*Heal Discord channels and Sheets tabs to match the database.*
 
-        Usage: `!reconcile [apply [orphans]]`
+        Usage: `!reconcile [apply [orphans]] [discord|sheets]`
         Example: `!reconcile` (report only)
         `!reconcile apply` fixes mismatches; `!reconcile apply orphans` also deletes
-        orphaned channels/tabs (with confirmation). In a files hunt it also checks each
-        puzzle's file (missing, wrong folder, wrong name) and lists stray files, which
-        are never deleted. Run in a hunt channel. Organisers/admins only."""
+        orphaned channels/tabs (with confirmation). Add `discord` or `sheets`, anywhere,
+        to do only that half: `!reconcile apply sheets` makes no Discord change, and
+        `!reconcile apply discord` makes no Google Sheets call. In a files hunt it also
+        checks each puzzle's file (missing, wrong folder, wrong name) and lists stray
+        files, which are never deleted. Run in a hunt channel. Organisers/admins only."""
         hunt = self.get_hunt(ctx)
         if hunt is None:
             await ctx.send(":x: I can't tell which hunt this is — run this in a hunt channel.")
             return
-        apply = mode.lower() == "apply"
-        want_orphans = scope.lower() == "orphans"
+        # `discord` / `sheets` may sit anywhere among the words; what is left
+        # is read by position, as it always was: [apply [orphans]].
+        words = [w.lower() for w in (mode, scope, part) if w]
+        parts = [w for w in words if w in (PART_DISCORD, PART_SHEETS)]
+        if len(set(parts)) > 1:
+            await ctx.send(":x: Give `discord` or `sheets`, not both — leave the word "
+                           "out to do both halves.")
+            return
+        rest = [w for w in words if w not in (PART_DISCORD, PART_SHEETS)]
+        apply = rest[:1] == ["apply"]
+        want_orphans = rest[1:2] == ["orphans"]
+        run_part = parts[0] if parts else PART_ALL
 
-        report = await self.service.reconcile(ctx.guild, hunt, apply=apply)
+        report = await self.service.reconcile(ctx.guild, hunt, apply=apply, part=run_part)
         await ctx.send(self._format_reconcile_report(report, applied=apply))
 
         if apply and want_orphans and report.has_orphans():
             desc = self._format_orphan_confirmation(report)
             if await self._confirm_destructive(ctx, desc):
-                deleted, failed = await self.service.delete_orphans(ctx.guild, hunt, report)
+                deleted, failed = await self.service.delete_orphans(
+                    ctx.guild, hunt, report, part=run_part)
                 msg = f":white_check_mark: Deleted {deleted} orphan(s)."
                 if failed:
                     msg += f" :warning: {failed} could not be deleted."
@@ -2768,7 +2801,8 @@ class Puzzles(commands.Cog):
             sheet_warning = None
             try:
                 await self.service.solve(ctx.guild, hunt, mini, solution,
-                                         solved_by=ctx.author.display_name)
+                                         solved_by=ctx.author.display_name,
+                                         solver_id=ctx.author.id)
             except ValueError as exc:
                 await ctx.send(f":x: {exc}")
                 return None
@@ -4804,6 +4838,101 @@ class Puzzles(commands.Cog):
         else:
             await ctx.send(f":x: Could not post in #{channel.name}.")
 
+    @commands.hybrid_command(description="Set or clear the emoji pinned for new team servers (admin only)")
+    @commands.guild_only()
+    @is_admin()
+    async def set_setup_emoji(self, ctx, *, names: str = ""):
+        """*Set (or, with no argument, clear) the emoji this hub pins for its team servers.*
+
+        Usage: `!set_setup_emoji [name, name, ...]`
+        Example: `!set_setup_emoji backsolved, solved, presolved, skipped, what, QD`
+        Replaces the list. The pinned emoji are copied first, in this order, when a
+        team server is set up (and by `!copy_emoji`), before the server is filled
+        with the hub's newest (`!set_setup_emoji_fill`). Names are as Discord shows
+        them, capitals included; a name this server has no emoji for is reported and
+        nothing is saved. Run on the hub, in the bot channel. Admins/mods only."""
+        if not (await self.check_is_bot_channel(ctx)):
+            return
+        wanted = setup_emoji.parse(names)
+        unknown = setup_emoji.missing(ctx.guild, wanted)
+        if unknown:
+            await ctx.send(":x: This server has no emoji named "
+                           + ", ".join(f"`{n}`" for n in unknown)
+                           + " (names are case-sensitive). Nothing was saved.")
+            return
+        settings = GuildSettingsDb.get(ctx.guild.id)
+        if settings is None:
+            await ctx.send(":x: This server has no guild settings yet.")
+            return
+        settings.setup_emoji = setup_emoji.stored(wanted)
+        GuildSettingsDb.commit(settings)  # also refreshes cached_settings
+        if wanted:
+            await ctx.send(":white_check_mark: Pinned for new team servers, in this order: "
+                           + ", ".join(f"`{n}`" for n in wanted))
+        else:
+            await ctx.send(":white_check_mark: Pinned list cleared: no emoji is pinned "
+                           "for new team servers.")
+
+    @commands.hybrid_command(description="Set how many emoji a new team server is filled up to (admin only)")
+    @commands.guild_only()
+    @is_admin()
+    async def set_setup_emoji_fill(self, ctx, number: str = ""):
+        """*Set how many emoji a team server is filled up to from this hub.*
+
+        Usage: `!set_setup_emoji_fill <0-50>`
+        Example: `!set_setup_emoji_fill 40`
+        After the pinned emoji (`!set_setup_emoji`), a team server gets this hub's
+        newest still emoji until it has this many in all, counting any the team
+        added. 0 means pinned only. A new server has 50 slots, so 40 leaves the
+        team ten of its own. Run on the hub, in the bot channel. Admins/mods only."""
+        if not (await self.check_is_bot_channel(ctx)):
+            return
+        fill = setup_emoji.parse_fill(number)
+        if fill is None:
+            await ctx.send(f":x: Give a whole number from 0 to {setup_emoji.MAX_FILL} "
+                           "(0 means pinned emoji only).")
+            return
+        settings = GuildSettingsDb.get(ctx.guild.id)
+        if settings is None:
+            await ctx.send(":x: This server has no guild settings yet.")
+            return
+        settings.setup_emoji_fill = fill
+        GuildSettingsDb.commit(settings)  # also refreshes cached_settings
+        if fill:
+            await ctx.send(f":white_check_mark: New team servers are filled up to {fill} emoji.")
+        else:
+            await ctx.send(":white_check_mark: New team servers get the pinned emoji only.")
+
+    @commands.hybrid_command(description="Show the emoji this hub copies to new team servers (admin only)")
+    @commands.guild_only()
+    @is_admin()
+    async def show_setup_emoji(self, ctx):
+        """*Show the emoji this hub pins for its team servers, and the fill number.*
+
+        Usage: `!show_setup_emoji`
+        Marks any pinned name this server no longer has an emoji for (it is skipped
+        and reported when a team server is set up). Admins/mods only."""
+        settings = GuildSettingsDb.get(ctx.guild.id)
+        if settings is None:
+            await ctx.send(":x: This server has no guild settings yet.")
+            return
+        wanted = setup_emoji.names(settings)
+        gone = set(setup_emoji.missing(ctx.guild, wanted))
+        if wanted:
+            lines = ["Pinned for new team servers, in this order: " + ", ".join(
+                f"`{n}` (**not on this server any more**)" if n in gone else f"`{n}`"
+                for n in wanted)]
+        else:
+            lines = ["No emoji is pinned for new team servers."]
+        fill = setup_emoji.fill(settings)
+        if fill:
+            lines.append("After those, a team server is filled with this server's newest "
+                         f"emoji up to {fill} in all.")
+        else:
+            lines.append("Nothing more is copied after those (the fill is 0).")
+        lines.append("Change these with `!set_setup_emoji` and `!set_setup_emoji_fill`.")
+        await ctx.send("\n".join(lines))
+
     @commands.hybrid_command(description="Show channel settings (admin only)",)
     @is_admin()
     async def show_settings(self, ctx):
@@ -6082,7 +6211,9 @@ class Puzzles(commands.Cog):
         await self._partial_impl(ctx, *answer.split())
 
 
-    async def _solve_impl(self, ctx, *args):
+    async def _solve_impl(self, ctx, *args, backsolved: bool = False):
+        """The shared body of !solve and !backsolve: `backsolved` is passed to
+        the one service solve and changes nothing else here."""
         solution = self._normalize_solution(args)
         puzzle = self.get_puzzle(ctx)
         assert puzzle is not None  # the commands calling this guard non-puzzle channels
@@ -6093,14 +6224,15 @@ class Puzzles(commands.Cog):
         sheet_warning = None
         try:
             applied = await self.service.solve(self.get_guild(ctx), hunt, puzzle, solution,
-                                               solved_by=ctx.author.display_name)
+                                               solved_by=ctx.author.display_name,
+                                               backsolved=backsolved, solver_id=ctx.author.id)
         except SheetRefreshError as exc:
             # The solve is fully applied; one or more meta sheets are stale (and
             # badged on the dashboard). Tell the channel rather than tracebacking.
             applied = True
             sheet_warning = exc
         except AnswerCountShort as short:
-            await self._solve_cut_short(ctx, puzzle, hunt, solution, short)
+            await self._solve_cut_short(ctx, puzzle, hunt, solution, short, backsolved=backsolved)
             return
         except AnswerTooLong as exc:  # refused before any change
             await ctx.send(f":x: {exc}")
@@ -6115,7 +6247,8 @@ class Puzzles(commands.Cog):
             ctx, puzzle, was_solved=False, mode="full", sheet_warning=sheet_warning,
             note=count_lowered_note(puzzle, expected_before, declared_before))
 
-    async def _solve_cut_short(self, ctx, puzzle, hunt, solution, short, *, parent=None):
+    async def _solve_cut_short(self, ctx, puzzle, hunt, solution, short, *, parent=None,
+                               backsolved: bool = False):
         """!solve would leave fewer answers than the declared count: ask whether
         to solve anyway (the count drops to the answers in), just add the
         answer, or cancel. Nothing is written until a choice is made.
@@ -6150,7 +6283,8 @@ class Puzzles(commands.Cog):
                     await ctx.send(":x: This puzzle's answers changed while you were choosing "
                                    "— nothing recorded. Run `!solve` again.")
                     return
-                await self._write_cut_short(ctx, hunt, fresh, solution, view.value)
+                await self._write_cut_short(ctx, hunt, fresh, solution, view.value,
+                                            backsolved=backsolved)
                 if parent is not None:
                     # A mini's solve: the mini list is on the PARENT's pin, and
                     # the relock pointed the command's environment at the mini.
@@ -6159,13 +6293,16 @@ class Puzzles(commands.Cog):
 
         await after_puzzle_unlock(prompt_then_write)
 
-    async def _write_cut_short(self, ctx, hunt, puzzle, solution, choice):
-        """The write the !solve cut-short prompt chose, under the puzzle lock."""
+    async def _write_cut_short(self, ctx, hunt, puzzle, solution, choice, *, backsolved: bool = False):
+        """The write the !solve cut-short prompt chose, under the puzzle lock.
+        `backsolved` (the prompt came from !backsolve) applies to "solve" only:
+        just adding the answer solves nothing."""
         if choice == "solve":
             sheet_warning = None
             try:
                 await self.service.solve(self.get_guild(ctx), hunt, puzzle, solution,
-                                         solved_by=ctx.author.display_name, allow_short=True)
+                                         solved_by=ctx.author.display_name, allow_short=True,
+                                         backsolved=backsolved, solver_id=ctx.author.id)
             except SheetRefreshError as exc:
                 sheet_warning = exc
             await self._present_answer_write(ctx, puzzle, was_solved=False, mode="full",
@@ -6201,6 +6338,27 @@ class Puzzles(commands.Cog):
             await ctx.send(":x: This puzzle appears to already be solved")
             return
         await self._solve_impl(ctx, *solution.split())
+
+    @commands.hybrid_command(aliases=["bs"], description="Mark this puzzle solved by backsolving: the same as solve, recorded as backsolved")
+    @with_puzzle_mutex(wait=False)
+    async def backsolve(self, ctx, *, solution: str = ""):
+        """*Mark this puzzle solved by backsolving: the same as `!solve`, recorded as backsolved.*
+
+        Usage: `!backsolve answer`
+        Example: `!backsolve BLUE WHALE`
+        Run in an unsolved puzzle channel. Alias: `!bs`. Everything `!solve`
+        does happens here too (the answer, the count prompt, the sheet, the
+        channel move); only the status (Backsolved) and the message differ.
+        Fix a typo with `!change_solution`; undo with `!unsolve`."""
+
+        puzzle = self.get_puzzle(ctx)
+        if not puzzle:
+            await self.send_not_puzzle_channel(ctx)
+            return
+        elif puzzle.solved:
+            await ctx.send(":x: This puzzle appears to already be solved")
+            return
+        await self._solve_impl(ctx, *solution.split(), backsolved=True)
 
 
     async def _change_or_add_solution_impl(self, ctx, answer, *, mode):
@@ -7305,8 +7463,44 @@ class Puzzles(commands.Cog):
         outcome = await server_setup.perform_setup(
             self.bot, self.service, ctx.guild, ctx.author, hub_id, roster_role_id,
             hunt_name, hunt_url, on_start=announce, sheet_mode=sheet_mode,
-            multi_team=multi_team)
+            multi_team=multi_team, emoji_channel=ctx.channel)
         await ctx.send("\n".join(outcome.lines))
+
+    @commands.command()
+    @commands.guild_only()
+    async def copy_emoji(self, ctx):
+        """*Copy the hub's emoji to this team server again.*
+
+        Usage: `!copy_emoji`
+        Does what !setup_server does for emoji: the hub's pinned emoji first, then
+        the hub's newest until this server has the hub's fill number (set on the hub
+        with `!set_setup_emoji` and `!set_setup_emoji_fill`). An emoji name this
+        server already has is left alone, and nothing is ever removed, so re-running
+        is safe. Only on a team server made by !setup_server with a running hunt.
+        You must be this server's owner or an admin here."""
+        if ctx.author.id != ctx.guild.owner_id and not _holds(ctx, ADMIN_ROLES):
+            await ctx.send(":x: Only this server's owner (or an admin here) can run !copy_emoji.")
+            return
+        hunt = HuntJsonDb.live_team_hunt_for_guild(ctx.guild.id)
+        if hunt is None:
+            await ctx.send(":x: This server isn't linked to a hub (only a server set up by "
+                           "!setup_server, with its hunt still running, is), so there is "
+                           "nowhere to copy emoji from.")
+            return
+        roster = role_panel.find_roster_role(self.bot, hunt.roster_role_id)
+        if roster is None:
+            await ctx.send(f":x: I can't find the hub for **{hunt.name}**: its hub role has "
+                           "been deleted, or I'm no longer on the hub.")
+            return
+        hub = roster.guild
+        hub_row = GuildSettingsDb.get(hub.id)
+        if hub_row is None:
+            await ctx.send(f":x: {hub.name} has no settings row (re-invite the bot there).")
+            return
+        await ctx.send(f"⏳ Copying emoji from **{hub.name}**… this can take a minute or two.")
+        lines = await setup_emoji.copy_from_hub(self.bot, hub, ctx.guild, hub_row)
+        await ctx.send("\n".join(f"• {line}" for line in lines),
+                       allowed_mentions=discord.AllowedMentions.none())
 
     @commands.command()
     @commands.guild_only()

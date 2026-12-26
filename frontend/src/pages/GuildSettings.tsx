@@ -10,6 +10,7 @@ import {
   Group,
   Loader,
   MultiSelect,
+  NumberInput,
   Select,
   Stack,
   Text,
@@ -19,7 +20,8 @@ import {
 import { notifications } from "@mantine/notifications";
 import { IconAlertTriangle, IconShieldCheck, IconShieldOff } from "@tabler/icons-react";
 
-import { useAdminGuilds, useGuildSettings, useUpdateGuildSettings } from "../api";
+import { useAdminGuilds, useCopyEmoji, useGuildSettings, useUpdateGuildSettings } from "../api";
+import { copyStartedMessage, emojiChoices, missingEmoji, sameNames, MAX_EMOJI_FILL } from "../lib/setupEmoji";
 import type { GuildSettingsPatch, GuildSettingsResponse } from "../types";
 
 /** Where *what* goes with this category setting (the server trims it; blank =
@@ -74,8 +76,9 @@ function TierWarning({ pinned, tier }: { pinned: boolean; tier: "admin" | "organ
   );
 }
 
-function SettingsForm({ data, guildId }: { data: GuildSettingsResponse; guildId: number }) {
+export function SettingsForm({ data, guildId }: { data: GuildSettingsResponse; guildId: number }) {
   const update = useUpdateGuildSettings(guildId);
+  const copyEmoji = useCopyEmoji(guildId);
 
   const [adminRoles, setAdminRoles] = useState<string[]>(data.settings.admin_role_ids);
   const [organiserRoles, setOrganiserRoles] = useState<string[]>(
@@ -88,6 +91,8 @@ function SettingsForm({ data, guildId }: { data: GuildSettingsResponse; guildId:
   const [templateError, setTemplateError] = useState<string | null>(null);
   const [mtCategory, setMtCategory] = useState(data.settings.multi_team_category);
   const [archiveCategory, setArchiveCategory] = useState(data.settings.archive_category);
+  const [pinnedEmoji, setPinnedEmoji] = useState<string[]>(data.settings.setup_emoji);
+  const [emojiFill, setEmojiFill] = useState<number>(data.settings.setup_emoji_fill);
 
   // Re-seed when the query refetches or the guild changes under us.
   useEffect(() => {
@@ -99,6 +104,8 @@ function SettingsForm({ data, guildId }: { data: GuildSettingsResponse; guildId:
     setTemplateLink(data.settings.template_link ?? "");
     setMtCategory(data.settings.multi_team_category);
     setArchiveCategory(data.settings.archive_category);
+    setPinnedEmoji(data.settings.setup_emoji);
+    setEmojiFill(data.settings.setup_emoji_fill);
   }, [data]);
 
   const roleOptions = useMemo(
@@ -112,6 +119,8 @@ function SettingsForm({ data, guildId }: { data: GuildSettingsResponse; guildId:
   const wouldLockOut =
     adminRoles.length > 0 && !adminRoles.some((id) => yours.has(id));
 
+  const missingPinned = missingEmoji(pinnedEmoji, data.emoji);
+
   function onSave() {
     const patch: GuildSettingsPatch = {
       admin_role_ids: adminRoles,
@@ -122,7 +131,12 @@ function SettingsForm({ data, guildId }: { data: GuildSettingsResponse; guildId:
       template_link: templateLink,
       multi_team_category: mtCategory,
       archive_category: archiveCategory,
+      setup_emoji_fill: emojiFill,
     };
+    // The server refuses a pinned name this server has no emoji for, so the
+    // list is sent only when it was changed: an emoji deleted since must not
+    // block saving the rest of the page.
+    if (!sameNames(pinnedEmoji, data.settings.setup_emoji)) patch.setup_emoji = pinnedEmoji;
     setTemplateError(null);
     update.mutate(patch, {
       onSuccess: () =>
@@ -131,7 +145,13 @@ function SettingsForm({ data, guildId }: { data: GuildSettingsResponse; guildId:
         // The server names the field only in the 400 body; friendlyError
         // surfaces its code, and the only bad_value a non-empty link can hit
         // here is the template link (role lists are built from pickers).
-        if (err.message === "bad_value") {
+        if (err.message === "unknown_emoji") {
+          notifications.show({
+            color: "red",
+            message:
+              "A pinned emoji is no longer on this server. Remove it from the list and save again.",
+          });
+        } else if (err.message === "bad_value") {
           setTemplateError(
             "Not a recognised template link. Use https://discord.new/<code>, discord.new/<code> or https://discord.com/template/<code>.",
           );
@@ -139,6 +159,16 @@ function SettingsForm({ data, guildId }: { data: GuildSettingsResponse; guildId:
           notifications.show({ color: "red", message: err.message });
         }
       },
+    });
+  }
+
+  // The copy takes a minute or two on the server, so nothing here waits for
+  // it: the toast says where its result will be posted.
+  function onCopyEmoji() {
+    copyEmoji.mutate(undefined, {
+      onSuccess: (res) =>
+        notifications.show({ color: "green", message: copyStartedMessage(res.hub, res.channel) }),
+      onError: (err: Error) => notifications.show({ color: "red", message: err.message }),
     });
   }
 
@@ -231,6 +261,33 @@ function SettingsForm({ data, guildId }: { data: GuildSettingsResponse; guildId:
             onChange={(e) => setTemplateLink(e.currentTarget.value)}
             error={templateError}
           />
+          <MultiSelect
+            label="Emoji pinned for new team servers"
+            description="Copied first, in this order, when a team server is set up. A server made from the template starts with no emoji."
+            data={emojiChoices(data.emoji, pinnedEmoji)}
+            value={pinnedEmoji}
+            onChange={setPinnedEmoji}
+            placeholder="Pick emoji from this server"
+            searchable
+            clearable
+            error={
+              missingPinned.length > 0
+                ? `No longer on this server: ${missingPinned.join(", ")}. Remove ${missingPinned.length === 1 ? "it" : "them"} before saving a change to this list.`
+                : null
+            }
+          />
+          <NumberInput
+            label="Fill a new team server up to this many emoji"
+            description="After the pinned ones, this server's newest emoji (not animated ones) are copied until the team server has this many in all. A new server has 50 slots, so 40 leaves the team ten of its own. 0 copies the pinned ones only."
+            value={emojiFill}
+            onChange={(v) => setEmojiFill(typeof v === "number" ? v : 0)}
+            min={0}
+            max={MAX_EMOJI_FILL}
+            allowDecimal={false}
+            allowNegative={false}
+            clampBehavior="strict"
+            w={220}
+          />
           <Autocomplete
             label="Multi-team hunt channels category"
             description={categoryHint(
@@ -249,6 +306,11 @@ function SettingsForm({ data, guildId }: { data: GuildSettingsResponse; guildId:
             <Button component={Link} to={`/guilds/${guildId}/teams`} variant="light">
               Team servers
             </Button>
+            {data.can_copy_emoji && (
+              <Button variant="light" onClick={onCopyEmoji} loading={copyEmoji.isPending}>
+                Copy emoji from the hub
+              </Button>
+            )}
           </Group>
         </Stack>
       </Card>
