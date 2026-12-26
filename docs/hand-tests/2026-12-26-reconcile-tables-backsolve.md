@@ -1,9 +1,9 @@
 # Hand-test: split reconcile, renamed tables, backsolve, emoji for team servers
 
 **Status: run on test by the user on 2026-12-26; everything ticked passed.** Passed: RC1 to
-RC6, TB1 to TB6, BS1 to BS10, EM1 to EM8. Still to do: RC7 (not ticked), TB7 (the plain
-warning, added after TB6 and needing the push of e90efbe0), BS11 (skipped until the next
-restart), and Part DK (two dark-mode fixes found during the run). Found during the run and
+RC6, TB1 to TB6, BS1 to BS10, EM1 to EM8. RC7, TB7 and DK1 to DK3 passed
+later the same day, on staging 7ba7ef45. Still to do: BS11 only (a person's own lines; hard
+to see at one chance in eleven, so the tester was told to list the line ten times). Found during the run and
 fixed: the minis panel and the Matching panels unreadable in dark mode (78be8c6b,
 ee3663ea), and Google's raw error as the warning text when a table is not recognised
 (e90efbe0).
