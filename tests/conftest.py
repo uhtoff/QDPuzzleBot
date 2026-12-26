@@ -42,6 +42,19 @@ def _no_real_sheet_moves(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_background_emoji_copy(monkeypatch):
+    """Keep a finished perform_setup from starting the hub's emoji copy.
+
+    Setup schedules it as a background task once it has replied
+    (bot/core/setup_emoji.py). In tests that mock the hub that task would outlive
+    the test and run against MagicMocks. A test that cares reads
+    `setup_emoji.schedule_copy` (this mock) or calls the copy itself."""
+    from bot.core import setup_emoji
+
+    monkeypatch.setattr(setup_emoji, "schedule_copy", MagicMock(name="schedule_copy"))
+
+
+@pytest.fixture(autouse=True)
 def _fresh_lock_registries(monkeypatch):
     """Empty the module-level asyncio lock registries, and replace the two
     single module-level locks, before every test.

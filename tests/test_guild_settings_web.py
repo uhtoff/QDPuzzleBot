@@ -33,7 +33,9 @@ def _roles():
 @pytest.fixture
 def web():
     guild = SimpleNamespace(id=SNOWFLAKE, name="Team A", roles=_roles(), categories=[
-        SimpleNamespace(name="Voice", position=4), SimpleNamespace(name="General", position=0)])
+        SimpleNamespace(name="Voice", position=4), SimpleNamespace(name="General", position=0)],
+        emojis=[SimpleNamespace(name="solved"), SimpleNamespace(name="QD"),
+                SimpleNamespace(name="what")])
     app = make_web_app("actions", cog=MagicMock(), get_guild=guild)
 
     settings = SimpleNamespace(
@@ -43,7 +45,7 @@ def web():
         drive_parent_id="DRIVE1",
         admin_role_ids=str(RUNNERS_ID), organiser_role_ids=str(HELPERS_ID),
         template_link="https://discord.new/old", multi_team_category="general",
-        archive_category="",
+        archive_category="", setup_emoji="what, solved", setup_emoji_fill=40,
     )
     db = MagicMock()
     db.get.return_value = settings
@@ -159,6 +161,61 @@ async def test_patch_template_link_rejects_bad(web):
     assert await resp.get_json() == {"error": "bad_value", "field": "template_link"}
     assert web.settings.template_link == "https://discord.new/old"
     web.db.commit.assert_not_called()
+
+
+async def test_get_includes_the_pinned_emoji_the_fill_and_the_servers_emoji(web):
+    body = await (await web.client.get(f"/api/guilds/{GUILD_ROW_ID}/settings")).get_json()
+    assert body["settings"]["setup_emoji"] == ["what", "solved"]
+    assert body["settings"]["setup_emoji_fill"] == 40
+    assert body["emoji"] == ["QD", "solved", "what"]
+
+
+async def test_get_gives_a_hub_that_never_set_a_list_the_default(web):
+    web.settings.setup_emoji = None
+    body = await (await web.client.get(f"/api/guilds/{GUILD_ROW_ID}/settings")).get_json()
+    assert body["settings"]["setup_emoji"][:6] == [
+        "backsolved", "solved", "presolved", "skipped", "what", "QD"]
+    assert len(body["settings"]["setup_emoji"]) == 17
+
+
+async def test_patch_setup_emoji_stores_the_names_in_order(web):
+    resp = await _patch(web, {"setup_emoji": ["QD", "what"], "setup_emoji_fill": 35})
+    assert resp.status_code == 200
+    assert web.settings.setup_emoji == "QD, what"
+    assert web.settings.setup_emoji_fill == 35
+    web.db.commit.assert_called_once()
+
+
+async def test_patch_setup_emoji_refuses_a_name_the_server_has_no_emoji_for(web):
+    # `qd` differs from the server's `QD` only in case: a different emoji.
+    resp = await _patch(web, {"setup_emoji": ["solved", "qd"]})
+    assert resp.status_code == 400
+    assert await resp.get_json() == {"error": "unknown_emoji", "field": "setup_emoji",
+                                     "names": ["qd"]}
+    assert web.settings.setup_emoji == "what, solved"
+    web.db.commit.assert_not_called()
+
+
+async def test_patch_setup_emoji_empty_list_clears(web):
+    resp = await _patch(web, {"setup_emoji": []})
+    assert resp.status_code == 200
+    assert web.settings.setup_emoji == ""
+
+
+@pytest.mark.parametrize("bad", [51, -1, 4.5, "40", True, None])
+async def test_patch_setup_emoji_fill_rejects_anything_but_0_to_50(web, bad):
+    resp = await _patch(web, {"setup_emoji_fill": bad})
+    assert resp.status_code == 400
+    assert await resp.get_json() == {"error": "bad_value", "field": "setup_emoji_fill"}
+    assert web.settings.setup_emoji_fill == 40
+    web.db.commit.assert_not_called()
+
+
+async def test_patch_without_the_emoji_keys_leaves_them_alone(web):
+    resp = await _patch(web, {"drive_parent_id": "X"})
+    assert resp.status_code == 200
+    assert web.settings.setup_emoji == "what, solved"
+    assert web.settings.setup_emoji_fill == 40
 
 
 async def test_patch_template_link_empty_clears(web):

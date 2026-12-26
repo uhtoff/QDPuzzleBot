@@ -20,6 +20,7 @@ from bot.core.discord_channels import clean_category_name
 from bot.core.team_name import clean_team_name
 from bot.core.sheet_location import SHEET_MODES
 from bot.core import hunt_archive, multi_team as multi_team_core, role_gate, role_panel
+from bot.core import setup_emoji
 from bot.store import GuildSettingsDb, HuntJsonDb, MultiTeamDb
 from bot.store.hunt_data import HuntData
 
@@ -274,7 +275,7 @@ def _refused(text):
 async def perform_setup(bot, service, guild, invoker, hub_id, roster_role_id, hunt_name, hunt_url,
                         *, start_timestamp=0, username="", password="", create_solved_sheet=False,
                         sheet_mode="files", on_start=None, invites_by_dashboard=False, via_dashboard=False,
-                        multi_team=False, requester=None, team_name=None):
+                        multi_team=False, requester=None, team_name=None, emoji_channel=None):
     """The whole !setup_server flow after argument parsing, shared with the
     dashboard. *invoker* is a Member of *guild*: it acts there (seeds the team
     role, creates the hunt). *requester*, if given, is the person asking when
@@ -284,7 +285,9 @@ async def perform_setup(bot, service, guild, invoker, hub_id, roster_role_id, hu
     awaited with the team role name once the checks pass and before anything is
     made (the command uses it for its "Setting up…" line). *invites_by_dashboard*
     and *via_dashboard* only reword the closing lines for a dashboard run. A second
-    concurrent run on the same guild is refused."""
+    concurrent run on the same guild is refused. Once setup has finished the hub's
+    emoji are copied in the background (bot/core/setup_emoji.py), and that summary
+    is posted in *emoji_channel*, or in the server's #bot-commands when none is given."""
     if guild.id in _RUNNING:
         return _refused("Setup is already running on this server — wait for it to finish.")
     _RUNNING.add(guild.id)   # no await between check and add
@@ -295,7 +298,8 @@ async def perform_setup(bot, service, guild, invoker, hub_id, roster_role_id, hu
             create_solved_sheet=create_solved_sheet, sheet_mode=sheet_mode,
             on_start=on_start,
             invites_by_dashboard=invites_by_dashboard, via_dashboard=via_dashboard,
-            multi_team=multi_team, requester=requester, team_name=team_name)
+            multi_team=multi_team, requester=requester, team_name=team_name,
+            emoji_channel=emoji_channel)
     finally:
         _RUNNING.discard(guild.id)
 
@@ -303,7 +307,7 @@ async def perform_setup(bot, service, guild, invoker, hub_id, roster_role_id, hu
 async def _perform_setup(bot, service, guild, invoker, hub_id, roster_role_id, hunt_name, hunt_url,
                          *, start_timestamp, username, password, create_solved_sheet,
                          sheet_mode, on_start, invites_by_dashboard, via_dashboard, multi_team,
-                         requester=None, team_name=None):
+                         requester=None, team_name=None, emoji_channel=None):
     from bot.core import mod_invite       # mod_invite imports this module
     from bot.core.notifier import DiscordNotifier
 
@@ -348,6 +352,9 @@ async def _perform_setup(bot, service, guild, invoker, hub_id, roster_role_id, h
             lines.append("Fix that, then re-run the same !setup_server command; finished steps are skipped.")
     else:
         lines.append(":white_check_mark: Setup complete; !setup_server is now locked on this server.")
+        emoji_to = emoji_channel or targets.bot_channel
+        lines.append(f"Emoji are being copied from {hub.name} now; the result will be "
+                     f"posted in #{emoji_to.name}.")
         if report.hunt is not None:
             invite_reply, posted_in = await mod_invite.post(bot, guild, report.hunt)
             if posted_in is not None:
@@ -362,4 +369,7 @@ async def _perform_setup(bot, service, guild, invoker, hub_id, roster_role_id, h
             lines.append(f"Next: click **Join** in #lobby (as a hub admin you get `mod` too), check "
                          f"the server, then run `!send_invites {hunt_name}` to DM everyone with "
                          "the hub role. Transfer server ownership to a team member if wanted.")
+        # Templates carry no emoji. Started last, and in the background: Discord
+        # rate-limits emoji creation, and nothing above may wait on it.
+        setup_emoji.schedule_copy(bot, hub, guild, hub_row, emoji_to)
     return SetupOutcome(lines=lines, ok=not report.error, hunt=report.hunt, error=report.error)

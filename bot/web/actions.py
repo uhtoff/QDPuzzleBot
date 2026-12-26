@@ -33,7 +33,7 @@ from .auth import (
     resolve_membership,
     resolve_member_role_ids,
 )
-from bot.core import multi_team, role_gate, template_link, usage, voice
+from bot.core import multi_team, role_gate, setup_emoji, template_link, usage, voice
 from bot.core.constants import HEADER_STYLES
 from bot.core.team_name import TeamNameTooLong, clean_team_name
 from bot.core.refusals import MINI_REFUSALS, below_minis_message, evidence_target_refusal
@@ -3285,6 +3285,10 @@ _GUILD_SETTINGS_KEYS = {
     "multi_team_category", "archive_category",
 }
 _GUILD_ROLE_KEYS = {"admin_role_ids", "organiser_role_ids"}
+# A hub's emoji for its team servers (bot/core/setup_emoji.py): the pinned names
+# as a list, and the fill number. Web equivalent of !set_setup_emoji /
+# !set_setup_emoji_fill / !show_setup_emoji.
+_GUILD_EMOJI_KEYS = {"setup_emoji", "setup_emoji_fill"}
 
 
 def _role_ids_out(raw):
@@ -3771,11 +3775,15 @@ async def get_guild_settings(guild_id):
             **{key: getattr(settings, key, None) for key in _GUILD_SETTINGS_KEYS},
             **{key: _role_ids_out(getattr(settings, key, None))
                for key in _GUILD_ROLE_KEYS},
+            "setup_emoji": setup_emoji.names(settings),
+            "setup_emoji_fill": setup_emoji.fill(settings),
         },
         "tiers": tiers,
         "roles": [{"id": str(r.id), "name": r.name} for r in guild.roles],
         # Suggestions for multi_team_category, in channel-list order.
         "categories": [c.name for c in sorted(guild.categories, key=lambda c: c.position)],
+        # This server's custom emoji names: what setup_emoji may pin.
+        "emoji": sorted({e.name for e in guild.emojis}, key=str.casefold),
         "your_role_ids": sorted(str(i) for i in (your_role_ids or ())),
     })
 
@@ -3793,9 +3801,27 @@ async def patch_guild_settings(guild_id):
     row, guild, settings = resolved
 
     body = await request.get_json(silent=True) or {}
-    extra = set(body.keys()) - _GUILD_SETTINGS_KEYS - _GUILD_ROLE_KEYS
+    extra = set(body.keys()) - _GUILD_SETTINGS_KEYS - _GUILD_ROLE_KEYS - _GUILD_EMOJI_KEYS
     if extra:
         return jsonify({"error": "bad_keys", "unknown": sorted(extra)}), 400
+
+    # The pinned emoji: a list of names, each an emoji this server has, as
+    # !set_setup_emoji insists ([] clears it). The fill: 0 to 50.
+    pinned = None
+    if "setup_emoji" in body:
+        raw = body["setup_emoji"]
+        if not isinstance(raw, list) or not all(isinstance(n, str) for n in raw):
+            return jsonify({"error": "bad_value", "field": "setup_emoji"}), 400
+        pinned = setup_emoji.parse(", ".join(raw))
+        unknown = setup_emoji.missing(guild, pinned)
+        if unknown:
+            return jsonify({"error": "unknown_emoji", "field": "setup_emoji",
+                            "names": unknown}), 400
+    fill = None
+    if "setup_emoji_fill" in body:
+        fill = setup_emoji.parse_fill(body["setup_emoji_fill"])
+        if fill is None or isinstance(body["setup_emoji_fill"], str):
+            return jsonify({"error": "bad_value", "field": "setup_emoji_fill"}), 400
 
     guild_role_ids = {r.id for r in guild.roles}
     parsed_roles = {}
@@ -3855,6 +3881,10 @@ async def patch_guild_settings(guild_id):
         setattr(settings, key, body[key])
     for key, ids in parsed_roles.items():
         setattr(settings, key, ",".join(str(i) for i in ids))
+    if pinned is not None:
+        settings.setup_emoji = setup_emoji.stored(pinned)
+    if fill is not None:
+        settings.setup_emoji_fill = fill
     GuildSettingsDb.commit(settings)
 
     await _audit("guild_settings", detail=f"guild_id={guild_id} keys={sorted(body)}")
