@@ -1,8 +1,12 @@
 # Hand-test: split reconcile, renamed tables, backsolve, emoji for team servers
 
-**Status: not run. The setup itself has not been run either**, so if a step misbehaves,
-suspect the script before the code. Written from the three build reports and the diffs, not
-from a real server.
+**Status: run on test by the user on 2026-12-26; everything ticked passed.** Passed: RC1 to
+RC6, TB1 to TB6, BS1 to BS10, EM1 to EM8. Still to do: RC7 (not ticked), TB7 (the plain
+warning, added after TB6 and needing the push of e90efbe0), BS11 (skipped until the next
+restart), and Part DK (two dark-mode fixes found during the run). Found during the run and
+fixed: the minis panel and the Matching panels unreadable in dark mode (78be8c6b,
+ee3663ea), and Google's raw error as the warning text when a table is not recognised
+(e90efbe0).
 
 Four features built on 2026-12-26 and merged to staging together:
 
@@ -77,6 +81,14 @@ template. Do EM4 to EM6 first: they rest on real Discord, which the suite only m
 - [ ] **EM6** `!copy_emoji` on the hub itself, or on a server with no team hunt: it explains the server is not linked to a hub.
 - [ ] **EM7** From the dashboard's setup page on another fresh server: the same line appears in the result and the summary is posted in that server's `#bot-commands`.
 - [ ] **EM8** On the dashboard, open Server settings for the team server (as a mod there): the Team servers card has **Copy emoji from the hub**; the hub's own Server settings does not. Press it: a toast says at once that emoji are being copied from the hub and that the result will be posted in `#bot-commands`, and a minute or two later the summary appears there. Press it twice quickly: the second press says emoji are already being copied, and only one summary is posted.
+
+## Part DK: Dark mode (found during the run)
+
+Set the system to dark, so the dashboard follows.
+
+- [ ] **DK1** On the board, open a puzzle that has minis so the list of minis shows under its row: the panel is dark, the mini names and numbers are easy to read, and the "New mini name" box and its link are clear.
+- [ ] **DK2** Open Matching and press a meta's name to start filling it: the "Filling …" banner, the green rows, the selected row and a red "take off" row are all dark tints with readable text. The same in a puzzle's given-answers matching.
+- [ ] **DK3** Switch back to light: both look exactly as they did before.
 
 ## Known gaps, not bugs
 
