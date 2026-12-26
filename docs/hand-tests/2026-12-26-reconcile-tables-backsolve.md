@@ -33,7 +33,7 @@ Google Sheets, which the suite only mocks.
 - [ ] **RC4** On the dashboard, Manage, Reconcile: a picker offers Both, Discord only and Sheets only, with Both chosen. A Discord-only report shows a line above its results saying Google Sheets were not checked. Changing the picker clears the report on screen.
 - [ ] **RC5** `!reconcile` with no word still does both halves, with the reply worded as it always was.
 - [ ] **RC6** `!reconcile discord sheets` is refused, with a line saying to leave the word out to do both.
-- [ ] **RC7** After a one-sided report that lists orphans, the hint names the half ("`!reconcile apply orphans discord`").
+- [ ] **RC7** Make an orphan: in Discord create a text channel by hand inside one of the hunt's categories (call it `stray-test`); no puzzle owns it. `!reconcile discord` reports 1 orphan channel, and the hint under it reads "`!reconcile apply orphans discord`", naming the half. Running that command deletes `stray-test` and nothing else.
 
 ## Part TB: Renamed tables
 
