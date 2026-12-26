@@ -2224,7 +2224,10 @@ Avatar menu → **Server settings**, one page per Discord server:
 
 *From Discord:* `!set_admin_roles @Role`, `!set_organiser_roles @Role`, `!show_auth_roles`
 and `!update_settings key value` (for a server setting, run it outside any hunt's
-channels: inside one it changes that hunt's settings instead).
+channels: inside one it changes that hunt's settings instead). For the emoji, on the hub:
+`!show_setup_emoji`, `!set_setup_emoji name, name, …` (a name the hub doesn't have is
+refused, so a typo can't be saved) and `!set_setup_emoji_fill 40`; on a team server,
+`!copy_emoji`.
 
 ### Voice for the whole hunt
 
@@ -2374,6 +2377,12 @@ clean-up and deliberately has no dashboard button.
   creating the hunt, or change it later in **Manage → Advanced**; a change applies only to
   puzzles created afterwards. Hunts created through server setup get the compact header
   too.
+- **Solve lines for particular people:** whoever runs the bot can give someone lines of
+  their own in the bot's `config.json`, under `solve_lines_by_user`, keyed by that person's
+  Discord user id: `{"solve": ["…"], "backsolve": ["…"]}`. One of their lines is used about
+  one solve in four, and the general pool the rest of the time. The bot reads the file
+  when it starts, so restart it after a change. There is no command or dashboard setting
+  for this.
 - **Links between sheets on an older hunt:** on a hunt started before the **Feeds:** lines
   and linked puzzle names existed, run **Reconcile → Apply fixes** once to add them.
 - **A solved-puzzles spreadsheet** (tabs hunts only): **Move solved feeders to their own
