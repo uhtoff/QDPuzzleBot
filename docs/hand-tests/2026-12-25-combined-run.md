@@ -1,5 +1,8 @@
 # Hand-test: one combined run (sheet engine, mode choice, board design)
 
+**Parts D and E run 2026-12-25/26:** D7 was a script error (corrected below); D8, D13 and D25
+are open questions with the user; D12 fixed (R11); D37 to D39 (the Shell Game) skipped.
+
 **Status: Parts 0, A, B and C run on test on 2026-12-25** (B6, B7, B11, B14, B15, B22, C11,
 C31 and C36 failed; see Part R for what was fixed and what to re-run; B9 was not ticked, and
 B10 passing implies it). **Parts D to Z and Part R have not been run**, and their order and
@@ -128,6 +131,7 @@ spreadsheet), which needs both the push and the rebuilt extension.
 - [ ] **R8.1** {do} Once `d1660c22` is on test: fetch and unpack the rebuilt 1.8.0 extension over the test folder, reload it on `chrome://extensions`, and reload the browser tab open on Two's sheet.
 - [ ] **R9** `!solve X` in Two's channel: two minutes later the browser tab open on Two follows it to the solved spreadsheet. (was B6)
 - [ ] **R10** `!unsolve` in Two's channel: the tab comes back at once and the browser tab follows it back. (was B11)
+- [ ] **R11** After `!extract_target_to_category` on a target whose sheet shares a file, the offer's two buttons read "Give it its own spreadsheet" and "Leave its sheet where it is" (not "Cancel"). (was D12)
 
 ## Part D: HT Groups (a groups hunt)
 
@@ -137,7 +141,7 @@ spreadsheet), which needs both the push and the rebuilt extension.
 - [ ] **D4** `!p Kid` in Plum is a tab in Plum's file, after Plum Meta. Its drawer says "In Plum's file".
 - [ ] **D5** Arrange, drag Hall from Unassigned onto Plum. Its channel moves into Plum's category and within a few seconds its sheet is a tab in Plum's file: the drawer says so, the old file holds only the "Moved" note, and the open browser tab is sent on.
 - [ ] **D6** Make a second target "Big Top Meta" (group **Big Top**) and tag Hall as feeding it as well: Hall's sheet does not move again.
-- [ ] **D7** With Loose, use the dashboard's **Add** (tag without moving) onto Plum: its channel and sheet both stay where they are.
+- [ ] **D7** SCRIPT WAS WRONG (run 2026-12-25: both moved, and the user agrees they should). An **Add** that is an ungrouped puzzle's FIRST feed homes it: its channel moves into the group's category and its sheet follows, as a move does. To see an add that moves nothing, use a puzzle that already feeds another group: Add it onto Plum and its channel and sheet both stay.
 - [ ] **D8** `!p Hint`, then `!informs Plum` in its channel: its sheet stays a file of its own. **Move sheet into a group's file…** in its drawer still moves it on purpose.
 - [ ] **D9** Make "Final Meta" and tag Plum Meta as feeding it: Plum Meta's tab does not move, and Final has a file of its own with only its own tab.
 - [ ] **D10** `!convert_to_meta` in Kid's channel, keeping it in Plum's category: Kid's group has the same Group file link as Plum and the tooltip names both. A puzzle made in Kid's group is a tab in that same file.

@@ -4527,6 +4527,7 @@ class Puzzles(commands.Cog):
                 f"The group's other puzzles stay where they are (`!collect_sheets` brings "
                 f"them over).",
                 sheets_deleted=False, confirm_label="Give it its own spreadsheet",
+                cancel_label="Leave its sheet where it is",
                 title="A spreadsheet of its own?",
                 timeout_msg=":hourglass: No answer: its sheet stays where it is."):
             return await ctx.send(":information_source: Its sheet stays where it is.")
@@ -7730,14 +7731,15 @@ class Puzzles(commands.Cog):
 
     async def _confirm_destructive(self, ctx, description, *, sheets_deleted=True,
                                    confirm_label="Confirm delete", title=None,
-                                   timeout_msg=None):
+                                   timeout_msg=None, cancel_label="Cancel"):
         """Send a Confirm/Cancel prompt and return True only if the invoker
         confirms. Returns False on cancel or timeout. ``sheets_deleted=False``
         switches the copy for archiving (which keeps the sheets). ``confirm_label``
         overrides the confirm button text for non-delete reuses (e.g. consolidate).
         ``title``/``timeout_msg`` override the copy outright, for a destructive
         action that touches neither sheets nor an archive (e.g. the media sweep)."""
-        view = ConfirmView(ctx.author.id, confirm_label=confirm_label)
+        view = ConfirmView(ctx.author.id, confirm_label=confirm_label,
+                           cancel_label=cancel_label)
         if sheets_deleted:
             title = title or "⚠️ Confirm deletion"
             body = description + "\n\n**Google sheets will be permanently deleted (not recoverable).**"
