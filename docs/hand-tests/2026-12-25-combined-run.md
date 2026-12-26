@@ -1,6 +1,7 @@
 # Hand-test: one combined run (sheet engine, mode choice, board design)
 
-**Parts D and E run 2026-12-25/26:** D7 was a script error (corrected below); D8 is an open question with the user; D12, D13 and D25 fixed (R11, R12, R13;
+**Parts D and E run 2026-12-25/26:** D7 was a script error (corrected below); D8 passes (the user re-ran it 2026-12-26: with `!informs` neither the channel nor the sheet
+moved; the first try had used a feed tag); D12, D13 and D25 fixed (R11, R12, R13;
 `d5776112`); D37 to D39 (the Shell Game) skipped.
 
 **Status: Parts 0, A, B and C run on test on 2026-12-25** (B6, B7, B11, B14, B15, B22, C11,
