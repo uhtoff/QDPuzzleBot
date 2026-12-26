@@ -1575,9 +1575,11 @@ The older arrangement, **tabs mode**, keeps the whole hunt in one spreadsheet wi
 per puzzle; an admin chooses it when creating the hunt. A tabs hunt can also have a second,
 **solved puzzles** spreadsheet that solved puzzles' tabs move to, which keeps the main one
 fast. A solved puzzle's tab turns green and goes to the end of the main spreadsheet straight
-away, and moves to the solved-puzzles spreadsheet **15 minutes later**, so anyone still
-working in it keeps a working link for that time. The move gives the tab a new link; the
-dashboard and the pinned message in the puzzle's channel always have the current one.
+away, its minis' tabs with it, and moves to the solved-puzzles spreadsheet **15 minutes
+later**, so anyone still working in it keeps a working link for that time. The move gives
+the tab a new link; the dashboard and the pinned message in the puzzle's channel always
+have the current one, and with Puzzle Chat a browser tab open on the sheet is sent on to
+its new place (and back again if the puzzle is unsolved later).
 Unsolving the puzzle before the 15 minutes are up cancels the move. A puzzle's tabs are kept side by side there as everywhere: its own tab, its matching
 tab, then its minis. A solved mini stays beside its unsolved puzzle, and the whole group
 moves to the solved-puzzles spreadsheet only when the puzzle itself is solved (see
@@ -1609,12 +1611,15 @@ ordinary formulas between a target puzzle and the puzzles that feed it.
 - If a puzzle that is a tab in the Reference spreadsheet is made a group's target, its tab
   stays there, and puzzles made in that group join it in the Reference spreadsheet. To give
   the group a spreadsheet of its own, use **Extract to own category…** (or
-  `!extract_target_to_category`) and accept the offer: the target's tab moves into a new
-  file and its link changes that once.
-- The first time a puzzle with no group is **moved** onto a target (Move to meta, or
-  dragged onto a group in Arrange), its sheet becomes a tab in that group's file, and **its
-  link changes that one time**. After that it stays put, whatever it is tagged onto later.
-  Adding a tag without moving the puzzle, or an informs tag, moves nothing.
+  `!extract_target_to_category`) and accept the offer (**Give it its own spreadsheet**;
+  **Leave its sheet where it is** keeps the new category and moves nothing): the target's
+  tab moves into a new file and its link changes that once.
+- The first time a puzzle with no group is given a target to feed, its sheet becomes a tab
+  in that group's file, and **its link changes that one time**. That is so however the tag
+  is made (Move to meta, dragged onto a group in Arrange, or **Add**): the puzzle's first
+  feed tag gives it its home, so its Discord channel moves into the group's category and
+  its sheet follows the channel. After that it stays put, whatever it is tagged onto later:
+  adding a second target moves nothing, and an informs tag never moves anything.
 - Removing a puzzle's last feed tag sends its sheet back to where puzzles with no group
   live (the Reference spreadsheet, or a file of its own), unless it still has another tag
   into a group of the file it is in. So does deleting its group and keeping its puzzles,
@@ -1645,9 +1650,11 @@ In any hunt that has a Drive folder, an organiser can move sheets by hand:
 
 Whenever a sheet moves, its link changes. The dashboard and the pinned message in the
 puzzle's channel have the new link at once; the old place keeps a **Moved** note with the
-new link for an hour (after that an old file is deleted); and anyone with Puzzle Chat has an
-open tab sent on to the new place. A bookmark to the old link is sent on too, as long as
-Puzzle Chat is installed. The puzzle drawer says where each sheet is: "In a file of its
+new link for an hour (after that an old file is deleted; if the puzzle itself is deleted,
+its note goes at once); and anyone with Puzzle Chat has an open tab sent on to the new
+place. A bookmark to the old link is sent on too, as long as Puzzle Chat is installed.
+When a tab leaves a spreadsheet that other puzzles share, Google Sheets itself shows you
+the tab next to it for a moment before Puzzle Chat takes you on. The puzzle drawer says where each sheet is: "In a file of its
 own", "In Plum's file", or "A tab in the hunt's spreadsheet".
 
 ### Changing the mode
@@ -1788,7 +1795,9 @@ dashboard, and it carries:
 - the commands you are most likely to need there.
 
 The hunt channel, each group's chat and each meta have a pin of the same shape, coloured
-by kind as on the dashboard. A group's pin shows its **code**; the hunt's pin has the hunt
+by kind as on the dashboard. A group's pin shows its **code**, and links the group's
+spreadsheet when it has one (the only way to it while the group is still empty, since an
+empty group is not on the board yet); the hunt's pin has the hunt
 site, the start and end times and the shared login. If a pin looks out of date, `!info` in
 that channel refreshes it.
 

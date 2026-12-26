@@ -31,6 +31,9 @@ catch {
 }
 
 const fx = buildFixtures();
+// The carnival is a files hunt: every puzzle is in a file of its own, so the drawer shows where
+// its sheet is and offers the move into a group's file (as frontend/e2e/fakeApi.ts does).
+for (const g of fx.detail.board) for (const p of g.puzzles) p.sheet_file = { kind: "own", file_id: `file-${p.id}`, groups: [] };
 const browser = await chromium.launch(CHROME ? { executablePath: CHROME } : {});
 
 // ---- generated pictures -> PNG ---------------------------------------------

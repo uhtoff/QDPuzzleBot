@@ -428,8 +428,12 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   (`category_layout.apply_category_order`). Never a loop of `channel.edit(position=...)`: each one makes
   discord.py renumber every text channel in the server from a stale cache, and channels land either side of
   the solved line at random. A fold does the same when everything fits in the destination's one category
-  (`_place_channels_together`, then `_wait_until_in_category` before reading the cache); if that one request
-  fails it raises `discord_error` with nothing changed. A fold into a split or about-to-split destination still places channels one
+  (`_place_channels_together`, then `_wait_until_in_category` before reading the cache). **Discord changes one
+  channel's parent per request** (400, code 40009; found on the test server 2026-12-25, when a fold of several
+  channels was refused whole), so `apply_category_order` sends one bulk request per INCOMING channel, each with
+  the final positions worked out once before anything moves; do not put two `parent_id`s in one payload. If a
+  request fails the fold raises `discord_error` with the earlier channels already moved; a second try moves
+  the rest. A fold into a split or about-to-split destination still places channels one
   at a time, but waits for the cache to show each move before the next (`_wait_until_left`).
 - **A promoted tab stays in the file it is in** (user, 2026-12-25): making a puzzle a target never moves its
   sheet. In a group's file the new group joins that file; a tab of the hunt's spreadsheet stays there and its
