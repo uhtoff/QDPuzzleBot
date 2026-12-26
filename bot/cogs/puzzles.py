@@ -5626,11 +5626,17 @@ class Puzzles(commands.Cog):
             kind = _GROUP_TARGET_KIND.get(tag_group.type)
             if target is not None and kind is not None and target.channel_mention:
                 description += f" Its {kind} is {target.channel_mention}."
-        # The title already links the dashboard, the group's only link: no Links field.
+        # The title already links the dashboard. A group with a spreadsheet of
+        # its own (a groups hunt, or a collected group) links that too: an
+        # empty group is not on the board yet, so this is the only way to it.
         embed = self._welcome_embed(tag_group.name, dashboard, description,
                                     self.WELCOME_COLOUR_GROUP)
         code = tag_group.group_code
         embed.set_footer(text=self._code_footer(code))
+        if getattr(tag_group, "google_sheet_id", None):
+            embed.add_field(
+                name="Links", inline=False,
+                value=f"[Group spreadsheet]({spreadsheet_link(tag_group.google_sheet_id)})")
         embed.add_field(
             name="Commands",
             value="`!p name` add a puzzle to this group · `!list` its puzzles · `!info` re-post this",
