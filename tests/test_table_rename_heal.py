@@ -161,6 +161,23 @@ def test_a_renamed_roll_up_table_is_adopted_and_renamed_back():
     _built_nothing(cog)
 
 
+@pytest.mark.parametrize("name", [
+    "Feeders by Sam",           # renamed by a solver BEFORE the tab was moved here:
+                                # _moved_table_renames only knows the bot's names
+    "Contributions 111",        # the old page's name: a move whose rename was missed
+    "Contributions 111_2",      # ... and Sheets' clash suffix on it
+])
+def test_after_a_move_the_table_is_named_for_the_tabs_new_page(name):
+    """The name wanted comes from the tab's CURRENT page id, and the Table is
+    recognised by place and header, so whatever it was called on the old page
+    it ends up as this page's."""
+    cog = _cog([_table("T", name, 3, 0, IMAGE + ["My notes"])])
+    asyncio.run(cog._ensure_contribution_table(_target(), "DEST"))
+    assert _requests(cog) == [_rename("T", contribution_table_name(P))]
+    assert cog.batch_update.await_args.kwargs["spreadsheet_id"] == "DEST"
+    _built_nothing(cog)
+
+
 def test_a_correctly_named_table_costs_no_header_read_and_no_write():
     cog = _cog([_table("T", OURS, 3, 0, LEGACY)])
     assert asyncio.run(cog._ensure_contribution_table(_target(), "SS")) is not None
