@@ -1,5 +1,9 @@
 # Hand-test: one combined run (sheet engine, mode choice, board design)
 
+**Parts F, G, H and J ticked 2026-12-26:** all passed except F17 (the tester could not find
+how to switch to dark; the line now says how). Part J's eight lines were ticked inside ten
+seconds, so treat them as not individually run unless the user says otherwise.
+
 **Parts D and E run 2026-12-25/26:** D7 was a script error (corrected below); D8 passes (the user re-ran it 2026-12-26: with `!informs` neither the channel nor the sheet
 moved; the first try had used a feed tag); D12, D13 and D25 fixed (R11, R12, R13;
 `d5776112`); D37 to D39 (the Shell Game) skipped.
@@ -206,7 +210,7 @@ note and a second sheet.
 - [ ] **F14** On **Arrange** unsolved cards are light blue; solved cards are plain with a grey name and a bold answer.
 - [ ] **F15** Links are underlined and not blue. **New puzzle**, **Add** and the drawer's **Work on this puzzle** are blue; **New hunt** on the hunt list is dark grey.
 - [ ] **F16** Open a picture in mark-up, add a text mark and export: the export's text matches the screen, in the new face. A picture that already had text marks shows them where they were.
-- [ ] **F17** Switch to dark: the count chips on the sheet and notes icons and the grey icons are readable; F9, F13 and F15 still hold.
+- [ ] **F17** Switch to dark (the dashboard has no switch of its own: it follows the system, so set Windows to dark under Settings, Personalisation, Colours, or in Chrome DevTools use Rendering, "Emulate CSS media feature prefers-color-scheme"): the count chips on the sheet and notes icons and the grey icons are readable; F9, F13 and F15 still hold.
 - [ ] **F18** Front page: a running hunt's card shows "n/m solved" with a green bar and the same numbers as its board. Solve a puzzle on the board in another tab: the card's count goes up without a reload.
 - [ ] **F19** The card's "Ends …" line matches the board's; a running hunt with no end time has no such line. The server's name is the heading above the cards and not on them; a team name shows under the hunt's name.
 - [ ] **F20** Running hunts are light blue. **Old hunts**: plain cards with a grey name, the final count and the month held, no bar and no "Archived" label.
