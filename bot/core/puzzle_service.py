@@ -9732,6 +9732,55 @@ class PuzzleService:
 
         return role
 
+    def gating_role_choices(self, guild):
+        """The roles a hunt can be moved to, highest first: everything but
+        @everyone and roles an integration manages."""
+        return sorted((r for r in guild.roles if not r.is_default() and not r.managed),
+                      key=lambda r: r.position, reverse=True)
+
+    @pushes_board()
+    async def regate_hunt(self, guild, hunt, *, role_id: int, actor=None):
+        """Move a hunt, gated or not, to the EXISTING role ``role_id``; never
+        creates one. ``actor`` (an admin on the team's side) is added to it;
+        with None (root helping from outside the team) nobody is. Nobody is
+        copied from the old role. Returns the names of the categories that could
+        not be updated. Raises RuntimeError("role_not_found" /
+        "role_not_allowed" / "same_role" / "role_empty")."""
+        role = guild.get_role(role_id)
+        if role is None:
+            raise RuntimeError("role_not_found")
+        if role.is_default() or role.managed:
+            raise RuntimeError("role_not_allowed")
+        if role.id == hunt.role_id:
+            raise RuntimeError("same_role")
+
+        added = False
+        if actor is not None and actor not in role.members:
+            try:
+                await actor.add_roles(role, reason="hunt-gating")
+                added = True
+            except discord.HTTPException:
+                logger.warning("could not add %s to gating role %r", actor, role.name)
+        # A role nobody (or only bots) holds would make the hunt invisible.
+        if not added and not any(not m.bot for m in role.members):
+            raise RuntimeError("role_empty")
+
+        hunt.role_id = role.id
+        HuntJsonDb.commit(hunt)
+        drive_sharing.schedule_sync_hunt_shares(self.bot, hunt, guild=guild)
+
+        # Every category, overflow and voice ones included: one left alone would
+        # still be open to the old role.
+        overwrites = self._gating_overwrites(guild, role)
+        failed = []
+        for category in self._hunt_categories(guild, hunt):
+            try:
+                await category.edit(overwrites=overwrites)
+            except discord.HTTPException:
+                logger.warning("gating overwrite failed for category %s", category.name)
+                failed.append(category.name)
+        return failed
+
     async def _apply_gating_overwrites(self, guild, hunt, overwrites):
         """Retroactively apply ``overwrites`` to a hunt's existing categories: the
         main category, the solved category (iff SOLVE_CATEGORY), and each existing

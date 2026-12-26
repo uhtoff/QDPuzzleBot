@@ -1060,10 +1060,11 @@ class Puzzles(commands.Cog):
     @commands.command()
     @is_admin()
     async def set_hunt_role(self, ctx, *, arg):
-        """*Gate an existing OPEN hunt behind a team role (web + Discord).*
+        """*Set or change a hunt's team role (web + Discord).*
 
         Usage: `!set_hunt_role hunt-name, role-name`. Admins/mods only; run in
-        the bot channel."""
+        the bot channel. On an open hunt a new role is made if none has that
+        name; a hunt that already has a role only moves to an existing one."""
         if not (await self.check_is_bot_channel(ctx)):
             return
         if ", " not in arg:
@@ -1074,6 +1075,9 @@ class Puzzles(commands.Cog):
         hunt = HuntJsonDb.get_by_name_for_guild(hunt_name, ctx.guild.id)
         if hunt is None:
             return await ctx.send(f":x: No hunt named **{hunt_name}** in this server.")
+
+        if hunt.role_id:
+            return await self._change_hunt_role(ctx, hunt, role_name)
 
         confirm_existing = False
         while True:
@@ -1100,6 +1104,31 @@ class Puzzles(commands.Cog):
                 raise
 
         msg = f":white_check_mark: Gated **{hunt.name}** behind **{role_name}**."
+        if failed:
+            msg += f"\n:warning: These categories weren't updated: {', '.join(failed)}"
+        await ctx.send(msg)
+
+    async def _change_hunt_role(self, ctx, hunt, role_name):
+        """!set_hunt_role on a hunt that has a role: an existing role only, so a
+        typo can't create one."""
+        role = discord.utils.get(ctx.guild.roles, name=role_name)
+        if role is None:
+            return await ctx.send(
+                f":x: No role called **{role_name}**. To change a hunt's role, make "
+                f"the role first and give its exact name.")
+        try:
+            failed = await self.service.regate_hunt(
+                ctx.guild, hunt, role_id=role.id, actor=ctx.author)
+        except RuntimeError as exc:
+            reasons = {
+                "same_role": f"**{hunt.name}** already uses **{role_name}**.",
+                "role_not_allowed": f"**{role_name}** can't be used as a team role.",
+                "role_empty": f"Nobody is in **{role_name}** and you couldn't be added to it.",
+            }
+            if str(exc) not in reasons:
+                raise
+            return await ctx.send(f":x: {reasons[str(exc)]}")
+        msg = f":white_check_mark: **{hunt.name}** is now gated to **{role_name}**."
         if failed:
             msg += f"\n:warning: These categories weren't updated: {', '.join(failed)}"
         await ctx.send(msg)
