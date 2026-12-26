@@ -1,15 +1,15 @@
 # Hand-test: one combined run (sheet engine, mode choice, board design)
 
 **RUN FINISHED 2026-12-26 on test (staging d5776112).** Everything passed or was fixed and
-re-checked, except Part J (see below). All thirteen re-checks passed, including the browser tab following
+re-checked, with nothing outstanding. All thirteen re-checks passed, including the browser tab following
 (R9, R10) and the fold after the one-parent-per-request fix (R12, reported by the user, not
 ticked). The Shell Game (D37 to D39) was not run at full size: the user ran its one untested
 corner in HT Groups instead (promoted-in-place groups sharing a file; the file moved to
 Solved only after the last target was solved) and it worked.
 
 **Parts F, G, H and J ticked 2026-12-26:** all passed (F17 on a second try, once the tester knew the
-dashboard follows the system's dark setting: "all legible"). Part J's eight lines were ticked inside ten
-seconds, so treat them as not individually run unless the user says otherwise.
+dashboard follows the system's dark setting: "all legible"). Part J's eight lines were ticked together: the
+user had run those jigsaw checks before this run (said 2026-12-26), so they count as passed.
 
 **Parts D and E run 2026-12-25/26:** D7 was a script error (corrected below); D8 passes (the user re-ran it 2026-12-26: with `!informs` neither the channel nor the sheet
 moved; the first try had used a feed tag); D12, D13 and D25 fixed (R11, R12, R13;

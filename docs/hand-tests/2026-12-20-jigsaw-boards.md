@@ -1,8 +1,9 @@
 # Hand-test: jigsaw boards
 
 **Status: checks 1 to 15 run on test on 2026-12-22, all passed** (check 5's reload a day
-later was not reported either way). Check 16 was added that day and has not been run; if it
-misbehaves, suspect the script first.
+later was not reported either way). The checks added after that (15 onwards) were run by
+the user before 2026-12-26 and passed (reported that day, with
+`2026-12-25-combined-run.md`, Part J).
 
 Spec: `docs/superpowers/specs/2026-12-20-jigsaw-boards-design.md`.
 
