@@ -1,12 +1,11 @@
 # Hand-test: split reconcile, renamed tables, backsolve, emoji for team servers
 
-**Status: run on test by the user on 2026-12-26; everything ticked passed.** Passed: RC1 to
-RC6, TB1 to TB6, BS1 to BS10, EM1 to EM8. RC7, TB7 and DK1 to DK3 passed
-later the same day, on staging 7ba7ef45. Still to do: BS11 only (a person's own lines; hard
-to see at one chance in eleven, so the tester was told to list the line ten times). Found during the run and
-fixed: the minis panel and the Matching panels unreadable in dark mode (78be8c6b,
-ee3663ea), and Google's raw error as the warning text when a table is not recognised
-(e90efbe0).
+**Status: COMPLETE. Run on test by the user on 2026-12-26; every check passed**, on staging
+7ba7ef45 and then 9ec3daaf: RC1 to RC7, TB1 to TB7, BS1 to BS11, EM1 to EM8, DK1 to DK3.
+BS11 was confirmed after the rule changed (a person's line one time in four, with separate
+backsolve lines): the user reported it "working well". Found during the run and fixed: the
+minis panel and the Matching panels unreadable in dark mode, and Google's raw error as the
+warning when a table is not recognised. Shipped to live as main 6f750749.
 
 Four features built on 2026-12-26 and merged to staging together:
 
