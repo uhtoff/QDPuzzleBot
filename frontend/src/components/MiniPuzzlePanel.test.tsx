@@ -33,7 +33,7 @@ describe("MiniPuzzlePanel row", () => {
     // Dark mode (user, 2026-12-26): the panel was a near-white band with pale text on it.
     const html = wrap(<MiniPuzzlePanel parentId={9} minis={minis} uid="h" onOpen={open} />);
     expect(html).toContain("light-dark(var(--mantine-color-gray-0), var(--mantine-color-dark-6))");
-    expect(html).toContain("var(--mantine-color-default-border)");
+    expect(html).toContain("light-dark(var(--mantine-color-gray-3), var(--mantine-color-dark-4))");
     expect(html).not.toMatch(/(background|border-top)[^;"]*:\s*[^;"]*var\(--mantine-color-gray-[0-9]\)\s*[;"]/);
   });
   it("numbers each child and shows a solved one's answer", () => {

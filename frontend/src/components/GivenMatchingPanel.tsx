@@ -20,7 +20,7 @@ import { rowActivate } from "../lib/rowActivate";
 import type { HuntDetail, MiniPuzzle, Puzzle } from "../types";
 import { notifyError } from "../util";
 import { ConfirmModal } from "./ConfirmModal";
-import { DIVIDER, FILL_BANNER_BG, FILL_BANNER_BORDER, rowBg } from "../lib/matchingColours";
+import { DIVIDER, FILL_BANNER_BG, FILL_BANNER_BORDER, ROW_LINE, rowBg } from "../lib/matchingColours";
 
 // The given-answers counterpart of the hunt's Matching panel (MatchingPanel.tsx): the same
 // two tables worked by tap-then-tap, for one puzzle's given answers and its minis. Every
@@ -436,7 +436,7 @@ export function GivenMatchingPanel({ puzzle, detail, layout, initialFilter = "un
             <Stack gap={0}>
               {minis.map((m) => (
                 <UnstyledButton key={m.id} onClick={() => tap({ kind: "mini", id: m.id })} py={12} px="xs"
-                  style={{ borderBottom: `1px solid ${DIVIDER}` }}>
+                  style={{ borderBottom: `1px solid ${ROW_LINE}` }}>
                   <Group justify="space-between" wrap="nowrap">
                     <Text size="sm">
                       {m.name}
@@ -447,7 +447,7 @@ export function GivenMatchingPanel({ puzzle, detail, layout, initialFilter = "un
                 </UnstyledButton>
               ))}
               <UnstyledButton onClick={() => tap({ kind: "feedsNothing" })} py={12} px="xs"
-                style={{ borderBottom: canUnplace ? `1px solid ${DIVIDER}` : undefined }}>
+                style={{ borderBottom: canUnplace ? `1px solid ${ROW_LINE}` : undefined }}>
                 <Text size="sm" fs="italic">Feeds nothing</Text>
               </UnstyledButton>
               {canUnplace && (
@@ -487,7 +487,7 @@ export function GivenMatchingPanel({ puzzle, detail, layout, initialFilter = "un
         title={alsoFor !== null ? `Also put ${answerText(alsoFor)} on` : ""}>
         <Stack gap={0}>
           {alsoFor !== null && givenAlsoOnMinis(puzzle, alsoFor).map((m) => (
-            <UnstyledButton key={m.id} py={10} px="xs" style={{ borderBottom: `1px solid ${DIVIDER}` }}
+            <UnstyledButton key={m.id} py={10} px="xs" style={{ borderBottom: `1px solid ${ROW_LINE}` }}
               onClick={() => {
                 const pending: GivenPending = { kind: "add", answerId: alsoFor, miniId: m.id };
                 setAlsoFor(null);

@@ -18,5 +18,7 @@ export const rowBg = (kind: "sel" | "target" | "remove" | null): string | undefi
 export const FILL_BANNER_BG = tint("yellow-0", "yellow");
 export const FILL_BANNER_BORDER = "light-dark(var(--mantine-color-yellow-3), var(--mantine-color-yellow-8))";
 
-/** The hairlines between rows and between the two lists. */
-export const DIVIDER = "var(--mantine-color-default-border)";
+/** The line between the two lists and under the panel's header, and the fainter one between
+ *  rows. The light values are the greys the panels always used. */
+export const DIVIDER = "light-dark(var(--mantine-color-gray-3), var(--mantine-color-dark-4))";
+export const ROW_LINE = "light-dark(var(--mantine-color-gray-2), var(--mantine-color-dark-5))";

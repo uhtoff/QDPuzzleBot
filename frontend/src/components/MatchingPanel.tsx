@@ -19,7 +19,7 @@ import { KINDS, kindAccentVar } from "./MetaBadge";
 import { ConfirmModal } from "./ConfirmModal";
 import { rowActivate } from "../lib/rowActivate";
 import { UndoToasts } from "../lib/undoToasts";
-import { DIVIDER, FILL_BANNER_BG, FILL_BANNER_BORDER, rowBg } from "../lib/matchingColours";
+import { DIVIDER, FILL_BANNER_BG, FILL_BANNER_BORDER, ROW_LINE, rowBg } from "../lib/matchingColours";
 
 type SortCol = "puzzle" | "answer" | "len";
 
@@ -610,7 +610,7 @@ function MatchingPanelInner({ detail, uid, layout }: {
               {metas.map((g) => {
                 const c = groupCount(g, display);
                 return (
-                  <UnstyledButton key={g.tag_group_id} onClick={() => tapMeta(g)} py={8} px="xs" style={{ borderBottom: `1px solid ${DIVIDER}` }}>
+                  <UnstyledButton key={g.tag_group_id} onClick={() => tapMeta(g)} py={8} px="xs" style={{ borderBottom: `1px solid ${ROW_LINE}` }}>
                     <Group justify="space-between" wrap="nowrap">
                       <Text size="sm">{g.name}</Text>
                       <Text size="xs" c="dimmed">{formatNeed(c)}</Text>
