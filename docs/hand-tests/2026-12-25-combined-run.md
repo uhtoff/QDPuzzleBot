@@ -1,7 +1,7 @@
 # Hand-test: one combined run (sheet engine, mode choice, board design)
 
-**Parts F, G, H and J ticked 2026-12-26:** all passed except F17 (the tester could not find
-how to switch to dark; the line now says how). Part J's eight lines were ticked inside ten
+**Parts F, G, H and J ticked 2026-12-26:** all passed (F17 on a second try, once the tester knew the
+dashboard follows the system's dark setting: "all legible"). Part J's eight lines were ticked inside ten
 seconds, so treat them as not individually run unless the user says otherwise.
 
 **Parts D and E run 2026-12-25/26:** D7 was a script error (corrected below); D8 passes (the user re-ran it 2026-12-26: with `!informs` neither the channel nor the sheet
