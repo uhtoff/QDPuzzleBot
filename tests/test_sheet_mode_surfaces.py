@@ -165,7 +165,10 @@ async def test_use_solved_sheet_on_a_files_hunt_says_why():
     cog.info = AsyncMock()
     await Puzzles.use_solved_sheet.callback(cog, ctx)
     said = _said(ctx)
-    assert "one spreadsheet per puzzle" in said
+    # The sentence changed with the groups mode (stage 6): "this hunt uses one
+    # spreadsheet per puzzle" is not true of a groups hunt, which is refused
+    # too. It now says the rule: only while the mode is tabs.
+    assert "can only be turned on while the hunt's sheet mode is `tabs`" in said
     cog.info.assert_not_awaited()
 
 
@@ -369,3 +372,47 @@ async def test_web_create_hunt_rejects_non_bool_voice_per_puzzle(web):
     resp = await web.client.post("/api/hunts", json=_body(voice_per_puzzle="yes"))
     assert resp.status_code == 400
     web.cog.service.create_hunt.assert_not_awaited()
+
+
+# --------------------------------------------------- three modes (stage 6)
+
+@pytest.mark.asyncio
+async def test_sheet_mode_command_takes_groups_and_says_nothing_moves():
+    hunt = make_hunt(sheet_mode="files")
+    cog, ctx = _mode_cog(hunt), make_ctx()
+    await _run_sheet_mode(cog, ctx, "GROUPS")
+    cog.service.set_sheet_mode.assert_awaited_once_with(hunt, "groups", guild_parent_id="PARENT")
+    assert "stay where they are" in _said(ctx)
+
+
+@pytest.mark.asyncio
+async def test_hunt_command_takes_a_trailing_groups():
+    args, kwargs = await _run_hunt("m:https://h/, groups")
+    assert kwargs["sheet_mode"] == "groups"
+    assert (args[1], args[2], args[3]) == ("m", "https://h/", None)
+
+
+@pytest.mark.asyncio
+async def test_web_sheet_mode_route_takes_groups(web):
+    resp = await web.client.patch("/api/hunts/U1/sheet-mode", json={"sheet_mode": "groups"})
+    assert resp.status_code == 200
+    assert (await resp.get_json()) == {"ok": True, "sheet_mode": "groups"}
+    assert web.cog.service.set_sheet_mode.await_args.args[1] == "groups"
+
+
+# ---------------------------------------- where ungrouped puzzles go (091)
+
+@pytest.mark.asyncio
+async def test_web_create_hunt_forwards_shared_unassigned_sheet(web):
+    resp = await web.client.post("/api/hunts", json=_body(
+        sheet_mode="groups", shared_unassigned_sheet=False))
+    assert resp.status_code == 200
+    kwargs = web.cog.service.create_hunt.call_args.kwargs
+    assert kwargs["shared_unassigned_sheet"] is False and kwargs["sheet_mode"] == "groups"
+
+
+@pytest.mark.asyncio
+async def test_web_create_hunt_rejects_a_non_boolean_shared_unassigned_sheet(web):
+    resp = await web.client.post("/api/hunts", json=_body(shared_unassigned_sheet="no"))
+    assert resp.status_code == 400
+    assert (await resp.get_json()) == {"error": "bad_value", "field": "shared_unassigned_sheet"}

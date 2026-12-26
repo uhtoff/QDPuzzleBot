@@ -149,13 +149,14 @@ def hunt_share_targets(hunt: Any) -> list[str]:
     """Drive file/folder ids to share for *hunt* (empty for archived hunts)."""
     if not hunt or _hunt_field(hunt, "archived", False):
         return []
-    sheet_mode = _hunt_field(hunt, "sheet_mode", "tabs") or "tabs"
-    if sheet_mode == "files":
-        folder_id = _hunt_field(hunt, "drive_folder_id", "") or ""
-        if folder_id:
-            return [str(folder_id)]
-        sheet_id = _hunt_field(hunt, "google_sheet_id", "") or ""
-        return [str(sheet_id)] if sheet_id else []
+    # By what the hunt HAS, not its mode: a hunt with a Drive folder keeps its
+    # spreadsheets in it, so sharing the folder shares them all.
+    folder_id = _hunt_field(hunt, "drive_folder_id", "") or ""
+    if folder_id:
+        # A solved spreadsheet is a tabs hunt's, made outside any folder: a hunt
+        # that has both (one that left tabs mode) shares it as well.
+        solved_id = _hunt_field(hunt, "solved_sheet_id", "") or ""
+        return [str(folder_id), *([str(solved_id)] if solved_id else [])]
     targets: list[str] = []
     for key in ("google_sheet_id", "solved_sheet_id"):
         fid = _hunt_field(hunt, key, "") or ""

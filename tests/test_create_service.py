@@ -520,6 +520,49 @@ async def test_files_create_passes_the_hunt_and_reads_no_tab_index():
     assert kwargs["index"] is None
 
 
+def _groups_hunt(shared):
+    h = _files_hunt()
+    h.sheet_mode = "groups"
+    h.shared_unassigned_sheet = shared
+    return h
+
+
+@pytest.mark.asyncio
+async def test_groups_create_with_no_group_is_a_tab_in_the_hunts_spreadsheet_by_default():
+    """The hunt keeps ungrouped puzzles together (user, 2026-12-25): a tab, so
+    its place among the tabs is worked out, and the cog is called WITHOUT the
+    hunt, which is how it is told to make a tab and not a file."""
+    svc, gsheet = _service_with_sheets()
+    gsheet.compute_insert_index = AsyncMock(return_value=4)
+    await _create(svc, _groups_hunt(shared=True))
+    gsheet.compute_insert_index.assert_awaited_once()
+    kwargs = gsheet.create_puzzle_spreadsheet.await_args.kwargs
+    assert kwargs["hunt"] is None
+    assert kwargs["index"] == 4
+
+
+@pytest.mark.asyncio
+async def test_groups_create_with_no_group_is_its_own_file_when_the_hunt_says_so():
+    svc, gsheet = _service_with_sheets()
+    hunt = _groups_hunt(shared=False)
+    await _create(svc, hunt)
+    gsheet.compute_insert_index.assert_not_awaited()
+    kwargs = gsheet.create_puzzle_spreadsheet.await_args.kwargs
+    assert kwargs["hunt"] is hunt and kwargs["index"] is None
+
+
+@pytest.mark.asyncio
+async def test_files_create_is_not_changed_by_the_shared_setting():
+    """The setting is a groups-hunt default only: a files hunt's puzzle still
+    gets its own file even though the column defaults to shared."""
+    svc, gsheet = _service_with_sheets()
+    hunt = _files_hunt()
+    hunt.shared_unassigned_sheet = True
+    await _create(svc, hunt)
+    gsheet.compute_insert_index.assert_not_awaited()
+    assert gsheet.create_puzzle_spreadsheet.await_args.kwargs["hunt"] is hunt
+
+
 @pytest.mark.asyncio
 async def test_tabs_create_still_computes_the_index_and_passes_the_hunt():
     svc, gsheet = _service_with_sheets()

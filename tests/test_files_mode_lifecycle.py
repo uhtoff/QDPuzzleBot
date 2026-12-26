@@ -422,6 +422,9 @@ def test_service_unsolve_of_a_puzzle_with_no_file_completes_and_badges_it(
     PuzzleDb.get_minis.return_value = []
     puzzle = _own(solved=True)
     puzzle.google_sheet_id = ""
+    # Stage 2 (2026-12-24): a puzzle is a missing FILE when it has no sheet at all (no
+    # file id and no tab); with a tab it is a tab of the hunt's spreadsheet, in any mode.
+    puzzle.google_page_id = ""
     svc = _svc_with(cog)
     with pytest.raises(SheetRefreshError) as exc:
         rec.run(svc.unsolve(None, _files_hunt(), puzzle))

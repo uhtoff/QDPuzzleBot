@@ -73,6 +73,46 @@ def test_find_puzzle_by_sheet_against_the_real_schema():
         assert by_id(987654321) is None
         # The hunt row comes back with the match.
         assert _find("T2LIVE", 500)["hunt"]["id"] == tabs
+        # The kind of file each match's tab is in (what the extension's rule is
+        # picked from): the hunt's spreadsheet, its solved one, a file of its own.
+        assert _find("T2LIVE", 500)["file_kind"] == "hunt"
+        assert _find("T2SOLVED", 500)["file_kind"] == "solved"
+        assert _find("T2OWNFILE", None)["file_kind"] == "own"
+        assert by_id(own_file)["file_kind"] == "own"
+
+        # A GROUP's file (sheet_files kind 'group') holds several puzzles, so the
+        # spreadsheet alone names none of them: the tab decides, as on the hunt's
+        # spreadsheet. Without this every tab of the file resolved to the same
+        # puzzle (the lowest id), and the chat panel showed the wrong puzzle.
+        _exec("INSERT INTO sheet_files (hunt_id, spreadsheet_id, kind) VALUES (%s, 'T2GROUP', 'group')",
+              (files,))
+        plum_meta = _puzzle(files, "plum meta", "700", sheet="T2GROUP")
+        feeder = _puzzle(files, "feeder", "701", sheet="T2GROUP")
+        assert _id(_find("T2GROUP", 700)) == plum_meta
+        assert _id(_find("T2GROUP", 701)) == feeder
+        assert _find("T2GROUP", 701)["file_kind"] == "group"
+        assert _find("T2GROUP", 999) is None           # a tab that is nobody's
+        assert _find("T2GROUP", None) is None          # no tab in the address
+        assert by_id(feeder)["file_kind"] == "group"
+        # One sheet_files read per lookup of a filed puzzle, not two (this runs
+        # on every tab the extension looks up).
+        from unittest.mock import patch as _patch
+        real = data.sheet_file_kind
+        seen = []
+
+        async def counted(hunt_id, spreadsheet_id):
+            seen.append(spreadsheet_id)
+            return await real(hunt_id, spreadsheet_id)
+        with _patch("bot.web.data.sheet_file_kind", counted):
+            assert _id(_find("T2OWNFILE", None)) == own_file
+            assert _id(_find("T2GROUP", 701)) == feeder
+            assert _id(_find("T2LIVE", 500)) == on_live
+        assert seen == ["T2OWNFILE", "T2GROUP"]
+        # The same spreadsheet id recorded as a group's file in ANOTHER hunt
+        # changes nothing here: an own file is still matched on the file alone.
+        _exec("INSERT INTO sheet_files (hunt_id, spreadsheet_id, kind) VALUES (%s, 'T2OWNFILE', 'group')",
+              (tabs,))
+        assert _id(_find("T2OWNFILE", 12345)) == own_file
     finally:
         _exec("DELETE FROM tags WHERE tag_group_id IN (SELECT id FROM tag_group WHERE hunt_id IN "
               "(SELECT id FROM hunts WHERE guild_id = %s))", (guild,))

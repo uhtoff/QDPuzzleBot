@@ -183,17 +183,18 @@ const BoardByGroupView = memo(function BoardByGroupView({
         onChange={onChangeFilter}
         shown={filtering ? shownCount : allPuzzles.length}
         total={allPuzzles.length}
+        sortActive={!!sort}
+        end={
+          <Anchor component="button" type="button" size="sm" onClick={() => onOpenGroupsChange([])}>
+            Collapse all
+          </Anchor>
+        }
       >
         <PuzzleSortControls picker sort={sort} onChange={onSortChange} />
       </PuzzleFilterBar>
       {filtering && boardGroups.length === 0 && (
         <Text c="dimmed" size="sm">No puzzles match.</Text>
       )}
-      <Group justify="flex-end">
-        <Anchor component="button" type="button" size="sm" onClick={() => onOpenGroupsChange([])}>
-          Collapse all
-        </Anchor>
-      </Group>
       <Accordion
         variant="separated"
         multiple
@@ -289,6 +290,8 @@ export default function HuntBoard() {
   const [collapse, setCollapse] = useState<CollapseOverrides>(() => loadCollapse(uid));
   const [searchOpen, setSearchOpen] = useState<string[] | null>(null);
   const isNarrow = useMediaQuery("(max-width: 768px)") ?? false;
+  // Where the view tabs give way to the view picker (Mantine's md, 62em).
+  const belowTabs = useMediaQuery("(max-width: 61.99em)") ?? false;
 
   // One filter for both "By group" and "All puzzles", so it survives switching views.
   // Its settings (not the search) are remembered per hunt in this browser.
@@ -503,16 +506,16 @@ export default function HuntBoard() {
     <ChannelNamesContext.Provider value={channelNames}>
     <Stack gap="md">
       <ExtensionUpdateNotice />
-      <Group justify="space-between" align="flex-start">
+      <Group justify="space-between" align="center">
         <div>
-          <Anchor component={Link} to="/" size="sm">
-            <Group gap={4}>
-              <IconArrowLeft size={14} /> All hunts
-            </Group>
-          </Anchor>
-          <Group gap="sm" mt={4}>
+          <Group gap="sm" style={{ rowGap: 2 }}>
+            <Anchor component={Link} to="/" size="sm">
+              <Group gap={4} wrap="nowrap">
+                <IconArrowLeft size={14} /> All hunts
+              </Group>
+            </Anchor>
             <Title order={3}>
-              <Anchor href={data.hunt.url} target="_blank" inherit>
+              <Anchor href={data.hunt.url} target="_blank" inherit underline="hover">
                 {data.hunt.name}
               </Anchor>
             </Title>
@@ -522,19 +525,23 @@ export default function HuntBoard() {
               // Not upper-cased like other badges: "1ST OF 5" reads oddly.
               <Badge color="green" variant="light" tt="none">{completeLabel(data.hunt.multi_team)}</Badge>
             )}
-            {data.hunt.voice_url && huntVoiceCount(data.hunt.uid, data.hunt.voice_count, voice) > 0 && (
+            {/* Not on a phone, where the title's row has no room for it (user, 2026-12-24). */}
+            {!isNarrow && data.hunt.voice_url && huntVoiceCount(data.hunt.uid, data.hunt.voice_count, voice) > 0 && (
               <Anchor href={data.hunt.voice_url} target="_blank" rel="noreferrer" aria-label="Join hunt voice">
                 <VoiceBadge count={huntVoiceCount(data.hunt.uid, data.hunt.voice_count, voice)} />
               </Anchor>
             )}
           </Group>
         </div>
-        <Stack gap={4} w={220}>
-          <Text size="sm" ta="right">
-            {data.summary.solved}/{data.summary.total} solved
-          </Text>
-          <Progress value={pct} color="green" />
-        </Stack>
+        {/* A phone has the count as text on the hunt info's last line, and no bar. */}
+        {!isNarrow && (
+          <Stack gap={4} w={220}>
+            <Text size="sm" ta="right">
+              {data.summary.solved}/{data.summary.total} solved
+            </Text>
+            <Progress value={pct} color="green" />
+          </Stack>
+        )}
       </Group>
 
       {/* Hunt info — visible to all users who can see the hunt */}
@@ -551,6 +558,8 @@ export default function HuntBoard() {
         hunt_sheets={data.hunt_sheets}
         username={data.hunt.username}
         password={data.hunt.password}
+        compact={isNarrow}
+        solvedText={`${data.summary.solved}/${data.summary.total} solved`}
       />
 
       <Group justify="space-between" align="center">
@@ -582,7 +591,7 @@ export default function HuntBoard() {
               Close solved tabs
             </Button>
           )}
-          {!data.hunt.archived && <CreateControls detail={data} uid={uid!} />}
+          {!data.hunt.archived && <CreateControls detail={data} uid={uid!} merged={belowTabs} />}
         </Group>
       </Group>
 
@@ -673,8 +682,8 @@ export default function HuntBoard() {
                   hasSolvedSheet={!!data.hunt.solved_sheet_url}
                   sheetMode={data.hunt.sheet_mode}
                   puzzleCount={data.summary.total}
-                  groupCount={data.board.filter(isRealGroup).length}
                   voicePerPuzzle={data.hunt.voice_per_puzzle}
+                  sharedUnassignedSheet={data.hunt.shared_unassigned_sheet !== false}
                   headerStyle={data.hunt.header_style}
                   canvasControl={canvasControl}
                   maintenance={maintenance}

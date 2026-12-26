@@ -27,10 +27,12 @@ export const WS_TICKET_PATH = "/api/extension/ws-ticket";
 
 // `hunt_sheets=1`: a tab of the hunt's own spreadsheet that is no puzzle's (Reference,
 // Meta Matching) answers with the hunt's general chat (`hunt_sheet: true`), not a 404.
-export function bySheetPath({ spreadsheetId, gid }) {
+// `moved` (1.8+, a tab's own lookup only): an address a sheet has left answers with the puzzle
+// and `moved_to`, where its tab is now, so the tab can be sent on (lib/movedTab.js).
+export function bySheetPath({ spreadsheetId, gid }, { moved = false } = {}) {
   let q = "spreadsheet=" + encodeURIComponent(spreadsheetId);
   if (gid !== null && gid !== undefined) q += "&gid=" + gid;
-  return "/api/puzzles/by-sheet?" + q + "&hunt_sheets=1";
+  return "/api/puzzles/by-sheet?" + q + "&hunt_sheets=1" + (moved ? "&moved=1" : "");
 }
 
 // The hunt uid when `url` is a hunt board on the dashboard (`<origin>/hunts/<uid>`,

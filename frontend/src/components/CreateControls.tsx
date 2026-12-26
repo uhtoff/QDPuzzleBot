@@ -1,10 +1,12 @@
 import { useMemo, useState } from "react";
-import { Button, Group, Modal, Select, Stack } from "@mantine/core";
+import { Button, Group, Menu, Modal, Select, Stack } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { useDisclosure } from "@mantine/hooks";
-import { IconPlus } from "@tabler/icons-react";
+import { IconChevronDown, IconPlus } from "@tabler/icons-react";
 import type { HuntDetail } from "../types";
 import { useCreateMeta, useCreatePuzzle, type MetaType } from "../api";
+import { sheetChoicesForNewTarget } from "../lib/groupFile";
+import { WrapSelect } from "./WrapSelect";
 import { notifyError } from "../util";
 import { useChannelClashPrompt } from "./ChannelClashPrompt";
 import { NameListField } from "./NameListField";
@@ -32,7 +34,15 @@ export function metaTypeLabel(type: string): string {
  */
 export const DEFAULT_CREATE_TYPE: MetaType = "Group";
 
-export function CreateControls({ detail, uid }: { detail: HuntDetail; uid: string }) {
+interface CreateControlsProps {
+  detail: HuntDetail;
+  uid: string;
+  /** Phone width: one "New" button whose menu offers Puzzle and Group, so it fits on
+   *  the view picker's row. */
+  merged?: boolean;
+}
+
+export function CreateControls({ detail, uid, merged = false }: CreateControlsProps) {
   const [puzzleOpen, puzzle] = useDisclosure(false);
   const [metaOpen, meta] = useDisclosure(false);
 
@@ -61,6 +71,13 @@ export function CreateControls({ detail, uid }: { detail: HuntDetail; uid: strin
   const [metaCode, setMetaCode] = useState<string | null>(metaOptions[0]?.value ?? UNASSIGNED);
   const [metaName, setMetaName] = useState("");
   const [metaType, setMetaType] = useState<MetaType>(DEFAULT_CREATE_TYPE);
+  // Where a new TARGET puzzle's sheet goes: a spreadsheet of its own (the
+  // default), or a tab in another group's. A group with no target has no
+  // target sheet to place, so the choice is not offered for it.
+  const sheetChoices = useMemo(() => sheetChoicesForNewTarget(detail.board), [detail.board]);
+  const [sheetGroup, setSheetGroup] = useState<string>("own");
+  const offersSheetChoice = metaType !== "Group" && sheetChoices.length > 0;
+  const chosenSheetGroup = offersSheetChoice && sheetGroup !== "own" ? Number(sheetGroup) : null;
   // "Add several at once": the name box holds one name per line.
   const [puzzleSeveral, setPuzzleSeveral] = useState(false);
   const [metaSeveral, setMetaSeveral] = useState(false);
@@ -130,12 +147,12 @@ export function CreateControls({ detail, uid }: { detail: HuntDetail; uid: strin
     void makePuzzle(name, code);
   }
 
-  async function makeGroup(name: string, type: MetaType) {
+  async function makeGroup(name: string, type: MetaType, sheetTagGroupId: number | null) {
     const id = `create-group-${Date.now()}-${Math.random()}`;
     notifications.show({ id, loading: true, message: `Making group "${name}"…`,
                          autoClose: false, withCloseButton: false });
     try {
-      await createMeta.mutateAsync({ name, type });
+      await createMeta.mutateAsync({ name, type, sheetTagGroupId });
       notifications.update({ id, loading: false, color: "green", message: `Created group "${name}"`,
                              autoClose: 4000, withCloseButton: true });
     } catch (err) {
@@ -149,12 +166,13 @@ export function CreateControls({ detail, uid }: { detail: HuntDetail; uid: strin
       const wanted = metaPlan.wanted;
       if (!wanted.length || metaPlan.tooMany) return;
       const type = metaType;
+      const sheetTagGroupId = chosenSheetGroup;
       setMetaName("");
       setMetaSeveral(false);
       meta.close();
       void trackInToast({
         pending: `Making ${wanted.length} groups…`,
-        run: () => createEach(wanted, (name) => createMeta.mutateAsync({ name, type })),
+        run: () => createEach(wanted, (name) => createMeta.mutateAsync({ name, type, sheetTagGroupId })),
         done: (result) => listSummary("group", result),
         failed: (reason) => reason,
       });
@@ -164,22 +182,37 @@ export function CreateControls({ detail, uid }: { detail: HuntDetail; uid: strin
     if (!name) return;
     setMetaName("");
     meta.close();
-    void makeGroup(name, metaType);
+    void makeGroup(name, metaType, chosenSheetGroup);
   }
 
   return (
     <>
       {channelClash.modal}
-      <Group gap="xs">
-        <Button size="xs" variant="light" leftSection={<IconPlus size={14} />} onClick={puzzle.open}>
-          New puzzle
-        </Button>
-        {canManage && (
-          <Button size="xs" variant="light" color="grape" leftSection={<IconPlus size={14} />} onClick={meta.open}>
-            New Group
+      {merged && canManage ? (
+        <Menu position="bottom-end" withinPortal shadow="md">
+          <Menu.Target>
+            <Button variant="light" leftSection={<IconPlus size={16} />} rightSection={<IconChevronDown size={14} />}>
+              New
+            </Button>
+          </Menu.Target>
+          <Menu.Dropdown>
+            <Menu.Item onClick={puzzle.open}>Puzzle</Menu.Item>
+            <Menu.Item onClick={meta.open}>Group</Menu.Item>
+          </Menu.Dropdown>
+        </Menu>
+      ) : (
+        // Someone who cannot make a group has one thing to make, so no menu for it.
+        <Group gap="xs">
+          <Button size={merged ? "sm" : "xs"} variant="light" leftSection={<IconPlus size={14} />} onClick={puzzle.open}>
+            New puzzle
           </Button>
-        )}
-      </Group>
+          {canManage && (
+            <Button size="xs" variant="light" color="grape" leftSection={<IconPlus size={14} />} onClick={meta.open}>
+              New group
+            </Button>
+          )}
+        </Group>
+      )}
 
       <Modal opened={puzzleOpen} onClose={puzzle.close} title="New puzzle" centered
 >
@@ -232,6 +265,18 @@ export function CreateControls({ detail, uid }: { detail: HuntDetail; uid: strin
             onChange={(v) => setMetaType((v as MetaType) ?? DEFAULT_CREATE_TYPE)}
             allowDeselect={false}
           />
+          {offersSheetChoice && (
+            <WrapSelect
+              label="Its target puzzle's sheet"
+              description="Sharing a spreadsheet keeps a cluster of groups in one file. The new group still gets its own Discord category."
+              data={[
+                { value: "own", label: "A spreadsheet of its own" },
+                ...sheetChoices.map((c) => ({ value: String(c.groupId), label: c.label })),
+              ]}
+              value={sheetGroup}
+              onChange={setSheetGroup}
+            />
+          )}
           <Button color="grape" onClick={submitMeta}
             disabled={metaSeveral ? !metaPlan.wanted.length || metaPlan.tooMany : !metaName.trim()}>
             {createLabel("group", metaPlan.wanted.length, metaSeveral)}

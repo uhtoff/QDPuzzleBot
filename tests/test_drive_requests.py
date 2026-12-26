@@ -99,6 +99,26 @@ def test_delete_file_raises_other_errors():
         _run(cog.delete_file("FILE"), raises=_http_error(403))
 
 
+def test_trash_file_puts_it_in_the_bin_and_deletes_nothing():
+    """A group's file goes to the bin (review 2026-12-25): an update that sets
+    trashed, never files().delete, which cannot be undone."""
+    cog = _cog()
+    drive, _ = _run(cog.trash_file("FILE"))
+    assert drive.files().update.call_args.kwargs == {"fileId": "FILE", "body": {"trashed": True}}
+    drive.files().delete.assert_not_called()
+
+
+def test_trash_file_swallows_404():
+    cog = _cog()
+    _run(cog.trash_file("FILE"), raises=_http_error(404))
+
+
+def test_trash_file_raises_other_errors():
+    cog = _cog()
+    with pytest.raises(HttpError):
+        _run(cog.trash_file("FILE"), raises=_http_error(403))
+
+
 def test_get_file_requests_state_fields_and_returns_the_metadata():
     cog = _cog()
     meta = {"id": "F", "name": "n", "parents": ["P"], "trashed": False}

@@ -56,7 +56,7 @@ export const EVIDENCE: EvidenceItem[] = [
 
 /** The routes a test can fail or hold. */
 export type RouteKey = "placement" | "feeds_nothing" | "given_expected" | "edit" | "remove" | "rebuild" | "evidence"
-  | "mark_create" | "mark_edit" | "mark_delete" | "media_upload";
+  | "mark_create" | "mark_edit" | "mark_delete" | "media_upload" | "sheet_move" | "sheet_own" | "collect";
 export interface Sent { method: string; path: string; body: unknown }
 interface Failure { status: number; body: unknown }
 interface Hold { key: RouteKey; arrived: Promise<void>; release: () => void; markArrived: () => void; gate: Promise<void> }
@@ -69,7 +69,10 @@ const normalise = (s: string) => s.trim().replace(/\s+/g, " ").toUpperCase();
  *  board event, even when nothing changed. */
 const PUSHES_BOARD: ReadonlySet<RouteKey> = new Set(["placement", "feeds_nothing", "given_expected", "edit", "remove",
   // PATCH /api/evidence/<id> notifies the board unconditionally (update_evidence's _notify_board).
-  "evidence"]);
+  "evidence",
+  // The sheet moves: after_block_move pushes the board once the tabs have new addresses, and a
+  // collect pushes it as each sheet lands and again at the end.
+  "sheet_move", "sheet_own", "collect"]);
 
 export class FakeApi {
   readonly detail: HuntDetail;
@@ -118,6 +121,41 @@ export class FakeApi {
     this.eachCopy(SWORD, (p) => {
       p.given_answers = [{ id: 3000, answer: "SCIMITAR", position: 1, feeds_nothing: false, placed_on: [] }];
     });
+    // A files hunt: every puzzle starts in a file of its own (sheet engine stage 4).
+    for (const g of this.detail.board) for (const p of g.puzzles) p.sheet_file = { kind: "own", file_id: `file-${p.id}`, groups: [] };
+  }
+
+  // ---- a group's file (bot/core/sheet_ops.py) ---------------------------------------------------
+
+  private group(id: number) {
+    return this.detail.board.find((g) => g.tag_group_id === id);
+  }
+  /** ensure_group_file: the group's file is the one its target's tab is in; a file of the
+   *  target's own becomes the group's. Returns the file id, or null when it can have none. */
+  private ensureGroupFile(groupId: number): { fileId: string; made: boolean } | null {
+    const g = this.group(groupId);
+    const target = g?.puzzles.find((p) => p.id === g.target_puzzle_id);
+    if (!g || !target?.sheet_file || target.sheet_file.kind === "hunt") return null;
+    const fileId = target.sheet_file.file_id;
+    if (g.file_url) return { fileId, made: false };
+    const sharing = this.detail.board.filter((o) => o.file_url && o.puzzles.some(
+      (p) => p.id === o.target_puzzle_id && p.sheet_file?.file_id === fileId));
+    const names = [...sharing.map((o) => o.name), g.name];
+    for (const o of [...sharing, g]) {
+      o.file_url = `https://docs.google.com/spreadsheets/d/${fileId}`;
+      o.file_groups = names;
+    }
+    const groups = [...sharing, g].map((o) => ({ id: o.tag_group_id, name: o.name }));
+    for (const o of this.detail.board) for (const p of o.puzzles) {
+      if (p.sheet_file?.file_id === fileId) p.sheet_file = { kind: "group", file_id: fileId, groups };
+    }
+    return { fileId, made: true };
+  }
+  private moveSheetInto(puzzleId: number, groupId: number, fileId: string) {
+    const g = this.group(groupId)!;
+    const groups = this.detail.board.filter((o) => o.file_url === g.file_url)
+      .map((o) => ({ id: o.tag_group_id, name: o.name }));
+    this.eachCopy(puzzleId, (p) => { p.sheet_file = { kind: "group", file_id: fileId, groups }; });
   }
 
   // ---- state -----------------------------------------------------------------------------------
@@ -424,6 +462,38 @@ export class FakeApi {
       item.used = b.used as boolean | null;
       return json({ id: item.id, target_puzzle_id: item.target_puzzle_id, note: item.note, media_id: item.media_id, used: item.used });
     }
+    if ((m = p.match(/^\/api\/puzzles\/(\d+)\/sheet\/move$/)) && method === "POST") {
+      // move_sheet_into_group (bot/web/actions.py), with move_block's refusals that a page can meet.
+      if (!this.detail.hunt.can_manage) return json({ error: "forbidden" }, 403);
+      const pid = +m[1];
+      if (typeof b.tag_group_id !== "number" || !this.group(b.tag_group_id)) return json({ error: "bad_group" }, 400);
+      if (this.puzzle(pid).solved) return json({ error: "solved", message: "A solved puzzle's sheet stays where it is." }, 400);
+      const file = this.ensureGroupFile(b.tag_group_id);
+      if (!file) return json({ error: "target_not_in_a_file", message: "That group's target puzzle is a tab in the hunt's spreadsheet, not a file, so the group can't have a file." }, 400);
+      if (this.puzzle(pid).sheet_file?.file_id === file.fileId) return json({ error: "already_there", message: "Its sheet is already there." }, 400);
+      this.moveSheetInto(pid, b.tag_group_id, file.fileId);
+      return json({ ok: true, url: `https://docs.google.com/spreadsheets/d/${file.fileId}/edit#gid=${pid}`,
+        group: this.group(b.tag_group_id)!.name, file_made: file.made });
+    }
+    if ((m = p.match(/^\/api\/puzzles\/(\d+)\/sheet\/own$/)) && method === "POST") {
+      if (!this.detail.hunt.can_manage) return json({ error: "forbidden" }, 403);
+      const pid = +m[1];
+      if (this.puzzle(pid).sheet_file?.kind === "own") return json({ error: "already_there", message: "Its sheet is already there." }, 400);
+      this.eachCopy(pid, (pz) => { pz.sheet_file = { kind: "own", file_id: `file-${pid}-again`, groups: [] }; });
+      return json({ ok: true, url: `https://docs.google.com/spreadsheets/d/file-${pid}-again/edit#gid=1` });
+    }
+    if ((m = p.match(/^\/api\/tag_groups\/(\d+)\/collect-sheets$/)) && method === "POST") {
+      // collect_group_sheets: replies 202 at once; the sheets then move in the background, the
+      // board following each (here: all moved before the board event the reply is followed by).
+      if (!this.detail.hunt.can_manage) return json({ error: "forbidden" }, 403);
+      const g = this.group(+m[1]);
+      if (!g) return json({ error: "round_not_found" }, 404);
+      const file = this.ensureGroupFile(g.tag_group_id);
+      const moving = file ? g.puzzles.filter((pz) => pz.id !== g.target_puzzle_id && pz.sheet_file
+        && pz.sheet_file.file_id !== file.fileId) : [];
+      for (const pz of moving) this.moveSheetInto(pz.id, g.tag_group_id, file!.fileId);
+      return json({ ok: true, started: true, sheets: moving.length, group: g.name }, 202);
+    }
     if ((m = p.match(/^\/api\/puzzles\/(\d+)\/given_matching\/rebuild$/)) && method === "POST") {
       if (!this.detail.hunt.can_manage) return json({ error: "forbidden" }, 403);
       if ((this.puzzle(+m[1]).given_answers ?? []).length === 0) return json({ error: "no_given_answers" }, 400);
@@ -441,7 +511,25 @@ export class FakeApi {
     if (markId == null) {
       if (method !== "POST") return null;
       const mark = b.mark as Record<string, unknown> | undefined;
-      if (!mark || mark.kind !== "piece") return null; // only pieces are faked
+      if (!mark) return null;
+      // Ink, text and stamps: stored as the server stores them (bot/core/markup.py), the shape
+      // holding the points and, for text and stamps, the size (and a stamp's symbol).
+      if (mark.kind !== "piece") {
+        const ipts = mark.points as [number, number][];
+        if (!Array.isArray(ipts) || ipts.length < 1) return json({ error: "bad mark" }, 400);
+        const inked: MediaMark = {
+          id: this.nextMarkId++, media_id: mediaId, kind: mark.kind as MediaMark["kind"],
+          text: typeof mark.text === "string" ? mark.text : null,
+          style: (b.style ?? {}) as MediaMark["style"],
+          shape: { points: ipts, ...(mark.size !== undefined ? { size: mark.size as number } : {}),
+                  ...(mark.symbol !== undefined ? { symbol: mark.symbol as string } : {}) },
+        } as MediaMark;
+        list.push(inked);
+        const made: Record<string, unknown> = { op: "upsert", mark: clone(inked) };
+        if (typeof b.client_token === "string") made.client_token = b.client_token;
+        this.pushMarkup(mediaId, made);
+        return json(clone(inked), 201);
+      }
       const pts = mark.points as [number, number][];
       if (typeof mark.media !== "number" || typeof mark.w !== "number" || typeof mark.ar !== "number"
           || typeof mark.rot !== "number" || !Array.isArray(pts) || pts.length !== 1) {
@@ -468,7 +556,15 @@ export class FakeApi {
       this.pushMarkup(mediaId, { op: "delete", mark_id: markId });
       return json({ ok: true });
     }
-    if (method !== "PATCH" || mark.kind !== "piece") return null;
+    if (method !== "PATCH") return null;
+    if (mark.kind !== "piece") {
+      // A move (points), a restyle or an edited text, as update_mark takes them.
+      if (b.points) mark.shape.points = b.points as [number, number][];
+      if (b.style) mark.style = { ...mark.style, ...(b.style as object) } as MediaMark["style"];
+      if (typeof b.text === "string") mark.text = b.text;
+      this.pushMarkup(mediaId, { op: "upsert", mark: clone(mark) });
+      return json(clone(mark));
+    }
     const piece = (b.piece ?? {}) as { w?: number; rot?: number; locked?: boolean; z?: number };
     if (mark.shape.locked && piece.locked !== false) return json(LOCKED, 409);
     if (piece.z !== undefined && !validZ(piece.z)) return json({ error: "Piece order is out of range." }, 400);
@@ -529,6 +625,9 @@ function routeKey(method: string, p: string): RouteKey | null {
   if (/\/given_matching\/rebuild$/.test(p)) return "rebuild";
   if (/\/given\/\d+$/.test(p)) return method === "DELETE" ? "remove" : "edit";
   if (/^\/api\/evidence\/\d+$/.test(p) && method === "PATCH") return "evidence";
+  if (/^\/api\/puzzles\/\d+\/sheet\/move$/.test(p)) return "sheet_move";
+  if (/^\/api\/puzzles\/\d+\/sheet\/own$/.test(p)) return "sheet_own";
+  if (/^\/api\/tag_groups\/\d+\/collect-sheets$/.test(p)) return "collect";
   if (/^\/api\/media\/\d+\/markup$/.test(p) && method === "POST") return "mark_create";
   if (/^\/api\/media\/\d+\/markup\/\d+$/.test(p)) return method === "DELETE" ? "mark_delete" : "mark_edit";
   return null;

@@ -33,10 +33,12 @@ export function huntVoiceCount(uid: string, payloadCount: number, live: LiveVoic
   return live.hunts[uid] ?? payloadCount ?? 0;
 }
 
-/** Row background: solved green wins; otherwise indigo when someone is in voice. */
+/** Row background while someone is in voice on an unsolved puzzle: a stronger tint than
+ *  the light blue every unsolved row has (both are defined in PuzzleTable.css). A solved
+ *  row has no background, whoever is in voice. */
 export function voiceRowBg(solved: boolean, count: number): string | undefined {
-  if (solved) return "var(--mantine-color-green-light)";
-  return count > 0 ? "var(--mantine-color-indigo-light)" : undefined;
+  if (solved) return undefined;
+  return count > 0 ? "var(--puzzle-voice-wash)" : undefined;
 }
 
 /** Shown when the bot can't move people out of a closing voice channel. */

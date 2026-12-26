@@ -24,7 +24,7 @@ import type { MiniBadges } from "../lib/matching";
 import { PriorityCell, StatusCell, TypeCell } from "./PuzzleEditCells";
 import { MiniPuzzlePanel } from "./MiniPuzzlePanel";
 import { PuzzleRowActions } from "./PuzzleRowActions";
-import { answerLength, formatPriority, formatStatus, notifyError, priorityColor, relativeTime, sortPuzzles, statusColor } from "../util";
+import { answerLength, formatPriority, formatStatus, notifyError, priorityColor, relativeTime, sortPuzzles, statusBadgeProps } from "../util";
 import { puzzleMatches, type PuzzleFilter } from "../lib/puzzleFilter";
 import { PuzzleFilterBar } from "./PuzzleFilterBar";
 import { PuzzleSortControls } from "./PuzzleSortControls";
@@ -265,6 +265,8 @@ const PuzzleTableRow = memo(function PuzzleTableRow({
       <Table.Tr
         bg={voiceRowBg(p.solved, voiceCount)}
         className={striped ? "puzzle-row-striped" : undefined}
+        data-solved={p.solved || undefined}
+        data-open={!p.solved || undefined}
       >
         <Table.Td>
           <PuzzleLinks puzzle={p} onOpenChat={onOpenChat} />
@@ -272,7 +274,7 @@ const PuzzleTableRow = memo(function PuzzleTableRow({
         <Table.Td {...bandProps}>
           <Group gap={6} wrap="nowrap">
             <MetaBadge puzzle={p} />
-            <Text fw={p.is_meta ? 600 : 400}>{p.name}</Text>
+            <Text className="puzzle-name" fw={p.is_meta ? 600 : 400}>{p.name}</Text>
             <MiniCountBadge solved={miniSolved} total={miniTotal} feeders={miniFeeders} />
             <VoiceBadge count={voiceCount} />
             <PresenceBadge count={presenceCount} />
@@ -298,7 +300,7 @@ const PuzzleTableRow = memo(function PuzzleTableRow({
           </Table.Td>
         )}
         <Table.Td {...bandProps}>
-          <Text ff="monospace" size="sm">
+          <Text ff="monospace" size="sm" fw={600}>
             {p.solution || ""}
           </Text>
         </Table.Td>
@@ -315,7 +317,7 @@ const PuzzleTableRow = memo(function PuzzleTableRow({
               onChange={onStatusChange}
             />
           ) : p.status ? (
-            <Badge variant="light" color={statusColor(p.status)}>
+            <Badge {...statusBadgeProps(p.status)}>
               {formatStatus(p.status)}
             </Badge>
           ) : (
@@ -432,13 +434,13 @@ export const PuzzleTable = memo(function PuzzleTable({
         onChange={onFilterChange}
         shown={filtered.length}
         total={puzzles.length}
+        sortActive={!!sort}
       >
         {canManage && (
           <Checkbox
             label="Debug tags"
             checked={debugEdges}
             onChange={(e) => setDebugEdges(e.currentTarget.checked)}
-            mb={8}
           />
         )}
         <PuzzleSortControls sort={sort} onChange={onSortChange} />

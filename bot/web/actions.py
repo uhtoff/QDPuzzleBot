@@ -37,8 +37,8 @@ from bot.core import multi_team, role_gate, template_link, usage, voice
 from bot.core.constants import HEADER_STYLES
 from bot.core.team_name import TeamNameTooLong, clean_team_name
 from bot.core.refusals import MINI_REFUSALS, below_minis_message, evidence_target_refusal
-from bot.core.sheet_location import (additional_sheet_location, hunt_sheet_location,
-                                     spreadsheet_link)
+from bot.core.sheet_location import (SHEET_MODES, additional_sheet_location,
+                                     hunt_sheet_location, mode_uses_folder, spreadsheet_link)
 from bot.store import GuildSettingsDb, HuntJsonDb, HuntInviteDb, HuntAccessLogDb, MultiTeamDb
 from bot.web import team_access
 from bot.utils.urls import page_url_key
@@ -1643,7 +1643,7 @@ async def require_admin(guild_snowflake):
 _CREATE_HUNT_REQUIRED = {"guild_id", "name", "url", "start_timestamp"}
 _CREATE_HUNT_OPTIONAL = {"end_timestamp", "username", "password", "role_name", "create_solved_sheet",
                          "confirm_existing_role", "sheet_mode", "voice_per_puzzle",
-                         "header_style", "team_name"}
+                         "header_style", "team_name", "shared_unassigned_sheet"}
 
 
 def _bad_team_name(value) -> bool:
@@ -1697,10 +1697,12 @@ async def create_hunt():
     extra = set(body.keys()) - _CREATE_HUNT_REQUIRED - _CREATE_HUNT_OPTIONAL
     if extra:
         return jsonify({"error": "bad_keys", "unknown": sorted(extra)}), 400
-    if body.get("sheet_mode", "files") not in ("tabs", "files"):
+    if body.get("sheet_mode", "files") not in SHEET_MODES:
         return jsonify({"error": "bad_sheet_mode"}), 400
     if "voice_per_puzzle" in body and not isinstance(body["voice_per_puzzle"], bool):
         return jsonify({"error": "bad_value", "field": "voice_per_puzzle"}), 400
+    if "shared_unassigned_sheet" in body and not isinstance(body["shared_unassigned_sheet"], bool):
+        return jsonify({"error": "bad_value", "field": "shared_unassigned_sheet"}), 400
     if "header_style" in body and body["header_style"] not in HEADER_STYLES:
         return jsonify({"error": "bad_header_style"}), 400
     if _bad_team_name(body.get("team_name")):
@@ -1790,7 +1792,7 @@ async def create_hunt():
 # --- Hunt settings (admin only) --------------------------------------------
 
 _SETTINGS_KEYS = {"url", "start_timestamp", "end_timestamp", "username", "password", "url_sep", "puzzle_prefix",
-                  "voice_per_puzzle", "header_style", "team_name"}
+                  "voice_per_puzzle", "header_style", "team_name", "shared_unassigned_sheet"}
 
 
 @actions_bp.route("/hunts/<uid>/settings", methods=["PATCH"])
@@ -1829,6 +1831,10 @@ async def patch_hunt_settings(uid):
     voice_on = body.pop("voice_per_puzzle", None)
     if "voice_per_puzzle" in request_keys and not isinstance(voice_on, bool):
         return jsonify({"error": "bad_value", "field": "voice_per_puzzle"}), 400
+    # shared_unassigned_sheet likewise (where a groups hunt keeps ungrouped puzzles).
+    shared_sheet = body.pop("shared_unassigned_sheet", None)
+    if "shared_unassigned_sheet" in request_keys and not isinstance(shared_sheet, bool):
+        return jsonify({"error": "bad_value", "field": "shared_unassigned_sheet"}), 400
     # header_style likewise: its own narrow UPDATE, after the generic commit.
     style = body.pop("header_style", None)
     if "header_style" in request_keys and style not in HEADER_STYLES:
@@ -1853,6 +1859,9 @@ async def patch_hunt_settings(uid):
     if style is not None:
         hunt_obj.header_style = style
         HuntJsonDb.set_header_style(hunt_obj.id, style)
+    if shared_sheet is not None:
+        hunt_obj.shared_unassigned_sheet = shared_sheet
+        HuntJsonDb.set_shared_unassigned_sheet(hunt_obj.id, shared_sheet)
     guild = bot_app().bot.get_guild(int(ctx["guild_snowflake"])) if ctx["guild_snowflake"] else None
     if guild is not None:
         await cog.service.notifier.refresh_info(guild, hunt_obj)
@@ -2015,6 +2024,8 @@ async def post_hunt_complete(uid):
 
 # Strong references to in-flight archive tasks, so they aren't garbage-collected.
 _ARCHIVE_TASKS: set = set()
+# Running collect-sheets tasks, held so they are not garbage-collected mid-run.
+_SHEET_TASKS: set = set()
 
 
 @actions_bp.route("/hunts/<uid>/archive-to-hub", methods=["POST"])
@@ -2132,8 +2143,9 @@ async def post_hunt_solved_sheet(uid):
 @actions_bp.route("/hunts/<uid>/sheet-mode", methods=["PATCH"])
 @login_required
 async def patch_hunt_sheet_mode(uid):
-    """Switch the hunt between "tabs" and "files" sheet mode (only while it has no
-    puzzles or groups). Admin only, like the solved-sheet route."""
+    """Change the hunt's sheet mode: "tabs", "files" or "groups". Allowed at any
+    time: with puzzles in the hunt nothing that exists moves. Admin only, like
+    the solved-sheet route."""
     ctx, _hunt_obj, _cog, _guild, err = await _route_ctx(
         _visible_hunt_by_uid(uid), need_cog=False)
     if err:
@@ -2145,7 +2157,7 @@ async def patch_hunt_sheet_mode(uid):
 
     body = await request.get_json(silent=True) or {}
     mode = body.get("sheet_mode")
-    if mode not in ("tabs", "files"):
+    if mode not in SHEET_MODES:
         return jsonify({"error": "bad_sheet_mode"}), 400
 
     from bot.store import HuntJsonDb
@@ -3041,7 +3053,26 @@ async def extract_category(tag_group_id):
 
     await _audit("extract_target_to_category", hunt_uid=ctx["hunt"]["uid"],
                  detail=f"tag_group_id={tag_group_id} category={category.name}")
-    return jsonify({"ok": True, "category_name": category.name})
+    # 13 December rule 1's offer, accepted in the dialog: a file of its own
+    # too, when its sheet is in a file it shares with another group. Its link
+    # changes, so it is only ever done when asked. A refusal does not undo the
+    # category: it comes back beside the success.
+    own_file = None
+    body = await request.get_json(silent=True) or {}
+    if body.get("own_file") is True and (
+            cog.service.groups_sharing_file(hunt_obj, meta)
+            or cog.service.target_is_a_hunt_tab(hunt_obj, meta) is True):
+        from bot.core import sheet_ops
+        from bot.core.refusals import sheet_move_refusal
+
+        result = await sheet_ops.group_own_file(cog.service, hunt_obj, tag_group_id)
+        own_file = ({"ok": True, "url": result.get("url")} if result["ok"] else
+                    {"ok": False, "error": result["reason"],
+                     "message": sheet_move_refusal(result["reason"])})
+    reply = {"ok": True, "category_name": category.name}
+    if own_file is not None:
+        reply["own_file"] = own_file
+    return jsonify(reply)
 
 
 @actions_bp.route("/tag_groups/<int:tag_group_id>/consolidate", methods=["POST"])
@@ -3062,6 +3093,7 @@ async def consolidate_category(tag_group_id):
     except (TypeError, ValueError):
         dest_id = 0
     force = bool(body.get("force", False))
+    move_placed = bool(body.get("move_placed_sheets", False))
 
     from bot.store import TagGroupJsonDb
 
@@ -3083,7 +3115,163 @@ async def consolidate_category(tag_group_id):
 
     await _audit("consolidate_to", hunt_uid=ctx["hunt"]["uid"],
                  detail=f"tag_group_id={tag_group_id} destination={dest.id} force={force}")
-    return jsonify({"ok": True, "destination_name": dest.name})
+    # The sheets follow where the destination has a file (13 December rule 5).
+    # In the background, as collect-sheets: a big group takes minutes. The
+    # summary goes to the hunt's general channel.
+    sheets = len(cog.service.fold_sheet_candidates(
+        hunt_obj, meta, dest, move_placed=move_placed))
+    if sheets:
+        from bot.core import sheet_ops
+        from bot.core.refusals import fold_sheets_summary
+
+        async def _run():
+            try:
+                result = await sheet_ops.fold_sheets(
+                    cog.service, hunt_obj, tag_group_id, dest.id, move_placed=move_placed)
+            except Exception:
+                logger.exception("consolidate: carrying sheets of group %s failed",
+                                 tag_group_id)
+                result = {"ok": False, "reason": "error"}
+            send = getattr(guild.get_channel(hunt_obj.channel_id)
+                           if guild is not None and hunt_obj.channel_id else None,
+                           "send", None)
+            text = fold_sheets_summary(result)
+            if send is not None and text:
+                try:
+                    await send(text, allowed_mentions=discord.AllowedMentions.none())
+                except Exception:
+                    logger.exception("consolidate: could not post the sheets summary")
+
+        task = asyncio.create_task(_run())
+        _SHEET_TASKS.add(task)
+        task.add_done_callback(_SHEET_TASKS.discard)
+    return jsonify({"ok": True, "destination_name": dest.name, "sheets": sheets})
+
+
+# --- The deliberate sheet moves (organiser only; sheet engine stage 4) --------
+#
+# Dashboard twins of !move_sheet_to, !own_file and !collect_sheets. The locked
+# runs are bot/core/sheet_ops.py, the same functions the bang commands call, so
+# a control and its command hold the same puzzle locks. These routes hold none.
+
+def _sheet_move_refused(result):
+    from bot.core.refusals import sheet_move_refusal
+    return jsonify({"error": result["reason"],
+                    "message": sheet_move_refusal(result["reason"]),
+                    "file_made": bool(result.get("file_made"))}), 400
+
+
+@actions_bp.route("/puzzles/<int:puzzle_id>/sheet/move", methods=["POST"])
+@login_required
+async def move_sheet_into_group(puzzle_id):
+    """Move this puzzle's sheet into a group's file (mirrors !move_sheet_to).
+    Body {"tag_group_id": int}. Its link changes; the reply carries the new one.
+    Refusals come back as 400 slugs with a sentence in `message`."""
+    ctx, hunt_obj, cog, _guild, err = await _route_ctx(
+        _visible_hunt_for_puzzle(puzzle_id), tier="organiser")
+    if err:
+        return err
+    assert ctx is not None and hunt_obj is not None and cog is not None
+    body = await request.get_json(silent=True) or {}
+    try:
+        group_id = int(body.get("tag_group_id") or 0)
+    except (TypeError, ValueError):
+        group_id = 0
+    if not group_id:
+        return jsonify({"error": "bad_group"}), 400
+
+    from bot.core import sheet_ops
+
+    result = await sheet_ops.move_into_group(cog.service, hunt_obj, puzzle_id, group_id)
+    if not result["ok"]:
+        return _sheet_move_refused(result)
+    await _audit("move_sheet_to", hunt_uid=ctx["hunt"]["uid"],
+                 detail=f"puzzle_id={puzzle_id} tag_group_id={group_id}")
+    return jsonify({"ok": True, "url": result.get("url"), "group": result.get("group"),
+                    "file_made": bool(result.get("file_made"))})
+
+
+@actions_bp.route("/puzzles/<int:puzzle_id>/sheet/own", methods=["POST"])
+@login_required
+async def give_sheet_own_file(puzzle_id):
+    """Give this puzzle a file of its own again (mirrors !own_file)."""
+    ctx, hunt_obj, cog, _guild, err = await _route_ctx(
+        _visible_hunt_for_puzzle(puzzle_id), tier="organiser")
+    if err:
+        return err
+    assert ctx is not None and hunt_obj is not None and cog is not None
+
+    from bot.core import sheet_ops
+
+    result = await sheet_ops.own_file_again(cog.service, hunt_obj, puzzle_id)
+    if not result["ok"]:
+        return _sheet_move_refused(result)
+    await _audit("own_file", hunt_uid=ctx["hunt"]["uid"], detail=f"puzzle_id={puzzle_id}")
+    return jsonify({"ok": True, "url": result.get("url")})
+
+
+def _collect_summary(result) -> str:
+    """What a finished collect says in the hunt's general channel."""
+    from bot.core.refusals import sheet_move_refusal
+    if not result["ok"]:
+        return f":x: The group's sheets were not collected. {sheet_move_refusal(result['reason'])}"
+    n = len(result["moved"])
+    lines = [f":white_check_mark: Collected {n} sheet{'s' if n != 1 else ''} into "
+             f"**{result['group']}**'s file: {result['file_url']}"]
+    lines.extend(f":warning: **{f['name']}** was not moved. {sheet_move_refusal(f['reason'])}"
+                 for f in result["failed"])
+    return "\n".join(lines)
+
+
+@actions_bp.route("/tag_groups/<int:tag_group_id>/collect-sheets", methods=["POST"])
+@login_required
+async def collect_group_sheets(tag_group_id):
+    """Put every puzzle of this group into the group's one spreadsheet (mirrors
+    !collect_sheets). A group of thirty takes minutes, so it runs in the
+    background: this replies 202 with how many sheets will move, the board
+    follows each one as it lands, and the summary (with anything that did not
+    move) is posted in the hunt's general channel. Running it again picks up
+    whatever a restart left behind."""
+    ctx, hunt_obj, cog, guild, err = await _route_ctx(
+        _visible_hunt_for_tag_group(tag_group_id), tier="organiser")
+    if err:
+        return err
+    assert ctx is not None and hunt_obj is not None and cog is not None
+
+    from bot.core import sheet_ops
+    from bot.store import TagGroupJsonDb
+
+    group = TagGroupJsonDb.get_by_attr(id=tag_group_id)
+    if group is None:
+        return jsonify({"error": "round_not_found"}), 404
+    count = len(cog.service.collect_candidates(hunt_obj, group))
+
+    async def _run():
+        try:
+            result = await sheet_ops.collect_group(cog.service, hunt_obj, tag_group_id)
+        except Exception:
+            logger.exception("collect-sheets: group %s failed", tag_group_id)
+            result = {"ok": False, "reason": "error"}
+        channel = guild.get_channel(hunt_obj.channel_id) \
+            if guild is not None and hunt_obj.channel_id else None
+        # A hunt's general channel is a text channel; anything else cannot be
+        # posted to.
+        send = getattr(channel, "send", None)
+        if send is not None:
+            try:
+                await send(_collect_summary(result),
+                           allowed_mentions=discord.AllowedMentions.none())
+            except Exception:
+                logger.exception("collect-sheets: could not post the summary for group %s",
+                                 tag_group_id)
+
+    task = asyncio.create_task(_run())
+    _SHEET_TASKS.add(task)
+    task.add_done_callback(_SHEET_TASKS.discard)
+    await _audit("collect_sheets", hunt_uid=ctx["hunt"]["uid"],
+                 detail=f"tag_group_id={tag_group_id} sheets={count}")
+    return jsonify({"ok": True, "started": True, "sheets": count,
+                    "group": group.name}), 202
 
 
 # --- Guild settings (admin only) ---------------------------------------------
@@ -3330,9 +3518,9 @@ async def post_guild_setup(guild_id):
         if not isinstance(body.get(key, False), bool):
             return jsonify({"error": "bad_value", "field": key}), 400
     sheet_mode = body.get("sheet_mode", "files")
-    if sheet_mode not in ("tabs", "files"):
+    if sheet_mode not in SHEET_MODES:
         return jsonify({"error": "bad_sheet_mode"}), 400
-    if sheet_mode == "files" and body.get("create_solved_sheet", False):
+    if mode_uses_folder(sheet_mode) and body.get("create_solved_sheet", False):
         return jsonify({"error": "files_mode_no_solved_sheet"}), 409
     if _bad_team_name(body.get("team_name")):
         return jsonify(_BAD_TEAM_NAME), 400
@@ -3886,6 +4074,18 @@ async def create_meta(uid):
     if group_type not in TYPE_DEFAULTS and group_type not in GROUP_TYPE_INPUT_ALIASES:
         return jsonify({"error": "bad_type"}), 400
 
+    # Optional: the group whose spreadsheet the new target's sheet goes into
+    # (as `!mp Name sheet=<group>`). Absent or null: a sheet of its own.
+    sheet_group = None
+    if body.get("sheet_tag_group_id") is not None:
+        from bot.store import TagGroupJsonDb
+        try:
+            sheet_group = TagGroupJsonDb.get_by_attr(id=int(body["sheet_tag_group_id"]))
+        except (TypeError, ValueError):
+            sheet_group = None
+        if sheet_group is None or sheet_group.hunt_id != hunt_obj.id:
+            return jsonify({"error": "bad_sheet_group"}), 400
+
     # create_tag_group's notifier needs the bot object itself, not just the guild.
     bot = bot_app().bot
     try:
@@ -3902,6 +4102,7 @@ async def create_meta(uid):
                 notifier=DiscordNotifier(bot),
                 meta_puzzle_name=meta_puzzle_name,
                 round_type=stored_type,
+                sheet_group=sheet_group,
             )
         # Post-create: some types override the column's source_mode default.
         source_mode = default_source_mode_for(stored_type)

@@ -16,13 +16,14 @@ from mysql.connector import pooling
 from mysql.connector.errors import PoolError
 
 from bot.core import placements as pl
-from bot.core import sheet_presence, voice_presence
+from bot.core import sheet_location, sheet_moves, sheet_presence, voice_presence
 from bot.core.voice import voice_url
 from bot.core.activity_sparkline import hunt_full_chat, squash
 from bot.core.matching import classify_meta
 from bot.store import is_mini_sql, mini_parent_sql
 from bot.core.sheet_location import (
-    additional_sheet_location, hunt_sheet_location, puzzle_location, spreadsheet_for)
+    additional_sheet_location, hunt_sheet_location, puzzle_location, spreadsheet_for,
+    spreadsheet_link)
 
 from bot.utils import config
 
@@ -147,9 +148,30 @@ async def get_all_hunts():
     return await fetch_all(
         "SELECT id, uid, name, url, guild_id, role_id, archived, "
         "google_sheet_id, solved_sheet_id, start_time, solve_time, "
-        "url_sep, puzzle_prefix, team_name "
+        "start_timestamp, end_timestamp, url_sep, puzzle_prefix, team_name "
         "FROM hunts"
     )
+
+
+async def get_hunt_progress(hunt_ids: list[int]) -> dict[int, tuple[int, int]]:
+    """``{hunt_id: (solved, total)}`` for the hunt list's cards.
+
+    The board's own count (the detail payload's ``summary``): a hunt's puzzles other
+    than minis, and those of them that are solved. A hunt with no puzzles is absent;
+    ``{}`` for no hunts. One grouped query, however many hunts: the hunt list is
+    re-fetched whenever any board changes."""
+    if not hunt_ids:
+        return {}
+    marks = ", ".join(["%s"] * len(hunt_ids))
+    rows = await fetch_all(
+        "SELECT hunt_id, COUNT(*) AS total, "
+        "SUM(CASE WHEN solved THEN 1 ELSE 0 END) AS solved FROM puzzles "
+        f"WHERE hunt_id IN ({marks}) AND NOT {is_mini_sql('puzzles')} "
+        "GROUP BY hunt_id",
+        tuple(hunt_ids),
+    )
+    # SUM comes back as a Decimal: plain ints, so the JSON carries numbers.
+    return {r["hunt_id"]: (int(r["solved"] or 0), int(r["total"])) for r in rows}
 
 
 async def get_puzzle_urls_for_hunts(hunt_ids: list[int]) -> list[dict]:
@@ -207,7 +229,7 @@ async def get_hunt_by_uid(uid):
         "google_sheet_id, solved_sheet_id, sheet_mode, drive_folder_id, start_time, solve_time, "
         "start_timestamp, end_timestamp, username, password, url_sep, puzzle_prefix, "
         "voice_channel_id, voice_per_puzzle, header_style, canvas_enabled, channel_id, "
-        "team_name "
+        "team_name, shared_unassigned_sheet "
         "FROM hunts WHERE uid = %s",
         (uid,),
     )
@@ -381,8 +403,11 @@ def voice_fields(guild_snowflake, voice_channel_id):
     }
 
 
-def hunt_to_json(hunt, guilds_map):
+def hunt_to_json(hunt, guilds_map, progress: tuple[int, int] = (0, 0)):
+    """One hunt for the hunt list. *progress* is its ``(solved, total)`` from
+    `get_hunt_progress`; a hunt with no puzzles yet has none, and reads 0 of 0."""
     guild = guilds_map.get(hunt["guild_id"], {})
+    solved, total = progress
     return {
         "uid": hunt["uid"],
         "name": hunt["name"],
@@ -393,6 +418,11 @@ def hunt_to_json(hunt, guilds_map):
         "team_name": hunt.get("team_name"),
         "start_time": _iso(hunt.get("start_time")),
         "solve_time": _iso(hunt.get("solve_time")),
+        "solved": solved,
+        "total": total,
+        # When the hunt starts and ends, as set on it (Unix seconds; None = not set).
+        "start_timestamp": hunt.get("start_timestamp"),
+        "end_timestamp": hunt.get("end_timestamp"),
     }
 
 
@@ -422,6 +452,23 @@ async def find_puzzle_by_sheet(spreadsheet_id, gid):
         f"ORDER BY {is_mini_sql('p')}, p.id LIMIT 1",
         (spreadsheet_id,),
     )
+    if match is None:
+        recorded = None
+    else:
+        # Read once, here, and handed on: this runs for every tab looked up.
+        recorded = await sheet_file_kind(match["hunt_id"], spreadsheet_id)
+    if recorded == sheet_location.FILE_GROUP:
+        assert match is not None
+        # A group's file holds several puzzles: the spreadsheet names none of
+        # them, the tab does (a tab that is nobody's, or no tab in the address,
+        # matches nothing).
+        match = None if gid is None else await fetch_one(
+            f"SELECT {cols} FROM puzzles p WHERE p.google_sheet_id = %s "
+            f"AND p.hunt_id = %s AND p.google_page_id = %s ORDER BY {is_mini_sql('p')}, p.id LIMIT 1",
+            (spreadsheet_id, match["hunt_id"], str(gid)))
+        return await _with_parent_and_hunt(match, recorded=recorded)
+    if match is not None:
+        return await _with_parent_and_hunt(match, recorded=recorded)
     if match is None and gid is not None:
         candidates = await fetch_all(
             f"SELECT {cols}, h.google_sheet_id AS h_sheet, h.solved_sheet_id AS h_solved "
@@ -448,9 +495,25 @@ _CHAT_LOOKUP_COLS = ("p.id, p.name, p.url, p.channel_id, p.solved, "
                      "p.google_sheet_id, p.google_page_id, p.on_solved_sheet")
 
 
-async def _with_parent_and_hunt(match):
-    """``{"puzzle", "hunt"}`` for a matched puzzle row, a mini resolved to its
-    parent minimeta (its chat lives there); None if anything is missing."""
+async def sheet_file_kind(hunt_id, spreadsheet_id):
+    """sheet_files.kind for a spreadsheet in a hunt, or None when it has no row."""
+    if not spreadsheet_id:
+        return None
+    row = await fetch_one(
+        "SELECT kind FROM sheet_files WHERE hunt_id = %s AND spreadsheet_id = %s",
+        (hunt_id, spreadsheet_id))
+    return None if row is None else row["kind"]
+
+
+_NOT_READ = object()
+
+
+async def _with_parent_and_hunt(match, recorded=_NOT_READ):
+    """``{"puzzle", "hunt", "file_kind"}`` for a matched puzzle row, a mini
+    resolved to its parent minimeta (its chat lives there); None if anything is
+    missing. ``file_kind`` is the kind of spreadsheet the puzzle's tab is in
+    (``sheet_location.file_kind``), which the extension's matching rule is
+    picked from."""
     if match is None:
         return None
     if match["mini_of"] is not None:
@@ -466,7 +529,21 @@ async def _with_parent_and_hunt(match):
     )
     if hunt is None:
         return None
-    return {"puzzle": match, "hunt": hunt}
+    known: "str | None"
+    if isinstance(recorded, str) or recorded is None:
+        known = recorded
+    elif match["google_sheet_id"]:
+        # Not read by the caller. A mini was resolved to its parent above; they
+        # share the one file.
+        known = await sheet_file_kind(hunt["id"], match["google_sheet_id"])
+    else:
+        known = None        # a tab of the hunt's spreadsheet: nothing to read
+    kind = sheet_location.file_kind(
+        _hunt_sheets_view(hunt),
+        SimpleNamespace(google_sheet_id=match["google_sheet_id"],
+                        on_solved_sheet=bool(match["on_solved_sheet"])),
+        known)
+    return {"puzzle": match, "hunt": hunt, "file_kind": kind}
 
 
 async def find_puzzle_by_id(puzzle_id):
@@ -476,6 +553,50 @@ async def find_puzzle_by_id(puzzle_id):
     match = await fetch_one(
         f"SELECT {_CHAT_LOOKUP_COLS} FROM puzzles p WHERE p.id = %s", (puzzle_id,))
     return await _with_parent_and_hunt(match)
+
+
+async def find_moved_sheet(spreadsheet_id, gid):
+    """Where the tab at an OLD address went (sheet engine stage 3), for an
+    address ``find_puzzle_by_sheet`` finds nothing at. That function's shape plus
+    ``moved_to``, the link to the tab's current place; None when no tab ever
+    left this address, or its puzzle is here again or has no sheet now.
+
+    Read from the done sheet_moves rows that record a tab leaving (solve,
+    unsolve, move): an old file of a puzzle's own is matched on the spreadsheet
+    alone, a shared file on spreadsheet and tab. An exact tab match wins, then
+    the newest move, then the first puzzle recorded in it (the parent, ahead of
+    its subpuzzles). The puzzle is then read as it is NOW, so the answer is its
+    current place however often it has moved since. ``moved_to`` names the tab
+    of the puzzle that was asked about, a subpuzzle's own tab included, though
+    its chat is its parent's. Visibility is the caller's job."""
+    if not spreadsheet_id:
+        return None
+    page = "" if gid is None else str(gid)
+    kinds = sheet_moves.ADDRESS_KINDS
+    row = await fetch_one(
+        "SELECT m.puzzle_id FROM sheet_moves m WHERE m.from_sheet_id = %s "
+        "AND m.puzzle_id IS NOT NULL "      # a deleted puzzle's rows stay (migration 089)
+        f"AND m.done_at IS NOT NULL AND m.kind IN ({', '.join(['%s'] * len(kinds))}) "
+        "AND (m.from_page_id = %s OR m.from_kind = %s) "
+        "ORDER BY (m.from_page_id = %s) DESC, m.done_at DESC, m.id ASC LIMIT 1",
+        (spreadsheet_id, *kinds, page, sheet_location.FILE_OWN, page))
+    if row is None:
+        return None
+    asked = await fetch_one(
+        f"SELECT {_CHAT_LOOKUP_COLS} FROM puzzles p WHERE p.id = %s", (row["puzzle_id"],))
+    found = await _with_parent_and_hunt(asked)
+    if asked is None or found is None:
+        return None
+    now = puzzle_location(_hunt_sheets_view(found["hunt"]), SimpleNamespace(
+        google_sheet_id=asked["google_sheet_id"],
+        on_solved_sheet=bool(asked["on_solved_sheet"]),
+        google_page_id=asked["google_page_id"]))
+    if now.url is None:
+        return None
+    if now.spreadsheet_id == spreadsheet_id and (
+            asked["google_sheet_id"] or str(now.page_id) == page):
+        return None         # it is here again: not an old address
+    return {**found, "moved_to": now.url}
 
 
 def _eligible_group_ids(puz, group_info=None):
@@ -556,6 +677,44 @@ def _puzzle_payload(row, guild_snowflake, hunt_view):
     }
 
 
+def sheet_file_payload(row):
+    """Which spreadsheet a puzzle's tab is in, for the drawer: ``{"kind":
+    "own"}`` in a file it names (``"group"`` when that file is recorded as a
+    group's), ``{"kind": "hunt"}`` for a tab of the hunt's spreadsheet, None
+    when it has no sheet. ``file_id`` is the spreadsheet it
+    names. attach_group_files turns "own" into "group" where that spreadsheet is
+    a group's file, and fills ``groups``."""
+    file_id = row.get("google_sheet_id") or ""
+    if file_id:
+        # A group's file even when no group names it any more (its group was
+        # deleted in a hunt that leaves the tabs where they are): the puzzle
+        # shares it, and can be given a file of its own.
+        kind = "group" if row.get("in_group_file") else "own"
+        return {"kind": kind, "file_id": file_id, "groups": []}
+    if row.get("google_page_id"):
+        return {"kind": "hunt", "file_id": "", "groups": []}
+    return None
+
+
+def attach_group_files(puzzles, all_groups):
+    """Mark each puzzle whose spreadsheet is a group's file: ``sheet_file``
+    becomes ``{"kind": "group", "groups": [{"id", "name"}, ...]}`` with EVERY
+    group whose file it is, oldest first (one file often holds several).
+    ``all_groups`` is get_all_tag_groups' list, which is in id order. Mutates
+    and returns ``puzzles``. No query: both lists are already in hand."""
+    by_file = {}
+    for group in all_groups or []:
+        if group.get("file_id"):
+            by_file.setdefault(group["file_id"], []).append(
+                {"id": group["id"], "name": group["name"]})
+    for puzzle in puzzles:
+        place = puzzle.get("sheet_file")
+        if place and place.get("file_id") in by_file:
+            place["kind"] = "group"
+            place["groups"] = by_file[place["file_id"]]
+    return puzzles
+
+
 async def get_hunt_puzzles(hunt, guild_snowflake):
     """Flat list of every puzzle in the hunt, each with its rounds and last activity.
 
@@ -569,6 +728,9 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
         "puzzles.google_page_id, puzzles.google_sheet_id, "
         "EXISTS(SELECT 1 FROM tag_group mt WHERE mt.target_puzzle_id = puzzles.id "
         "AND COALESCE(mt.type, '') <> 'Minimeta') AS is_target, "
+        "EXISTS(SELECT 1 FROM sheet_files sf WHERE sf.hunt_id = puzzles.hunt_id "
+        "AND sf.spreadsheet_id = puzzles.google_sheet_id AND sf.kind = 'group' "
+        "AND puzzles.google_sheet_id <> '') AS in_group_file, "
         "puzzles.status, puzzles.solved, puzzles.on_solved_sheet, puzzles.solution, "
         "puzzles.priority, puzzles.puzzle_type, puzzles.notes, "
         "puzzles.expected_answers, puzzles.expected_answers_confirmed, puzzles.feeds_nothing, "
@@ -594,6 +756,7 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
         puz = puzzles.get(pid)
         if puz is None:
             puz = _puzzle_payload(row, guild_snowflake, hunt_view)
+            puz["sheet_file"] = sheet_file_payload(row)
             # Answers the puzzle hands out (migration 081); top-level puzzles only,
             # and never part of `answers`.
             puz["given_answers"] = []
@@ -902,13 +1065,28 @@ async def get_all_tag_groups(hunt_id):
     rows = await fetch_all(
         "SELECT tg.id, tg.name, tg.group_code, tg.type, tg.target_puzzle_id, "
         "tg.category_id, tg.expected_feeding_answers, "
-        "tg.expected_feeding_answers_confirmed, tp.channel_id AS target_channel_id "
+        "tg.expected_feeding_answers_confirmed, tp.channel_id AS target_channel_id, "
+        "tg.google_sheet_id, sf.last_edit_at AS file_edit_at "
         "FROM tag_group tg LEFT JOIN puzzles tp ON tp.id = tg.target_puzzle_id "
+        "LEFT JOIN sheet_files sf ON sf.hunt_id = tg.hunt_id "
+        "AND sf.spreadsheet_id = tg.google_sheet_id AND sf.kind = 'group' "
+        "AND tg.google_sheet_id <> '' "
         "WHERE tg.hunt_id = %s AND COALESCE(tg.type, '') <> 'Minimeta' ORDER BY tg.id ASC",
         (hunt_id,),
     )
+    # Every group naming each file, oldest first: one file often holds several.
+    sharing = {}
+    for r in rows:
+        if r.get("google_sheet_id"):
+            sharing.setdefault(r["google_sheet_id"], []).append(r["name"])
     return [
         {
+            # The group's file (sheet engine stage 4): its link, when a person
+            # last edited it, and every group it is the file of.
+            "file_id": r.get("google_sheet_id") or "",
+            "file_url": spreadsheet_link(r.get("google_sheet_id")),
+            "file_edit_at": _iso(r.get("file_edit_at")) if r.get("google_sheet_id") else None,
+            "file_groups": sharing.get(r.get("google_sheet_id"), []),
             "id": r["id"], "name": r["name"], "group_code": r["group_code"],
             "type": r["type"], "target_puzzle_id": r["target_puzzle_id"],
             "own_category": has_own_category(
@@ -1007,6 +1185,9 @@ def build_board(puzzles, rollups_by_tag_group=None, all_groups=None):
                 "target_puzzle_id": group_info.get(tag_group_id, {}).get("target_puzzle_id") or 0,
                 "own_category": bool(group_info.get(tag_group_id, {}).get("own_category")),
                 "has_category": bool(group_info.get(tag_group_id, {}).get("has_category")),
+                "file_url": group_info.get(tag_group_id, {}).get("file_url"),
+                "file_edit_at": group_info.get(tag_group_id, {}).get("file_edit_at"),
+                "file_groups": group_info.get(tag_group_id, {}).get("file_groups") or [],
                 "expected_feeding_answers": group_info.get(
                     tag_group_id, {}).get("expected_feeding_answers"),
                 "expected_feeding_answers_confirmed": bool(group_info.get(

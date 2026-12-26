@@ -101,14 +101,95 @@ async def test_bad_mode_refused():
         await _switch(_hunt(), "folders", _cog())
 
 
+# --- the mid-hunt switch (sheet engine stage 6) --------------------------------
+#
+# This replaces test_switch_refused_with_puzzle_or_group. The rule it pinned
+# ("sheet_mode_locked": no switch once the hunt has a puzzle or a group) was
+# overturned by the user on 2026-12-24: the mode can change at any time, and
+# with puzzles in the hunt nothing that exists moves.
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kw", [{"puzzles": [object()]}, {"groups": [object()]}])
-async def test_switch_refused_with_puzzle_or_group(kw):
+@pytest.mark.parametrize("mode", ["files", "groups"])
+async def test_a_tabs_hunt_with_puzzles_changes_mode_and_nothing_is_renamed_or_deleted(kw, mode):
     hunt, cog = _hunt("tabs"), _cog()
-    with pytest.raises(RuntimeError, match="sheet_mode_locked"):
-        await _switch(hunt, "files", cog, **kw)
-    cog.create_folder.assert_not_awaited()
-    assert hunt.sheet_mode == "tabs"
+    hunt.solved_sheet_id = "SOLVEDSS"
+    hdb = await _switch(hunt, mode, cog, **kw)
+
+    assert hunt.sheet_mode == mode
+    # The hunt's spreadsheet keeps its name (it holds the puzzles), and the
+    # solved spreadsheet is kept: solved tabs still go to it.
+    cog.rename_file.assert_not_awaited()
+    cog.delete_file.assert_not_awaited()
+    assert hunt.solved_sheet_id == "SOLVEDSS"
+    # Its first need of a folder: made now, with Solved in it, and the hunt's
+    # two spreadsheets moved into it (a move keeps a file's link).
+    assert cog.create_folder.await_args_list == [call("H", "PARENT"), call("Solved", "FOLDER")]
+    assert cog.move_file.await_args_list == [call("SS", "FOLDER"), call("SOLVEDSS", "FOLDER")]
+    assert (hunt.drive_folder_id, hunt.solved_folder_id) == ("FOLDER", "SOLVEDF")
+    hdb.commit.assert_called_once_with(hunt)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["tabs", "groups"])
+async def test_a_files_hunt_with_puzzles_changes_mode_and_touches_nothing_in_drive(mode):
+    hunt, cog = _hunt("files"), _cog()
+    hdb = await _switch(hunt, mode, cog, puzzles=[object()])
+
+    assert hunt.sheet_mode == mode
+    assert cog.mock_calls == []                 # no folder made, moved, renamed or deleted
+    # Back to tabs: the folder and the files in it stay.
+    assert (hunt.drive_folder_id, hunt.solved_folder_id) == ("FOLDER", "SOLVEDF")
+    hdb.commit.assert_called_once_with(hunt)
+
+
+@pytest.mark.asyncio
+async def test_files_and_groups_swap_without_touching_drive_even_in_an_empty_hunt():
+    hunt, cog = _hunt("files"), _cog()
+    await _switch(hunt, "groups", cog)
+    assert hunt.sheet_mode == "groups" and cog.mock_calls == []
+    await _switch(hunt, "files", cog)
+    assert hunt.sheet_mode == "files" and cog.mock_calls == []
+
+
+@pytest.mark.asyncio
+async def test_an_empty_tabs_hunt_switched_to_groups_is_tidied_as_for_files():
+    hunt, cog = _hunt("tabs"), _cog()
+    await _switch(hunt, "groups", cog)
+    assert hunt.sheet_mode == "groups"
+    cog.rename_file.assert_awaited_once_with("SS", "H Reference")
+    assert (hunt.drive_folder_id, hunt.solved_folder_id) == ("FOLDER", "SOLVEDF")
+
+
+@pytest.mark.asyncio
+async def test_a_mid_hunt_switch_that_cannot_move_the_spreadsheet_changes_nothing():
+    hunt, cog = _hunt("tabs"), _cog()
+    cog.move_file = AsyncMock(side_effect=RuntimeError("Drive 500"))
+    with pytest.raises(RuntimeError, match="Drive 500"):
+        await _switch(hunt, "files", cog, puzzles=[object()])
+
+    assert (hunt.sheet_mode, hunt.drive_folder_id, hunt.solved_folder_id) == ("tabs", "", "")
+    # The move's outcome is unknown, so the folder that may hold the
+    # spreadsheet is NOT deleted.
+    cog.delete_file.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_mid_hunt_switch_whose_save_fails_puts_the_spreadsheet_back():
+    hunt, cog = _hunt("tabs"), _cog()
+    with patch("bot.core.puzzle_service.HuntJsonDb") as hdb, \
+         patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
+         patch("bot.core.puzzle_service.TagGroupJsonDb") as gdb:
+        pdb.get_all_from_hunt.return_value = [object()]
+        gdb.get_all.return_value = []
+        hdb.commit.side_effect = RuntimeError("db down")
+        with pytest.raises(RuntimeError, match="db down"):
+            await _svc(cog).set_sheet_mode(hunt, "files", guild_parent_id="PARENT")
+
+    assert (hunt.sheet_mode, hunt.drive_folder_id) == ("tabs", "")
+    # Moved in, then moved back to where it was, and only then is the folder deleted.
+    assert cog.move_file.await_args_list == [call("SS", "FOLDER"), call("SS", "P1", "FOLDER")]
+    cog.delete_file.assert_awaited_once_with("FOLDER")
 
 
 @pytest.mark.asyncio
@@ -295,3 +376,19 @@ async def test_files_to_tabs_forgets_share_records_only_for_deleted_folders():
          patch("bot.core.puzzle_service.drive_sharing.schedule_preshare_hunt"):
         await _switch(hunt, "tabs", cog)
     forget.assert_called_once_with("SOLVEDF")
+
+
+@pytest.mark.asyncio
+async def test_an_emptied_hunt_going_back_to_tabs_takes_its_solved_sheet_out_of_the_folder():
+    """Review 2026-12-25. A mid-hunt switch moves the solved spreadsheet INTO
+    the folder; this path then deleted the folder with it inside, leaving the
+    hunt naming a spreadsheet that was gone."""
+    hunt, cog = _hunt("files"), _cog()
+    hunt.solved_sheet_id = "SOLVEDSS"
+    await _switch(hunt, "tabs", cog)
+
+    assert cog.move_file.await_args_list == [call("SS", "PARENT", "FOLDER"),
+                                             call("SOLVEDSS", "PARENT", "FOLDER")]
+    assert hunt.solved_sheet_id == "SOLVEDSS"
+    # The folders go only after both spreadsheets are out.
+    assert [c.args[0] for c in cog.delete_file.await_args_list] == ["SOLVEDF", "FOLDER"]

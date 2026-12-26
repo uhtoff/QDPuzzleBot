@@ -43,6 +43,7 @@ def web():
     cog.service.extract_candidates = MagicMock(
         return_value=[_puzzle(50, "Spies (meta)"), _puzzle(51, "Mole")])
     cog.service.free_category_slots = MagicMock(return_value=3)
+    cog.service.fold_sheet_candidates = MagicMock(return_value=[])
     app = make_web_app("actions", cog=cog)
 
     ctx = make_hunt_ctx()
@@ -148,7 +149,10 @@ async def test_fold_passes_meta_destination_and_no_force(web):
     resp = await web.client.post("/api/tag_groups/5/consolidate",
                                  json={"destination_tag_group_id": 6})
     assert resp.status_code == 200
-    assert (await resp.get_json()) == {"ok": True, "destination_name": "Round One"}
+    # "sheets" (stage 4): how many sheets the fold carries into the
+    # destination's file. None here: Round One has no file.
+    assert (await resp.get_json()) == {"ok": True, "destination_name": "Round One",
+                                       "sheets": 0}
     call = web.cog.service.consolidate_to.await_args
     assert call.args[2] is META and call.args[3] is DEST
     assert call.kwargs["force"] is False
@@ -181,3 +185,76 @@ async def test_fold_rejects_bad_destinations(web, dest_id, slug):
     assert resp.status_code == 400
     assert (await resp.get_json())["error"] == slug
     web.cog.service.consolidate_to.assert_not_awaited()
+
+
+# --- a fold carries sheets (sheet engine stage 4) ----------------------------
+
+@pytest.mark.asyncio
+async def test_fold_carries_sheets_in_the_background(web):
+    import asyncio
+
+    from bot.web import actions
+    web.cog.service.fold_sheet_candidates.return_value = [_puzzle(51, "Mole")]
+    carried = AsyncMock(return_value={
+        "ok": True, "group": "Round One", "file_url": "FILEURL", "moved": ["Mole"],
+        "failed": []})
+    with patch("bot.core.sheet_ops.fold_sheets", carried):
+        resp = await web.client.post(
+            "/api/tag_groups/5/consolidate",
+            json={"destination_tag_group_id": 6, "move_placed_sheets": True})
+        assert resp.status_code == 200
+        assert (await resp.get_json())["sheets"] == 1
+        await asyncio.gather(*list(actions._SHEET_TASKS))
+
+    assert web.cog.service.fold_sheet_candidates.call_args.kwargs == {"move_placed": True}
+    assert carried.await_args.args[2:] == (5, 6)
+    assert carried.await_args.kwargs == {"move_placed": True}
+
+
+@pytest.mark.asyncio
+async def test_a_fold_with_no_sheets_to_carry_starts_no_task(web):
+    with patch("bot.core.sheet_ops.fold_sheets", AsyncMock()) as carried:
+        await web.client.post("/api/tag_groups/5/consolidate",
+                              json={"destination_tag_group_id": 6})
+    carried.assert_not_awaited()
+    assert web.cog.service.fold_sheet_candidates.call_args.kwargs == {"move_placed": False}
+
+
+# --- extract: a file of its own too (13 December rule 1's offer) --------------
+
+@pytest.mark.asyncio
+async def test_extract_gives_the_group_its_own_file_only_when_asked_and_it_shares_one(web):
+    moved = AsyncMock(return_value={"ok": True, "url": "NEWURL", "moved": [50]})
+    with patch("bot.core.sheet_ops.group_own_file", moved):
+        web.cog.service.groups_sharing_file = MagicMock(return_value=[DEST])
+        # Not asked: nothing moves, and the reply is as it always was.
+        resp = await web.client.post("/api/tag_groups/5/extract-category")
+        assert (await resp.get_json()) == {"ok": True, "category_name": "Spies"}
+        moved.assert_not_awaited()
+
+        resp = await web.client.post("/api/tag_groups/5/extract-category",
+                                     json={"own_file": True})
+        assert (await resp.get_json()) == {
+            "ok": True, "category_name": "Spies", "own_file": {"ok": True, "url": "NEWURL"}}
+        assert moved.await_args.args[2] == 5
+
+        # Asked, but its file is its alone: nothing to do.
+        moved.reset_mock()
+        web.cog.service.groups_sharing_file.return_value = []
+        resp = await web.client.post("/api/tag_groups/5/extract-category",
+                                     json={"own_file": True})
+        assert (await resp.get_json()) == {"ok": True, "category_name": "Spies"}
+        moved.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_refused_own_file_does_not_undo_the_category(web):
+    web.cog.service.groups_sharing_file = MagicMock(return_value=[DEST])
+    with patch("bot.core.sheet_ops.group_own_file",
+               AsyncMock(return_value={"ok": False, "reason": "solved"})):
+        resp = await web.client.post("/api/tag_groups/5/extract-category",
+                                     json={"own_file": True})
+    assert resp.status_code == 200
+    body = await resp.get_json()
+    assert body["category_name"] == "Spies"
+    assert body["own_file"]["ok"] is False and body["own_file"]["error"] == "solved"

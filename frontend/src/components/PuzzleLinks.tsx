@@ -18,13 +18,13 @@ export const PuzzleLinks = memo(function PuzzleLinks({ puzzle, onOpenChat }: Pro
   return (
     <Group gap={4} wrap="nowrap">
       {sheetUrl && (
-        <Indicator label={puzzle.sheets.length + 1} size={16} disabled={puzzle.sheets.length === 0} color="green" zIndex={1}>
+        <Indicator label={puzzle.sheets.length + 1} size={16} disabled={puzzle.sheets.length === 0} color="var(--mantine-color-dimmed)" styles={{ indicator: { color: "var(--mantine-color-body)" } }} zIndex={1}>
           <ActionIcon
             component="a"
             href={sheetUrl}
             target="_blank"
             variant="subtle"
-            color="green"
+            color="gray"
             data-tip="Spreadsheet"
             aria-label="Spreadsheet"
           >
@@ -35,7 +35,7 @@ export const PuzzleLinks = memo(function PuzzleLinks({ puzzle, onOpenChat }: Pro
       {puzzle.channel_id && (
         <ActionIcon
           variant="subtle"
-          color="indigo"
+          color="gray"
           onClick={() => onOpenChat(puzzle)}
           data-tip="Chat"
           aria-label="Chat"

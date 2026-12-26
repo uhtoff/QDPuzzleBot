@@ -548,15 +548,33 @@ async def apply_category_order(guild, category, ordered, *, reason):
     (live bug 2026-11-23: solved channels above the divider and general).
     Positions only order siblings within a parent, so numbering just this
     category 0..n-1 leaves every other category's order untouched.
+
+    Discord changes ONE channel's parent per request (400, code 40009 "Only
+    one channel can have a parent_id modified at a time"; test server,
+    2026-12-25: a fold of several channels was refused whole). So with more
+    than one channel coming in there is one request per incoming channel,
+    each carrying the FINAL positions of every channel that is in the
+    category by then. The positions come from *ordered*, worked out once
+    before anything moves, never from the cache between requests, so the
+    stale-cache scatter above cannot happen. A request that fails raises,
+    leaving the channels of the requests before it moved in.
     """
     members = {ch.id for ch in category.text_channels}
-    payload = []
-    for i, ch in enumerate(ordered):
-        entry = {"id": ch.id, "position": i}
-        if ch.id not in members:
-            entry["parent_id"] = category.id
-        payload.append(entry)
-    await guild._state.http.bulk_channel_update(guild.id, payload, reason=reason)
+    incoming = [ch for ch in ordered if ch.id not in members]
+    present = set(members)
+    # No channel coming in: still one request, to set the order.
+    for arriving in (incoming or [None]):
+        if arriving is not None:
+            present.add(arriving.id)
+        payload = []
+        for i, ch in enumerate(ordered):
+            if ch.id not in present:
+                continue
+            entry = {"id": ch.id, "position": i}
+            if arriving is not None and ch.id == arriving.id:
+                entry["parent_id"] = category.id
+            payload.append(entry)
+        await guild._state.http.bulk_channel_update(guild.id, payload, reason=reason)
 
 
 def tidy_order(category, puzzle_channel_ids, solved_channel_ids, pinned_channel_id=None):

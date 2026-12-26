@@ -302,6 +302,12 @@ class World:
         self.parent.google_page_id = "500"
         self.parent.on_solved_sheet = parent_on_solved
         self.minis = [_mini(11, "511", minis_on_solved[0]), _mini(12, "512", minis_on_solved[1])]
+        if files:
+            # As a real files hunt is: the parent has a file and its minis are
+            # tabs in it. (Stage 2, 2026-12-24: what is left alone is decided
+            # from where each mini's tab is, not from the hunt's mode.)
+            for p in (self.parent, *self.minis):
+                p.google_sheet_id = "SOUPFILE"
         self.commits = []
 
     def db(self):
@@ -571,7 +577,11 @@ async def test_solving_a_mini_in_a_tabs_hunt_marks_it_in_place_and_then_checks_i
     svc.schedule_minis_side.assert_called_once_with(hunt, 1)
 
 
-async def test_solving_the_parent_moves_its_own_tabs_as_before_and_schedules_its_minis():
+async def test_solving_the_parent_writes_its_own_tabs_and_schedules_its_minis():
+    # Since the solve delay (2026-12-24) the parent's tabs are written where they
+    # are (defer_move=True) and cross 15 minutes later; the minis are scheduled
+    # now (nothing to carry yet) and again after the crossing
+    # (tests/test_solve_move_worker.py::test_after_a_move_the_minis_and_links_follow).
     g = _placement_cog()
     svc = _solve_service(g)
     parent = make_puzzle(id=1, name="Soup Test")
@@ -582,7 +592,7 @@ async def test_solving_the_parent_moves_its_own_tabs_as_before_and_schedules_its
             patch("bot.core.puzzle_service.SheetsJsonDb"):
         gdb.get_minimeta_group.return_value = None
         await svc.solve(None, hunt, parent, "PLUM")
-    g.move_puzzle_to_solved_sheet.assert_awaited_once_with(parent)
+    g.move_puzzle_to_solved_sheet.assert_awaited_once_with(parent, defer_move=True)
     g.mark_solved_in_place.assert_not_awaited()
     svc.schedule_minis_side.assert_called_once_with(hunt, 1)
 
@@ -630,3 +640,50 @@ async def test_unsolving_a_mini_in_a_tabs_hunt_clears_it_in_place():
     g.mark_unsolved_in_place.assert_awaited_once_with(mini)
     g.restore_puzzle_from_solved_sheet.assert_not_awaited()
     svc.schedule_minis_side.assert_called_once_with(hunt, 1)
+
+
+# --- move_tabs_to_side for a move that is retried (the solve delay) ------------
+
+async def test_each_tab_is_handed_to_on_landed_as_it_lands_and_the_move_is_repeatable():
+    cog = _cog()
+    _batches(cog)
+    cog.get_page_name_by_id = AsyncMock(return_value="Notes")
+    seen = []
+
+    async def move(to_solved, page, name, **kw):
+        seen.append(("move", page, kw))
+        return {"912": "922", "511": "911"}[page]
+    cog.move_puzzle_sheet = move
+    extra = _extra("912")
+    mini = _mini(extras=[extra])
+
+    def landed(tab):
+        seen.append(("landed", tab.google_page_id, bool(tab.on_solved_sheet)))
+
+    assert await cog.move_tabs_to_side(mini, True, repeatable=True, on_landed=landed) is True
+
+    assert seen == [
+        ("move", "912", {"undo_copy_on_failure": True}), ("landed", "922", True),
+        ("move", "511", {"undo_copy_on_failure": True}), ("landed", "911", True),
+    ]
+
+
+async def test_a_tab_that_landed_is_reported_before_a_later_one_fails():
+    cog = _cog()
+    _batches(cog)
+    cog.get_page_name_by_id = AsyncMock(return_value="Notes")
+
+    async def move(to_solved, page, name, **kw):
+        if page == "511":
+            raise RuntimeError("quota")
+        return "922"
+    cog.move_puzzle_sheet = move
+    mini = _mini(extras=[_extra("912")])
+    landed = []
+
+    try:
+        await cog.move_tabs_to_side(mini, True, repeatable=True, on_landed=landed.append)
+    except RuntimeError:
+        pass
+
+    assert [t.google_page_id for t in landed] == ["922"]

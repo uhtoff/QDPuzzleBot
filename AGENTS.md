@@ -293,6 +293,180 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   `!rebuild_matching` is the one awaiting caller and therefore has no `with_puzzle_mutex`. Making
   the tab blocks other commands on that puzzle for a few seconds, once per puzzle. It is listed
   among the deliberate lock-order exceptions in the `bot/core/locks.py` docstring.
+- **Ask the puzzle's file, not the hunt's mode** (sheet engine stage 2, 2026-12-24). `hunt.sheet_mode` is
+  only the default for where a NEW sheet goes; a hunt can hold tabs of its own spreadsheet and puzzles with
+  files. How one puzzle's sheet behaves is asked through `bot/core/sheet_location.py`: `in_own_file(hunt,
+  puzzle)` (its tab is in a file that is not the hunt's spreadsheet: it names one, or it has no sheet at all
+  in a hunt whose new puzzles get files), `file_kind(...)` (`hunt` / `solved` / `own` / `group`),
+  `lookup_sheet_mode(kind)` (what the extension is told for that one puzzle) and `new_sheets_get_own_file(hunt)`
+  (the mode's default, for creation only). Do not add a `hunt.sheet_mode == "files"` test outside hunt
+  creation, `set_sheet_mode` and `delete_hunt`. A test that wants "a files-hunt puzzle with no file" gives it
+  no file id AND no tab id; with a tab id it is a tab of the hunt's spreadsheet. `tests/test_mixed_hunt_sheets.py`
+  pins the mixed hunt.
+- **`sheet_files`** (sheet engine stage 1, migration 087): one row per spreadsheet a hunt has, with its
+  kind. Three kinds are DERIVED from existing columns and must not be written by hand: `hunt`
+  (`hunts.google_sheet_id`), `solved` (`hunts.solved_sheet_id`), `own` (a puzzle's own file,
+  `puzzles.google_sheet_id`; minis share their parent's). `SheetFilesDb.sync_hunt` makes the rows match,
+  and `@syncs_sheet_files()` runs it after `create_puzzle`, `delete_puzzle`, `set_sheet_mode`, `reconcile`
+  and `create_hunt_solved_sheet` (`create_hunt` calls `_sync_sheet_files` itself); `sync_all_sheet_files`
+  runs once at start-up. A new service method that makes or removes a spreadsheet takes the decorator.
+  A `group` row (a group's file, from stage 4) is authoritative: the sync never touches one. Nothing reads
+  the table for behaviour until stage 2. The same `tests/conftest.py` guard covers `SheetFilesDb`.
+- **The solve delay** (user, 2026-12-24; sheet engine stage 0, `docs/superpowers/specs/2026-12-24-sheet-engine-design.md`).
+  A solve that would change the sheet's link waits 15 minutes: a puzzle whose tab is in the hunt's spreadsheet,
+  in a hunt with a solved spreadsheet (`_defers_solve_move`). The solve writes the tab where it is
+  (`move_puzzle_to_solved_sheet(..., defer_move=True)`) and records a `sheet_moves` row (migration 086,
+  `SheetMovesDb`); the worker `bot/cogs/sheet_moves.py` ticks once a minute, and under the puzzle's lock calls
+  `apply_due_solve_move`, then `after_solve_move` outside it (roll-ups, feeders' links, minis, board, pin).
+  Unsolve cancels the row. Rows are saved because every push restarts the bot. A file moving to the Solved
+  folder keeps its link and is not delayed. `solve_move_delay_minutes` in `config.json` shortens the wait on
+  the test site. `tests/conftest.py` keeps the service's `SheetMovesDb` off the real database in every test
+  (`make_hunt()` is a hunt that defers); patch `bot.core.puzzle_service.SheetMovesDb` to assert on it.
+- **One spreadsheet often holds several groups** (user, 2026-12-24). Once groups have files, a file shared by
+  two or more groups is the ordinary case, not an edge. Do not name a file by one group in copy or in code,
+  and do not assume every tab in a file belongs to the same group. A shared file is named after all its groups
+  (user, 2026-12-24): two in full ("Sideshow Alley and Big Top's file"); with more, the narrow places (the
+  puzzle drawer) show the first two and a count ("Sideshow Alley, Big Top and 3 more's file") and the file's own
+  panel lists them all.
+- **Moving a tab** (sheet engine stage 3, migrations 088 and 089). `PuzzleService.move_block(hunt, puzzle, to_kind,
+  to_sheet_id)` moves a puzzle's tab with its block (extras, subpuzzles' tabs, and every other tab when leaving
+  a file of its own) to the hunt's spreadsheet, a file of its own, or (stage 4) a group's file. The order is the
+  point: copy every tab (`PuzzlesGsheet.copy_tab`), save the new ids, record, then stub and delete the originals;
+  a copy or a save that fails removes the copies and changes nothing. **Clearing the old place is a job the
+  worker finishes** (user, 2026-12-24): the `stub` row lists the original tabs still to remove (`old_pages`,
+  with `clear_at` for when to try), `_clear_old_place` is the one routine that writes the stub and deletes
+  them, `move_block` runs it and the worker runs it again within a minute if it did not finish (a failure, a
+  restart). The stub goes in before the originals come out, and **a file is deleted only by a row whose
+  `old_pages` is empty**. Do not add a second way to remove originals. The caller holds the puzzle's and its subpuzzles'
+  locks (`puzzles_lock(with_minis_lock_ids(id))`) and runs `after_block_move` after releasing them. Each move
+  writes a done `sheet_moves` row per puzzle (kind `move`; `from_kind` says how the old address is matched) and
+  a pending `stub` row; the worker's `apply_due_stub` removes the stub after an hour (`stub_minutes` in
+  `config.json` shortens it), deleting an old own file whole unless a puzzle names it again (then only the stub
+  tab goes). Moving back inside the hour reuses the old own file, once it is clear, and removes the stub at
+  once. A `sheet_moves` row outlives its puzzle (`puzzle_id` goes NULL, migration 089), so a stub is still
+  removed when its puzzle is deleted; the worker reads a stub row again under the lock before working it. `data.find_moved_sheet` answers an old address with the puzzle's current
+  place (`/api/puzzles/by-sheet?moved=1`, opt-in so older extensions are unchanged), and the `sheet_moved` push
+  (`Notifier.sheet_moved`) makes extension 1.8+ look its open tabs up again and navigate them. Unsolve records
+  an `unsolve` row when it brings a tab back. Reconcile expects a standing stub (`_pending_stub_places`): it is
+  neither a stray file nor an orphan tab. Its callers are the three deliberate moves (below). A solved puzzle
+  moves only when its group is collected (out of a file of its own, into the group's).
+- **A group's file** (sheet engine stage 4, migration 090). A group records its file
+  (`tag_group.google_sheet_id`, written only by `TagGroupJsonDb.set_file`); the file's `sheet_files` row is kind
+  `group`, with the group that formed it and whether it is in the Solved folder. **A group's file is the
+  spreadsheet its target puzzle's tab is in** (`PuzzleService.ensure_group_file`): the target's own file becomes
+  it, link unchanged, or the group joins a group's file its target is already in. One file often holds several
+  groups. **A puzzle in one does not own the file.** `PuzzleData.shared_file` is read at load, and anything that
+  would delete, rename or move a whole file asks `sheet_location.has_own_file(puzzle)`, never
+  `puzzle.google_sheet_id and not puzzle.mini_of` (that test takes a group's file with one puzzle). In a group's
+  file: a solve sends the puzzle's tab, extras and subpuzzles' tabs to the end together, a subpuzzle's solve
+  greens its tab in place (`_solve_in_group_file`); an unsolved block sits before the solved puzzles' tabs
+  (`_group_file_open_index`); the file goes to the Solved folder once EVERY group naming it has a solved target
+  (`_settle_group_file_folder`); a new puzzle made in a group that has a file is a tab there, in every mode;
+  reconcile checks the puzzle's tab and never renames, moves or recreates the file for it; the Drive edit poll
+  marks the file (`SheetFilesDb.mark_edited`), not its puzzles, and does not adopt its tabs as extra sheets.
+  Becoming a group's file re-kinds its recorded old addresses (`SheetMovesDb.rekind_from`), so they are matched
+  on spreadsheet and tab and no stub row can delete the file.
+- **The deliberate moves** (stage 4): `!move_sheet_to <group>`, `!own_file`, `!collect_sheets [group]`, and
+  their dashboard controls (drawer, group menu). Both edges call **`bot/core/sheet_ops.py`**, which TAKES the
+  locks, so call it holding none and put no `with_puzzle_mutex` on a command that uses it: the group's file is
+  made under its target's lock, then each puzzle moves under its own and its subpuzzles', one at a time, and
+  `after_block_move` runs after release. **One tab at a time into a shared spreadsheet** (review 2026-12-25):
+  a move into a group's file or the hunt's own holds `locks.sheet_file_lock(<that spreadsheet>)`, taken BEFORE
+  the puzzle's lock (`_move_one(..., into=)`), because the automatic moves are separate background runs and a
+  few feed tags in quick succession started several at once, landing in each other's blocks. Only `sheet_ops`
+  takes it, never under a puzzle lock; retiring or taking back a group's file holds it too. A move into a
+  group's file reads the group again under the locks (`_into_group`) and is refused (`no_group`) when the
+  group has gone or names another file: a Collect or fold works for minutes on a group it read at the start.
+  A new puzzle's tab made in a group's file (`create_puzzle`) does not take this lock. A deliberate move sets `puzzles.sheet_moved_once`
+  (`PuzzleJsonDb.mark_sheet_moved_once`). Collecting from the dashboard, and the sheet half of a fold, run in the
+  background and post their summary in the hunt's general channel (a group of thirty takes minutes). A fold
+  (`!consolidate_to`, the Fold dialog) carries the folded group's own-file puzzles into the destination's file
+  when it has one, never makes a file, and moves already-placed tabs only when asked. Refusal sentences are
+  `refusals.SHEET_MOVE_REFUSALS`. `tests/conftest.py` keeps `sheet_ops`' stores off the real database.
+- **A mode is a set of defaults; `groups` is the third** (sheet engine stage 5). The modes are
+  `sheet_location.SHEET_MODES`, and what a mode decides is asked there and nowhere else: `mode_uses_folder`,
+  `new_sheets_get_own_file` (files and groups) and `groups_get_files` (groups only). **Do not write
+  `mode == "groups"` anywhere else**: a third branch beside the other two is the thing this design exists to
+  avoid. In a `groups` hunt three things happen by themselves (13 December rules): a group gets its file when it
+  gains its target (`_group_gained_target`, called at each of the four places a target is set; add it to a
+  fifth); a puzzle's **sheet follows its channel** into its target's file, once (`_schedule_sheet_follow`, from
+  the "move" kind of tag and from a first feed tag that moves the channel; an add-only tag, an informs tag, a
+  target puzzle and a puzzle that has moved before do not move); and it returns to a file of its own when its
+  last feed tag is removed (`_schedule_sheet_return`, from `untag_from`) or its group is deleted keeping its
+  puzzles (`sheet_ops.after_group_deleted`, then `retire_group_file`). These moves need the puzzle's and its
+  subpuzzles' locks, which no tagging edge holds, so they are **scheduled** background runs of `sheet_ops` that
+  decide again from the puzzle once the locks are held: never await one under a puzzle lock. A puzzle made in a
+  group's file is marked as moved once. Rule 1's offer (a file of its own for a group that shares one) is
+  `sheet_ops.group_own_file`, asked after `!extract_target_to_category` and by a tick box in the Extract dialog;
+  it is never automatic. Deleting a group with all its puzzles removes its file in one call
+  (`_delete_whole_group_file`). **A group's file is never deleted for good: it goes to Drive's bin**
+  (`GoogleSheets.trash_file`; user, 2026-12-25), from all three places that remove one
+  (`_delete_whole_group_file`, `retire_group_file`, the worker), because the group's notes tab and tabs added by
+  hand are in it. A puzzle's own old file is still deleted (`delete_file`): every tab left with the puzzle. A
+  retired file's `sheet_moves` rows say `from_kind = "retired"` (`sheet_location.FILE_RETIRED`, a row's kind
+  only, never a file's): the worker takes the whole file when the last note's hour is up, a deleted puzzle's
+  row does not take it early, its old addresses are still matched on spreadsheet AND tab
+  (`data.find_moved_sheet` matches only `own` on the spreadsheet alone), and `move_block` never reuses it as a
+  puzzle's own file. Do not re-kind such rows `own`. Two rulings (user, 2026-12-25): **a puzzle stays in a group's file while it
+  still has ANY tag into a group of that file** (`_still_in_a_group_of_its_file`; so losing a feed tag onto
+  another group, or a group's feeders being flipped to informs, moves nothing), and only an untag that removes
+  a feed tag can send a sheet back at all; and **converting a group's target back to a puzzle is deleting the
+  group**: `convert_to_puzzle` schedules the same `after_group_deleted`, and a file with one puzzle left in it
+  is that puzzle's own again (`retire_group_file` returns `own_again`). Another group's target never leaves
+  that group's file by a move, a collect or a fold (`_anchors_its_file`).
+- **Where an ungrouped puzzle lives in a groups hunt** (user, 2026-12-25; migration 091):
+  `hunts.shared_unassigned_sheet`, on by default, written only by `HuntJsonDb.set_shared_unassigned_sheet`
+  (Manage switch, `!update_settings shared_unassigned_sheet on|off`). On: a puzzle with no group's file to go
+  to is a TAB in the hunt's own (Reference) spreadsheet; off: a file of its own. Ask
+  `sheet_location.ungrouped_share_hunt_sheet(hunt)` / `ungrouped_kind(hunt)`, which also check the mode: the
+  column is read only in a groups hunt. A new TARGET always gets a file of its own (it is its group's). A tab
+  promoted to a target has its file formed in the background (`sheet_ops.form_group_file`: the tab moves to a
+  file of its own, which becomes the group's; its link changes once). Rules 8 and 9 send a sheet back to
+  `ungrouped_kind(hunt)` (`return_sheet_to_ungrouped`, scheduled as `sheet_ops.return_to_ungrouped`).
+- **Reconcile places channels in one request per category** (user, 2026-12-25): the whole-hunt reconcile
+  records what needs placing and `_apply_channel_placements` applies one bulk order per category
+  (`category_layout.apply_category_order`). Never a loop of `channel.edit(position=...)`: each one makes
+  discord.py renumber every text channel in the server from a stale cache, and channels land either side of
+  the solved line at random. A fold does the same when everything fits in the destination's one category
+  (`_place_channels_together`, then `_wait_until_in_category` before reading the cache). **Discord changes one
+  channel's parent per request** (400, code 40009; found on the test server 2026-12-25, when a fold of several
+  channels was refused whole), so `apply_category_order` sends one bulk request per INCOMING channel, each with
+  the final positions worked out once before anything moves; do not put two `parent_id`s in one payload. If a
+  request fails the fold raises `discord_error` with the earlier channels already moved; a second try moves
+  the rest. A fold into a split or about-to-split destination still places channels one
+  at a time, but waits for the cache to show each move before the next (`_wait_until_left`).
+- **A promoted tab stays in the file it is in** (user, 2026-12-25): making a puzzle a target never moves its
+  sheet. In a group's file the new group joins that file; a tab of the hunt's spreadsheet stays there and its
+  group has no file (a file of its own is an OFFER: `sheet_ops.group_own_file`, after an extract).
+  **Target puzzles sit together at the far left of their spreadsheet** (`_group_file_target_index`,
+  `_targets_to_the_left` on promotion, and wherever a target's block is placed). On promotion that holds for
+  a tab of the hunt's own spreadsheet too, in every mode (`_hunt_tab_target_to_the_left`); other unsolved puzzles go
+  before the solved ones, as before.
+- **The sheet choice for a new target** (user, 2026-12-25): `create_tag_group(..., sheet_group=)` makes the new
+  target's sheet a tab in that group's spreadsheet (`!mp Name sheet=<group>`, split off by
+  `split_sheet_option`; `sheet_tag_group_id` on `POST /hunts/<uid>/metas`; a select in the new-group dialog).
+  Default: a sheet of its own. **Sharing a sheet says nothing about Discord**: the new group always gets its
+  own category.
+- **A plain group has a file too** (user, 2026-12-25; migration 092): a group with no target gets a new
+  spreadsheet with one tab, a notes tab named after the group, recorded in `sheet_files.notes_page_id`, which
+  stays first (`_make_plain_group_file`, reached through `ensure_group_file`). Made when the group is made in
+  a groups hunt, and on demand by collect or a move anywhere with a Drive folder. Its members have no feed
+  tag, so taking a puzzle out of a group altogether also asks the return question (`untag_from`).
+- **A group's file made only for a move that then fails is taken back** (`undo_group_file`, from
+  `sheet_ops.move_into_group`), unless something else has arrived in it. The worker reads a SOLVE row again
+  under the puzzle's lock, as it does a stub row. Reconcile reports pending `sheet_moves` rows more than ten
+  minutes overdue (`_report_overdue_sheet_moves`); it never acts on them.
+- **The mode can be changed at any time, and nothing moves when it is** (user, 2026-12-24; stage 6).
+  `set_sheet_mode` takes any of the three modes whatever the hunt holds; the old `sheet_mode_locked` refusal is
+  gone. With a puzzle or a group in the hunt it is `_set_mode_in_place`: only the defaults change, nothing is
+  renamed or deleted, and a solved spreadsheet the hunt has keeps taking the hunt spreadsheet's tabs. A hunt
+  that has never had a Drive folder gets one on its first switch away from tabs, and its own two spreadsheets
+  are moved INTO it (a move keeps a link), which keeps true what sharing and `delete_hunt` rely on: **a hunt
+  with a folder has everything in it**. Both go by `hunt.drive_folder_id`, not by the mode. An empty hunt is
+  still tidied (renamed to "<hunt> Reference", folders deleted on the way back). So after a switch a hunt holds
+  both kinds of sheet, which is what stage 2's file questions are for: never decide how an EXISTING sheet
+  behaves from `hunt.sheet_mode`. The dashboard offers the mode as `SheetModeSelect` (create form, team-server
+  setup, Manage); `lib/sheetMode.ts` has the three options.
 - **A puzzle and its minis stay together** (user, 2026-12-20), in a tabs hunt as in a files hunt's one
   file. A mini's tab lives in whichever spreadsheet its parent's tab is in. So in a tabs hunt a mini's solve
   or unsolve is written on its tab where it is (`mark_solved_in_place` / `mark_unsolved_in_place`, chosen
@@ -389,11 +563,16 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   shrinks back). The board's picture is never replaced. Where a piece reaches past the picture's
   edge the editor, the thumbnail and exports draw the board bigger on that side, in the board's
   own flat colour, and nothing about the size is stored: it follows from where the pieces are
-  (`frontend/src/lib/boardExtent.ts`). So a piece's centre may sit up to `PIECE_MARGIN` (4)
-  board sizes outside the picture (`bot/core/markup_shape.py`, kept equal in `boardExtent.ts`),
-  while ink, text and stamps keep `MARGIN` (0.25). In `MarkupCanvas` the grown area is painted
-  outside the layout box on purpose, so growth never moves the view; anything that reads a
-  press for pieces must not use the margin-clamped `toNorm` point.
+  (`frontend/src/lib/boardExtent.ts`). So any mark's coordinates may sit up to `MARK_REACH` (4)
+  board sizes outside the picture (`bot/core/markup_shape.py`, kept equal in `boardExtent.ts`).
+  Only pieces grow the board; ink, text and stamps may go anywhere on it and in its band, and
+  the board stays big enough to keep them in that band (user, 2026-12-23: marks go wherever
+  pieces can). `MARGIN` (0.25) is now only the width of the band. In `MarkupCanvas` the grown
+  area is painted outside the layout box on purpose, so growth never moves the view; `toNorm`
+  holds a point to the board's current limits, so a hit test must use the unclamped point.
+- **A mark-up selection holds any kind of mark** (pieces, ink, text, stamps): Shift+click or a
+  box, moved by one delta (`frontend/src/lib/pieceSelect.ts`, `usePieceEditor`). Only pieces
+  lock; handles and stacking are single-piece.
 - **The master sheet template** (`config.master_spreadsheet`) holds only the REFERENCE tab
   and the spreadsheet's named functions. Every tab the bot makes (puzzle, meta, extra,
   Meta Matching, Evidence) is built in code, and new spreadsheets are Drive copies of the
@@ -405,6 +584,60 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   and an Excel export/import loses them (`restore_master.py` is disaster recovery only).
   Others edit a shared copy; export it with `--id`/`--out`, diff against the record,
   and put a reviewed copy live by pointing `master_spreadsheet` at it.
+
+## Dashboard look: what a colour means
+
+Settled with the user from before/after pictures (2026-12-24). The board is read for hours, so a
+colour on it has to mean something about a puzzle; the chrome has none of its own.
+
+- **Blue: this still needs doing, or this does something.** A puzzle that is not solved has a light
+  blue background, on a board row and on an Arrange card (`tr[data-open]` in `PuzzleTable.css`). A
+  light button with no colour of its own is blue, and so is "Work on this puzzle" (`theme.ts`).
+- **Solved: no background, a grey name, a bold answer.** The same on a row, an Arrange card and a
+  solved group's heading. Not a green background: at full strength that was the loudest thing on
+  the board, and with none at all solved and unsolved looked too alike (user).
+- **People in voice: the row's own stronger, more violet tint** (`--puzzle-voice-wash`). It has to
+  show among the blue rows; the user asked for it to stay.
+- **Status, kind and priority keep their colours** (green solved, yellow working, red stuck; grape
+  target, orange capstone). "Unstarted" and "Medium", where every puzzle starts, are plain grey
+  text (`lib/badgeStyle.ts`).
+- **Capitals:** kind badges (META, CAPSTONE, MINIMETA) keep theirs; status, priority, an
+  answer count ("2 of 2"), "2 groups" on an Arrange card and a dialog's count ("5 links will
+  change") are written as they are said (user, 2026-12-25). No badge's words are ever cut short to fit, and nor is a choice in a
+  closed select: where a label can be long, use `WrapSelect`, whose box is a button that wraps.
+  A dialog's bullet list takes `POINTS` (`GroupFile.tsx`): Mantine's plain `List` runs a long
+  item past the dialog's edge.
+- **Everything else is ink:** links (underlined), filled and subtle buttons, ticks, row icons. A row
+  button that solves, unsolves or deletes shows green or red only when pointed at or focused. Row
+  buttons are never hidden behind hover or a menu: Mark solved is the board's most used action,
+  and a phone has no hover.
+- **The hunt list's cards use the same two colours:** a running hunt is light blue, an old one
+  plain with a grey name. A card shows the board's own solved count (`data.get_hunt_progress`,
+  one grouped query for the visible hunts: the list is re-fetched whenever any board changes,
+  so keep whatever it asks for that cheap) and what comes next (`huntCardWhen`). It does not
+  repeat the server's name, which heads its section, nor say "Archived" under "Old hunts".
+- **Type** is Atkinson Hyperlegible Next, with its Mono for answers, served from
+  `frontend/src/fonts/` (no font host, no npm package).
+- Ink is a Mantine virtual colour over two ramps tuned by index (`theme.ts` says which places
+  Mantine reads). Do not reach for `primaryShade` or `autoContrast` to adjust it: the first moves
+  every colour's shade, the second cannot read a virtual colour.
+
+### The board on a phone
+
+The user's own list (2026-12-24), to get the puzzles higher up a phone screen. Below 768px:
+
+- The search box stays in view; Status, Priority, Type, Hide solved and the sort open from one
+  **Filter and sort** button, which counts what is set (`PuzzleFilterBar`, `filterCount`).
+- No progress bar: "10/21 solved" is text at the end of the clock's line. No voice badge beside the
+  hunt's name (so no link to the hunt's voice channel there; people on a phone join from Discord).
+- The hunt site's login opens from a **Login** button on the links' row (`HuntInfoPanel` `compact`).
+- A group's heading shows its file as an icon, like the heading's other buttons, with no "Group file"
+  words and no edit time (`GroupFileLink` `compact`): with them the name wraps and the code is cut.
+
+And wherever the view tabs give way to the view picker (below Mantine's `md`): **New puzzle** and
+**New group** are one **New** menu beside the picker (`CreateControls` `merged`).
+
+A laptop has none of these. Do not "tidy" them onto it: it has the room, and each costs a click.
 
 ## Hunt sites, teams and page matching: what we deliberately do not guard against
 

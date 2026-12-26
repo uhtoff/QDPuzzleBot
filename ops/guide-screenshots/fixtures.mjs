@@ -309,15 +309,19 @@ export function buildFixtures(now = FIXED_NOW) {
   const hunts = {
     active: [
       { uid: HUNT_UID, name: "Midnight Carnival Hunt", url: hunt.url, archived: false, guild_snowflake: 100000000000000001,
-        guild_name: "Quarantine Decrypters", start_time: iso(huntStart * MIN), solve_time: null },
+        guild_name: "Quarantine Decrypters", team_name: null, start_time: iso(huntStart * MIN), solve_time: null,
+        solved, total, start_timestamp: hunt.start_timestamp, end_timestamp: hunt.end_timestamp },
       { uid: "teapot-trials", name: "Teapot Trials (practice)", url: "https://teapot-trials.example", archived: false, guild_snowflake: 100000000000000001,
-        guild_name: "Quarantine Decrypters", start_time: iso(26 * 60 * MIN), solve_time: null },
+        guild_name: "Quarantine Decrypters", team_name: "Team Kettle", start_time: iso(26 * 60 * MIN), solve_time: null,
+        solved: 3, total: 8, start_timestamp: Math.floor((now - 26 * 60 * MIN) / 1000), end_timestamp: null },
     ],
     archived: [
       { uid: "harbour-lights", name: "Harbour Lights Hunt", url: "https://harbour-lights.example", archived: true, guild_snowflake: 100000000000000001,
-        guild_name: "Quarantine Decrypters", start_time: iso(220 * 24 * 60 * MIN), solve_time: iso(219 * 24 * 60 * MIN) },
+        guild_name: "Quarantine Decrypters", team_name: null, start_time: iso(220 * 24 * 60 * MIN), solve_time: iso(219 * 24 * 60 * MIN),
+        solved: 34, total: 36, start_timestamp: Math.floor((now - 220 * 24 * 60 * MIN) / 1000), end_timestamp: Math.floor((now - 218 * 24 * 60 * MIN) / 1000) },
       { uid: "winter-fair", name: "Winter Puzzle Fair", url: "https://winter-puzzle-fair.example", archived: true, guild_snowflake: 100000000000000001,
-        guild_name: "Quarantine Decrypters", start_time: iso(330 * 24 * 60 * MIN), solve_time: iso(329 * 24 * 60 * MIN) },
+        guild_name: "Quarantine Decrypters", team_name: null, start_time: iso(330 * 24 * 60 * MIN), solve_time: iso(329 * 24 * 60 * MIN),
+        solved: 18, total: 22, start_timestamp: Math.floor((now - 330 * 24 * 60 * MIN) / 1000), end_timestamp: Math.floor((now - 328 * 24 * 60 * MIN) / 1000) },
     ],
   };
 

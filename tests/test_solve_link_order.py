@@ -8,6 +8,13 @@ before the move links to a tab that no longer exists.
 The solved puzzle's OWN roll-up (the group whose target it is) waits for the
 move too (1g): a target puzzle's tab moves like any other, and the roll-up lives
 on that tab, so it must render -- and record its tab -- where the tab now is.
+
+Since the solve delay (2026-12-24) a tabs hunt with a solved spreadsheet -- which
+is what make_hunt() is -- writes the solve on the tab where it is and crosses
+15 minutes later, so the cog call here is the in-place write (defer_move=True)
+and the crossing's own refreshes are pinned in tests/test_solve_move_worker.py.
+The ordering asserted below is unchanged: sheet write, both commits, then every
+roll-up.
 """
 import asyncio
 from types import SimpleNamespace
@@ -36,7 +43,8 @@ def _setup(PuzzleDb, TagGroupDb, groups, *, move_error=None, failing_group_ids=(
 
     gsheet_cog = MagicMock()
 
-    async def move(puzzle):
+    async def move(puzzle, defer_move=False):
+        assert defer_move is True      # the tab is written where it is; it crosses later
         log.append(("move", puzzle.id))
         if move_error is not None:
             raise move_error
@@ -107,7 +115,7 @@ def test_a_failed_refresh_still_moves_and_refreshes_the_rest(PuzzleDb, TagGroupD
 
     assert exc.value.failed_group_ids == [5]
     assert exc.value.failed_puzzle_ids == []
-    gsheet_cog.move_puzzle_to_solved_sheet.assert_awaited_once_with(feeder)
+    gsheet_cog.move_puzzle_to_solved_sheet.assert_awaited_once_with(feeder, defer_move=True)
     assert log == [("move", 1), ("target", 5, 2), ("target", 6, 2)]
     assert PuzzleDb.commit.call_count == 2
 

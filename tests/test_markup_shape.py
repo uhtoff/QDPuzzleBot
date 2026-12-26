@@ -42,7 +42,7 @@ def test_too_many_points_are_rejected_not_truncated():
 
 def test_coordinates_must_be_in_range_and_not_bools():
     with pytest.raises(MarkupRejected):
-        parse_mark({"kind": "pen", "points": [[0.1, 0.2], [1.4, 0.4]]})
+        parse_mark({"kind": "pen", "points": [[0.1, 0.2], [5.4, 0.4]]})
     with pytest.raises(MarkupRejected):
         parse_mark({"kind": "pen", "points": [[True, 0.2], [0.3, 0.4]]})
 
@@ -83,8 +83,10 @@ def test_coordinates_may_sit_in_the_margin_around_the_image():
     assert json.loads(shape)["points"] == [[-0.25, 1.25], [1.25, -0.25]]
 
 
-def test_coordinates_beyond_the_margin_are_refused():
-    for bad in ([-0.26, 0.5], [0.5, 1.26]):
+def test_coordinates_beyond_the_reach_are_refused():
+    """Was the quarter-picture margin until 2026-12-23: ink may now go wherever a board
+    can grow to, so the refusal is at MARK_REACH (4) on each side."""
+    for bad in ([-4.01, 0.5], [0.5, 5.01]):
         with pytest.raises(MarkupRejected):
             parse_mark({"kind": "pen", "points": [[0.5, 0.5], bad]})
 
@@ -230,11 +232,21 @@ def test_a_piece_centre_further_out_than_that_is_refused(point):
 
 
 @pytest.mark.parametrize("kind_payload", [
-    {"kind": "pen", "points": [[0.5, 0.5], [0.5, 1.3]]},
-    {"kind": "text", "points": [[1.3, 0.5]], "size": 0.05, "text": "x"},
-    {"kind": "stamp", "points": [[0.5, -0.3]], "size": 0.05, "symbol": "tick"},
+    {"kind": "pen", "points": [[0.5, 0.5], [0.5, 4.9]]},
+    {"kind": "line", "points": [[-3.9, 0.5], [4.9, -3.9]]},
+    {"kind": "text", "points": [[4.9, -3.9]], "size": 0.05, "text": "x"},
+    {"kind": "stamp", "points": [[0.5, -3.9]], "size": 0.05, "symbol": "tick"},
 ])
-def test_the_wider_range_is_for_pieces_only(kind_payload):
-    """Ink, text and stamps keep the quarter-picture margin."""
+def test_ink_text_and_stamps_may_sit_as_far_out_as_pieces(kind_payload):
+    kind, shape, _ = parse_mark(kind_payload)
+    assert json.loads(shape)["points"] == kind_payload["points"]
+
+
+@pytest.mark.parametrize("kind_payload", [
+    {"kind": "pen", "points": [[0.5, 0.5], [0.5, 5.1]]},
+    {"kind": "text", "points": [[-4.1, 0.5]], "size": 0.05, "text": "x"},
+    {"kind": "stamp", "points": [[5.1, 0.5]], "size": 0.05, "symbol": "tick"},
+])
+def test_and_no_further(kind_payload):
     with pytest.raises(MarkupRejected):
         parse_mark(kind_payload)

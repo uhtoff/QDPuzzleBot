@@ -31,6 +31,9 @@ catch {
 }
 
 const fx = buildFixtures();
+// The carnival is a files hunt: every puzzle is in a file of its own, so the drawer shows where
+// its sheet is and offers the move into a group's file (as frontend/e2e/fakeApi.ts does).
+for (const g of fx.detail.board) for (const p of g.puzzles) p.sheet_file = { kind: "own", file_id: `file-${p.id}`, groups: [] };
 const browser = await chromium.launch(CHROME ? { executablePath: CHROME } : {});
 
 // ---- generated pictures -> PNG ---------------------------------------------
@@ -159,6 +162,8 @@ async function save(page, name, { clip, locator, pad = 16, full = false } = {}) 
   }
   if (clip) opts.clip = clip;
   if (full) opts.fullPage = true;
+  // The dashboard's own fonts load from the built SPA: wait, or a picture catches the fallback face.
+  await page.evaluate(() => document.fonts.ready);
   await page.waitForTimeout(400);
   await page.screenshot(opts);
   try { execFileSync("optipng", ["-o2", "-quiet", file]); } catch { /* optional */ }
@@ -194,7 +199,7 @@ shots["02"] = async () => {
 };
 
 shots["03"] = async () => {
-  const { page, ctx } = await openPage(`/hunts/${HUNT_UID}`, { h: 1440, storage: { [collapseKey]: JSON.stringify({ opened: [], closed: ["13", "14", "0", "-1"] }) } });
+  const { page, ctx } = await openPage(`/hunts/${HUNT_UID}`, { h: 1040, storage: { [collapseKey]: JSON.stringify({ opened: [], closed: ["13", "14", "0", "-1"] }) } });
   await waitBoard(page);
   await save(page, "03-board-by-group.png");
   await ctx.close();
@@ -433,9 +438,7 @@ shots["08"] = async () => {
 shots["15"] = async () => {
   const { page, ctx } = await openPage(`/hunts/${HUNT_UID}`, { w: 390, h: 1500, extension: false, storage: { [collapseKey]: JSON.stringify({ opened: [], closed: ["13", "14"] }) } });
   await waitBoard(page);
-  const sel = await page.getByLabel("View").first().boundingBox();
-  await page.evaluate((y) => window.scrollTo(0, y - 80), sel.y);
-  await page.waitForTimeout(500);
+  // From the top: the phone's own header (Login, New, Filter and sort) is part of the picture.
   await save(page, "15-board-phone.png");
   await ctx.close();
 };
@@ -571,7 +574,7 @@ shots["17"] = async () => {
 shots["16"] = async () => {
   const { page, ctx } = await openPage(`/hunts/${HUNT_UID}`, { h: 900 });
   await waitBoard(page);
-  await page.getByRole("button", { name: "New Group" }).click();
+  await page.getByRole("button", { name: "New group" }).click();
   const dlg = page.getByRole("dialog");
   await dlg.getByLabel("Group name").fill("The Haunted House");
   await dlg.getByLabel("Type").click();

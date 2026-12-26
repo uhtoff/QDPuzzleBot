@@ -83,6 +83,13 @@ _GROUP_LOCKS = defaultdict(asyncio.Lock)
 # reusing it would make adding a scratch sheet block someone creating a puzzle.
 _HUNT_SHEET_LOCKS = defaultdict(asyncio.Lock)
 
+# One asyncio.Lock per SPREADSHEET id, so only one tab at a time moves INTO a
+# shared spreadsheet (a group's file, or the hunt's own). Each move works out
+# where its block goes from the tabs as they are and then copies them in one
+# by one; two at once land in each other's blocks. Keys are Google file ids
+# (strings), a space of their own.
+_SHEET_FILE_LOCKS = defaultdict(asyncio.Lock)
+
 
 @asynccontextmanager
 async def puzzle_lock(puzzle_id):
@@ -268,6 +275,28 @@ async def hunt_sheet_lock(hunt_id):
     both, so there is no lock-ordering cycle to reason about.
     """
     async with _HUNT_SHEET_LOCKS[hunt_id]:
+        yield
+
+
+@asynccontextmanager
+async def sheet_file_lock(spreadsheet_id):
+    """Hold the lock of the spreadsheet a tab is being moved INTO, so the
+    moves into one shared file run one at a time (review 2026-12-25: a groups
+    hunt's automatic moves are separate background runs, and several feed
+    tags made in a few seconds started several at once). A falsy id is a
+    brand-new file nobody else can be moving into: no lock.
+
+    ORDER: this lock FIRST, then the puzzle's (bot/core/sheet_ops.py
+    _move_one). A run waiting its turn for the file therefore holds no puzzle
+    lock, so the puzzle stays free for commands while it queues. Only
+    sheet_ops takes this lock, and never while holding a puzzle lock, so the
+    two registries cannot form a cycle. Retiring or taking back a group's file
+    (the two places that delete one) hold it too, so a file is never deleted
+    under a move into it."""
+    if not spreadsheet_id:
+        yield
+        return
+    async with _SHEET_FILE_LOCKS[spreadsheet_id]:
         yield
 
 

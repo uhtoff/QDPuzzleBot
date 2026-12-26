@@ -20,14 +20,14 @@ import discord
 import pytz
 from googleapiclient.errors import HttpError
 
-from bot.store import SUBPUZZLE_EDGE, PuzzleJsonDb, TagGroupJsonDb, HuntJsonDb, GuildSettingsDb, SheetsJsonDb, RollupsJsonDb, EvidenceJsonDb, TagGroupCategoryDb, HuntCategoryDb, CanvasRegionJsonDb, MultiTeamDb  # noqa: F401  # GuildSettingsDb kept as a tests' patch target
+from bot.store import SUBPUZZLE_EDGE, PuzzleJsonDb, TagGroupJsonDb, HuntJsonDb, GuildSettingsDb, SheetsJsonDb, RollupsJsonDb, EvidenceJsonDb, TagGroupCategoryDb, HuntCategoryDb, CanvasRegionJsonDb, MultiTeamDb, SheetMovesDb, SheetFilesDb  # noqa: F401  # GuildSettingsDb kept as a tests' patch target
 from bot.core.answers import (
     AnswerCountShort, normalize_answer, record_add, record_change, record_edit, record_partial, record_remove,
     record_set_expected, record_solve, record_unsolve, solve_shortfall,
 )
 from bot.core.given import GivenOnMini
 from bot.store.answer_data import AnswerData
-from bot.core import category_layout, drive_sharing, file_tabs, hunt_archive, media_gc, mod_invite, voice
+from bot.core import category_layout, drive_sharing, file_tabs, hunt_archive, media_gc, mod_invite, sheet_location, sheet_moves, sheet_ops, voice
 from bot.core.placements import (
     answer_state, auto_place, effective_placements, eligible_targets, is_multi_answer, place, place_all,
     place_on_join, set_answer_feeds_nothing, set_puzzle_feeds_nothing, unplace, unplace_all,
@@ -220,6 +220,49 @@ def pushes_board(hunt: "str | Callable[[dict[str, Any]], Any]" = "hunt", when=No
         setattr(wrapper, "_pushes_board", True)  # read via getattr by the board-push tests
         return wrapper
 
+    return decorator
+
+
+def _sync_sheet_files(hunt) -> None:
+    """Make sheet_files match *hunt*'s spreadsheets (SheetFilesDb.sync_hunt): the
+    hunt's own, its solved one and each puzzle's own file. Called after anything
+    that makes or removes one. Never raises: the table is derived, the action
+    that triggered this is already applied, and the start-up pass
+    (sync_all_sheet_files) puts a missed sync right."""
+    hunt_id = getattr(hunt, "id", None)
+    if not hunt_id:
+        return
+    try:
+        SheetFilesDb.sync_hunt(hunt_id)
+    except Exception:
+        logger.exception("sheet_files: could not sync hunt %s", hunt_id)
+
+
+def syncs_sheet_files(hunt: str = "hunt"):
+    """Decorator for a PuzzleService coroutine that can make or remove one of a
+    hunt's spreadsheets: afterwards, bring sheet_files back in step
+    (_sync_sheet_files) for the HuntData in the parameter named *hunt*.
+
+    As @pushes_board: it runs when the method returns normally OR raises
+    SheetRefreshError (the change was applied, only a sheet refresh failed), and
+    not after any other exception."""
+    def decorator(fn):
+        sig = inspect.signature(fn)
+        if hunt not in sig.parameters:
+            # It would never sync, silently, with the marker still set.
+            raise TypeError(f"@syncs_sheet_files: {fn.__name__} has no {hunt!r} parameter")
+
+        @functools.wraps(fn)
+        async def wrapper(*args, **kwargs):
+            try:
+                result = await fn(*args, **kwargs)
+            except SheetRefreshError:
+                _sync_sheet_files(sig.bind(*args, **kwargs).arguments.get(hunt))
+                raise
+            _sync_sheet_files(sig.bind(*args, **kwargs).arguments.get(hunt))
+            return result
+        wrapper.__syncs_sheet_files__ = True  # type: ignore[attr-defined]
+        return wrapper
     return decorator
 
 
@@ -596,11 +639,13 @@ class PuzzleService:
         return cog
 
     @staticmethod
-    def _files_hunt_kw(hunt) -> dict:
-        """{"hunt": hunt} for a files-mode hunt, else {}: the solve/unsolve
-        placement dispatch passes the hunt (its Drive folders) to the cog only
-        in files mode, so a tab hunt's cog calls keep their exact shape."""
-        if hunt is not None and getattr(hunt, "sheet_mode", "tabs") == "files":
+    def _own_file_kw(hunt, puzzle) -> dict:
+        """{"hunt": hunt} when *puzzle*'s sheet is in a file of its own (or its
+        parent's), else {}: the solve/unsolve placement dispatch passes the hunt
+        (its Drive folders) to the cog only then, so the cog calls for a tab of
+        the hunt's spreadsheet keep their exact shape. Decided by the puzzle's
+        file, never the hunt's mode (sheet_location.in_own_file)."""
+        if hunt is not None and sheet_location.in_own_file(hunt, puzzle):
             return {"hunt": hunt}
         return {}
 
@@ -702,7 +747,7 @@ class PuzzleService:
         return category_layout._home_category(guild, home_group), home_group
 
     async def _reconcile_channel(self, guild, hunt, puzzle, report, *, apply, hunt_category_ids=(),
-                                 reserved_channel_ids=frozenset()):
+                                 reserved_channel_ids=frozenset(), placements=None):
         """Make the puzzle's Discord channel match the DB. Returns the list of
         actions taken/needed. Resolution order: keep+fix existing > relink named >
         create. Welcome is reposted ONLY when a brand-new channel is created.
@@ -712,7 +757,23 @@ class PuzzleService:
         hunt (or a different puzzle) in the same guild can't be hijacked.
         ``reserved_channel_ids`` (channels already in use: other puzzles', the
         hunt's general channel, group chat channels) are never relinked, and a
-        recreate never lands on one of them by name — it takes a ``-N`` name."""
+        recreate never lands on one of them by name — it takes a ``-N`` name.
+
+        ``placements`` (a dict, from a whole-hunt reconcile): a channel that
+        has to be put in its category, or on the other side of the solved
+        line, is NOT moved here. It is recorded as {category id: (category,
+        [(channel, solved)])} and the caller places each category's channels
+        in one request (_apply_channel_placements). A loop of single moves
+        scatters them: see category_layout.apply_category_order."""
+        async def place(channel) -> bool:
+            if category is None:
+                return False
+            if placements is not None:
+                placements.setdefault(category.id, (category, []))[1].append(
+                    (channel, bool(puzzle.solved)))
+                return True
+            return await self._place_channel_in_category(category, channel, bool(puzzle.solved))
+
         # Mini-puzzles live as threads inside their minimeta's channel (see
         # create_mini) and carry no tag but the hidden `subpuzzle` one. Reconcile has no
         # thread-creation path, so a mini here would be wrongly promoted to a
@@ -738,8 +799,7 @@ class PuzzleService:
                     detail = "-> below the solved line" if puzzle.solved else "-> above the solved line"
                 if kind is not None:
                     actions.append(ReconcileAction(kind, puzzle.name, detail))
-                    if apply and not await self._place_channel_in_category(
-                            category, live, bool(puzzle.solved)):
+                    if apply and not await place(live):
                         raise RuntimeError(f"could not place channel {live.id}")
             if live.name != want_name:
                 actions.append(ReconcileAction("channel_rename", puzzle.name,
@@ -764,8 +824,7 @@ class PuzzleService:
                 if category is not None and (
                         getattr(existing, "category", None) is not category
                         or self._wrong_side_of_solve_divider(category, existing, puzzle.solved)):
-                    if not await self._place_channel_in_category(
-                            category, existing, bool(puzzle.solved)):
+                    if not await place(existing):
                         raise RuntimeError(f"could not place channel {existing.id}")
                 puzzle.channel_id = existing.id
                 puzzle.channel_name = existing.name
@@ -784,9 +843,12 @@ class PuzzleService:
                 guild=guild, category=category, channel_name=want_name, channel_type="text",
             )
             if created and category is not None:
-                divider = solve_divider_position(category)
-                if divider is not False:
-                    await text_channel.edit(position=divider)
+                if placements is not None:
+                    await place(text_channel)
+                else:
+                    divider = solve_divider_position(category)
+                    if divider is not False:
+                        await text_channel.edit(position=divider)
             puzzle.channel_id = text_channel.id
             puzzle.channel_name = text_channel.name
             puzzle.channel_mention = text_channel.mention
@@ -796,6 +858,81 @@ class PuzzleService:
                     guild, hunt, tag_group=home_group, puzzle=puzzle, channel=text_channel,
                 )
         return actions
+
+    @staticmethod
+    async def _apply_channel_placements(guild, placements, report) -> None:
+        """Put the channels a reconcile found out of place into their
+        categories: ONE bulk update per category, computed once from the
+        channels as they are before anything moves. Unsolved ones go just
+        above the solved line, solved ones to the end; a category with no line
+        takes them all at the end. Everything else in the category keeps its
+        order.
+
+        Not a loop of channel.edit(position=...): each of those makes
+        discord.py renumber every text channel in the server from its cache,
+        which has not caught up with the move before, so with several channels
+        to place they landed on either side of the line at random (user,
+        2026-12-25; the same fault tidy_category had on 2026-11-23). One
+        category failing is recorded and the rest are still placed."""
+        for category, items in (placements or {}).values():
+            try:
+                await PuzzleService._place_channels_together(
+                    guild, category, items, reason="reconcile")
+            except Exception as error:  # noqa: BLE001
+                logger.exception("reconcile: could not place the channels of category %s",
+                                 getattr(category, "id", "?"))
+                report.add_failure(
+                    f"channels of {getattr(category, 'name', None) or 'a category'}", error)
+
+    @staticmethod
+    async def _place_channels_together(guild, category, items, *, reason) -> None:
+        """Put *items* ([(channel, solved)]) into *category* in ONE bulk update
+        (category_layout.apply_category_order): unsolved ones just above the
+        solved line, solved ones at the end, all at the end when there is no
+        line; every other channel of the category keeps its order. Computed
+        once, from the channels as they are before anything moves. Raises when
+        a request fails; the channels of the requests before it have moved."""
+        if not items:
+            return
+        async with category_layout.layout_lock:
+            placed = {ch.id for ch, _ in items}
+            staying = sorted((ch for ch in category.text_channels if ch.id not in placed),
+                             key=category_layout._sibling_order)
+            unsolved = [ch for ch, solved in items if not solved]
+            solved = [ch for ch, solved in items if solved]
+            line = next((i for i, ch in enumerate(staying) if ch.name == SOLVE_DIVIDER), None)
+            if line is None:
+                ordered = staying + unsolved + solved
+            else:
+                ordered = staying[:line] + unsolved + staying[line:] + solved
+            await category_layout.apply_category_order(guild, category, ordered, reason=reason)
+
+    # How long to wait for channels just moved by a bulk update to show in the
+    # guild cache under their new category (the CHANNEL_UPDATE events normally
+    # arrive within milliseconds).
+    _MOVE_WAIT_TRIES = 30
+    _MOVE_WAIT_DELAY = 0.1
+
+    @classmethod
+    async def _wait_until_in_category(cls, category, channels) -> None:
+        """Wait, briefly, until the cache shows every one of *channels* in
+        *category*. Returns either way: the caller then reads the cache, and
+        treats a channel it still shows elsewhere as not moved."""
+        for _ in range(cls._MOVE_WAIT_TRIES):
+            if all(getattr(ch, "category_id", None) == category.id for ch in channels):
+                return
+            await asyncio.sleep(cls._MOVE_WAIT_DELAY)
+
+    @classmethod
+    async def _wait_until_left(cls, channel, category_id) -> None:
+        """Wait, briefly, until the cache shows *channel* out of the category
+        it was in (*category_id*). Returns either way."""
+        if category_id is None:
+            return
+        for _ in range(cls._MOVE_WAIT_TRIES):
+            if getattr(channel, "category_id", None) != category_id:
+                return
+            await asyncio.sleep(cls._MOVE_WAIT_DELAY)
 
     @staticmethod
     def _wrong_side_of_solve_divider(category, channel, solved):
@@ -864,12 +1001,16 @@ class PuzzleService:
                 existing = PuzzleJsonDb.get_all_from_hunt(hunt.id)
                 minimeta = next((p for p in existing if puzzle.mini_of
                                  and p.id == puzzle.mini_of), None)
-                if hunt.sheet_mode == "files" and minimeta is not None:
+                if minimeta is not None and sheet_location.in_own_file(hunt, minimeta):
                     # A mini's tab in its minimeta's file: the creation rule.
                     insert_idx = await gsheet_cog.mini_insert_index(
                         minimeta, [p for p in existing if p.id != puzzle.id
                                    and p.mini_of == minimeta.id])
-                elif hunt.sheet_mode == "files" and puzzle.google_sheet_id:
+                elif sheet_location.in_group_file(puzzle):
+                    # A group's file: before the solved puzzles' tabs (None: the end).
+                    insert_idx = await self._group_file_open_index(
+                        gsheet_cog, hunt, puzzle.google_sheet_id)
+                elif puzzle.google_sheet_id:
                     insert_idx = 0   # its own file: the puzzle's tab comes first
                 else:
                     insert_idx = await gsheet_cog.compute_insert_index(
@@ -889,7 +1030,7 @@ class PuzzleService:
             return hunt.solved_folder_id
         return hunt.drive_folder_id
 
-    async def _files_snapshot(self, hunt, puzzles, report):
+    async def _folder_snapshot(self, hunt, puzzles, report):
         """Files mode's one pass of reads for reconcile(): each of the hunt's two
         folders listed once (an empty folder id is never listed -- Drive would
         read it as the service account's root), then one read of each
@@ -924,7 +1065,21 @@ class PuzzleService:
             return None
 
         known = {p.google_sheet_id for p in puzzles if p.google_sheet_id}
-        known.update({hunt.google_sheet_id, hunt.solved_folder_id})
+        # The solved spreadsheet too: a tabs hunt switched to files keeps it,
+        # inside the hunt's folder.
+        known.update({hunt.google_sheet_id, hunt.solved_folder_id,
+                      getattr(hunt, "solved_sheet_id", None)})
+        # A group's file is the hunt's even while no puzzle's row names it.
+        try:
+            known.update(r["spreadsheet_id"] for r in SheetFilesDb.group_files(hunt.id) or [])
+        except Exception:  # noqa: BLE001
+            logger.exception("reconcile: could not read the hunt's group files")
+        # A file a puzzle moved out of inside the last hour holds its stub until
+        # the worker deletes it (sheet engine stage 3): expected, not stray.
+        try:
+            known.update(self._pending_stub_places(hunt)[0])
+        except Exception:  # noqa: BLE001
+            logger.exception("reconcile: could not read the hunt's pending stubs")
         for file_id, (name, _folder) in found.items():
             if file_id not in known:
                 report.add_stray_file(file_id, name)
@@ -933,7 +1088,9 @@ class PuzzleService:
         elsewhere = {}   # {puzzle id: Drive metadata} -- alive, in neither folder
         unknown = set()  # lookup failed: no action on these, never a create
         for p in puzzles:
-            if p.mini_of or p.google_sheet_id in found:
+            # A puzzle in a group's file has no file of its own to look up:
+            # _reconcile_group_file checks the file once, for all of them.
+            if p.mini_of or p.google_sheet_id in found or sheet_location.in_group_file(p):
                 continue
             if not p.google_sheet_id:
                 missing.add(p.id)
@@ -970,7 +1127,7 @@ class PuzzleService:
         return {"found": found, "present": present, "missing": missing,
                 "elsewhere": elsewhere, "unknown": unknown}
 
-    async def _reconcile_puzzle_file(self, hunt, puzzle, puzzles, check, *, apply):
+    async def _reconcile_own_file(self, hunt, puzzle, puzzles, check, *, apply):
         """Files mode, one puzzle (the dispatch point for reconcile's file
         checks). A puzzle with its own file: no file id or one in neither
         folder -> file_create (apply: a new file in the folder for its solved
@@ -1053,6 +1210,91 @@ class PuzzleService:
                                                       present_ids=present))
         return actions
 
+    async def _reconcile_group_file(self, hunt, puzzle, group_tabs, report, *, apply):
+        """One puzzle whose tab is in a group's file. The file is not the
+        puzzle's: it is never renamed after it, moved for it or made again for
+        it. Only the puzzle's tab is checked, against ONE read of the file kept
+        in *group_tabs* for every puzzle in it. A file that cannot be read is
+        reported once, and nothing is done for its puzzles."""
+        gsheet_cog = self._gsheet_cog(hunt)
+        if gsheet_cog is None:
+            return []
+        file_id = puzzle.google_sheet_id
+        if file_id not in group_tabs:
+            try:
+                sheets = (await gsheet_cog.sheet_list(file_id))["sheets"]
+                group_tabs[file_id] = frozenset(str(s["properties"]["sheetId"]) for s in sheets)
+            except Exception as error:  # noqa: BLE001
+                logger.exception("reconcile: could not read group file %s", file_id)
+                report.add_failure(f"group file ({file_id})", error)
+                group_tabs[file_id] = None
+        if group_tabs[file_id] is None:
+            return []
+        return await self._reconcile_tabs(hunt, puzzle, apply=apply,
+                                          present_ids={file_id: group_tabs[file_id]})
+
+    # A move the worker should have made this long ago is worth a line in the
+    # report (it ticks once a minute, and a failed try waits at least five).
+    _OVERDUE_AFTER = datetime.timedelta(minutes=10)
+
+    @classmethod
+    def _report_overdue_sheet_moves(cls, hunt, puzzles, report, now=None) -> None:
+        """Anything in sheet_moves that should have happened and has not: a
+        solved tab still waiting to cross to the solved spreadsheet, a "Moved"
+        note or old tabs still to be removed. Reported, never acted on: the
+        worker keeps trying by itself, and a row it has given up on is no
+        longer pending. Never raises."""
+        try:
+            now = now or datetime.datetime.now(tz=pytz.UTC)
+            rows = SheetMovesDb.overdue_in_hunt(hunt.id, now - cls._OVERDUE_AFTER) or []
+            names = {p.id: p.name for p in puzzles}
+            what = {sheet_moves.SOLVE: "its solved tab has not moved to the solved spreadsheet",
+                    sheet_moves.STUB: "its old place has not been cleared"}
+            for row in rows:
+                tries = int(row.get("attempts") or 0)
+                report.add_failure(
+                    f"sheet move ({names.get(row.get('puzzle_id'), 'a deleted puzzle')})",
+                    f"{what.get(row.get('kind'), 'a sheet move is overdue')}"
+                    f" ({tries} failed {'try' if tries == 1 else 'tries'}); "
+                    f"the bot keeps trying")
+        except Exception:  # noqa: BLE001
+            logger.exception("reconcile: could not read overdue sheet moves")
+
+    async def _reconcile_group_file_folders(self, hunt, files_check, report, *, apply) -> None:
+        """Each group's file is in the folder sheet_files says it is in (the
+        Solved folder once every group in it has a solved target). Only a file
+        seen in the OTHER of the hunt's two folders is moved; one in neither
+        listing is left alone."""
+        if not files_check:
+            return
+        gsheet_cog = self._gsheet_cog(hunt)
+        if gsheet_cog is None or not (hunt.drive_folder_id and hunt.solved_folder_id):
+            return
+        try:
+            rows = SheetFilesDb.group_files(hunt.id) or []
+        except Exception:  # noqa: BLE001
+            logger.exception("reconcile: could not read the hunt's group files")
+            return
+        for row in rows:
+            entry = files_check["found"].get(row["spreadsheet_id"])
+            if entry is None:
+                continue
+            name, folder = entry
+            want = hunt.solved_folder_id if row["in_solved_folder"] else hunt.drive_folder_id
+            if folder == want:
+                continue
+            try:
+                report.actions.append(ReconcileAction(
+                    "file_move", name or row["spreadsheet_id"],
+                    "a group's file, in the wrong folder"))
+                if apply:
+                    await gsheet_cog.move_file(row["spreadsheet_id"], want, folder)
+            except Exception as error:  # noqa: BLE001
+                logger.exception("reconcile: could not move group file %s",
+                                 row["spreadsheet_id"])
+                report.add_failure(f"group file ({name})", error)
+
+    @syncs_sheet_files()
     async def reconcile(self, guild, hunt, *, apply):
         """Make Discord + Sheets match the DB for an entire hunt. Returns a
         ReconcileReport. Never deletes — orphans are only collected. Each puzzle is
@@ -1065,12 +1307,18 @@ class PuzzleService:
         hunt_category_ids = self._hunt_category_ids(hunt, rounds)
         reserved_channel_ids = self._reserved_channel_ids(guild, hunt, puzzles, rounds)
 
-        files = getattr(hunt, "sheet_mode", "tabs") == "files"
+        # Each puzzle is checked by where its sheet is, not by the hunt's mode:
+        # a file of its own against the hunt's Drive folders, a tab of the
+        # hunt's spreadsheet against that spreadsheet's tabs. A hunt can hold
+        # both. The folders are listed whenever anything could be in them (the
+        # mode gives new puzzles files, or some puzzle has one), the tabs
+        # whenever some puzzle is a tab.
+        filed = {p.id for p in puzzles if sheet_location.in_own_file(hunt, p)}
         files_check = None
         present_ids = None
-        if files:
-            files_check = await self._files_snapshot(hunt, puzzles, report)
-        else:
+        if filed or sheet_location.new_sheets_get_own_file(hunt):
+            files_check = await self._folder_snapshot(hunt, puzzles, report)
+        if len(filed) < len(puzzles) or not sheet_location.new_sheets_get_own_file(hunt):
             try:
                 present_ids = await self._fetch_present_tab_ids(hunt)
             except Exception:  # noqa: BLE001
@@ -1081,16 +1329,24 @@ class PuzzleService:
                     "per-puzzle tab lookups")
                 present_ids = None
 
+        group_tabs: dict = {}    # {group file id: its tab ids, or None when unreadable}
+        # Channels to put in place, by category: placed together after the
+        # loop, one request per category (_apply_channel_placements).
+        placements: "dict | None" = {} if apply else None
         for puzzle in puzzles:
             try:
                 for action in await self._reconcile_channel(
                         guild, hunt, puzzle, report, apply=apply,
                         hunt_category_ids=hunt_category_ids,
-                        reserved_channel_ids=reserved_channel_ids):
+                        reserved_channel_ids=reserved_channel_ids,
+                        placements=placements):
                     report.actions.append(action)
-                if files:
+                if sheet_location.in_group_file(puzzle):
+                    report.actions.extend(await self._reconcile_group_file(
+                        hunt, puzzle, group_tabs, report, apply=apply))
+                elif puzzle.id in filed:
                     if files_check is not None:
-                        report.actions.extend(await self._reconcile_puzzle_file(
+                        report.actions.extend(await self._reconcile_own_file(
                             hunt, puzzle, puzzles, files_check, apply=apply))
                 else:
                     for action in await self._reconcile_tabs(
@@ -1100,7 +1356,17 @@ class PuzzleService:
                 logger.exception("reconcile: failed for puzzle %s", puzzle.name)
                 report.add_failure(puzzle.name, error)
 
+        await self._apply_channel_placements(guild, placements, report)
+        await self._reconcile_group_file_folders(hunt, files_check, report, apply=apply)
+        self._report_overdue_sheet_moves(hunt, puzzles, report)
+
+        channel_ids = {p.channel_id for p in puzzles if p.channel_id}
         for tag_group in rounds:
+            # A group promoted in place (!convert_to_meta keeping its category)
+            # holds its target's CHANNEL id here, by design: not a category,
+            # and not broken.
+            if tag_group.category_id in channel_ids:
+                continue
             if tag_group.category_id and discord.utils.get(
                     guild.categories, id=tag_group.category_id) is None:
                 report.add("round_category_broken",
@@ -1249,6 +1515,13 @@ class PuzzleService:
         for sheet in loose:
             if sheet.google_page_id:
                 valid.add(str(sheet.google_page_id))
+        # A stub left by a move in the last hour is the worker's to remove. As
+        # with the loose sheets: if they cannot be read, scan nothing.
+        try:
+            valid.update(self._pending_stub_places(hunt)[1])
+        except Exception:  # noqa: BLE001
+            logger.exception("reconcile: could not read pending stubs for orphan scan")
+            return
         # Bot-managed structural tabs tracked on the hunt are never orphans.
         for page_id in (getattr(hunt, "unassigned_sheet_page_id", None),
                         getattr(hunt, "matching_sheet_page_id", None),
@@ -1570,8 +1843,12 @@ class PuzzleService:
             # group (written by create_mini / _rehome_minis, never here).
             raise RuntimeError("mini_no_tags")
         fed_before = self._feeds_target_ids(puzzle)
-        first_meta = (move_channel and guild is not None and edge == "feeds"
+        # A feeds tag that gives the puzzle its FIRST target, from a caller for
+        # whom that moves the channel. The sheet follows it (groups hunt),
+        # whether or not Discord can be reached for the channel itself.
+        first_feed = (move_channel and edge == "feeds"
                       and (group.target_puzzle_id or 0) > 0 and not self._eligible(puzzle))
+        first_meta = first_feed and guild is not None
         PuzzleJsonDb.tag_puzzle_with_edge(puzzle.id, group.id, edge)
         # Pooled exclusivity: 'none' and contributing edges can't coexist.
         if edge in ("feeds", "informs"):
@@ -1604,6 +1881,8 @@ class PuzzleService:
         PuzzleJsonDb.commit(puzzle)
         if first_meta:
             await self._move_channel_to_first_meta(guild, puzzle, group)
+        if first_feed:
+            self._schedule_sheet_follow(puzzle, group)
         hunt = HuntJsonDb.get_by_attr(id=puzzle.hunt_id)
         failed = await self.refresh_targets(hunt, [group])
         if refresh_headers:
@@ -1738,6 +2017,9 @@ class PuzzleService:
 
         await self.tag_with_edge(puzzle, group, edge, refresh_headers=False, guild=glyph_guild,
                                  every_answer=edge == "feeds")
+        if edge == "feeds":
+            # The "move" kind of tag: the sheet follows the channel (groups hunt).
+            self._schedule_sheet_follow(puzzle, group)
 
     @pushes_board(hunt=lambda a: HuntJsonDb.get_by_attr(id=a["puzzle"].hunt_id), matching=True)
     async def untag_from(self, puzzle, group, edge=None, *, refresh_headers=True, guild=None,
@@ -1765,6 +2047,12 @@ class PuzzleService:
         ):
             raise ValueError("cannot remove the last tag from a metapuzzle")
         fed_before = self._feeds_target_ids(puzzle)
+        # Does this untag take a FEED tag away? Only that can send a sheet back.
+        # Or take it out of the group altogether (a plain group's members
+        # have no feed tag to lose)? Either way the rule itself is decided
+        # from what is left (_schedule_sheet_return): it stays while it still
+        # feeds something or still has a tag into a group of its file.
+        lost_feed = edge is None or (edge == "feeds" and puzzle.has_edge(group.id, "feeds"))
         if edge == "feeds" or (edge is None and puzzle.has_edge(group.id, "feeds")):
             unplace_all(puzzle, group.id)
         if edge is None:
@@ -1784,8 +2072,335 @@ class PuzzleService:
             await self._refresh_host_target_glyphs(guild, hunt, [group.id])
             if rehome:
                 await self._move_out_of_dropped_groups(guild, hunt, puzzle, [group])
+        # Its last feed tag gone: the sheet goes back to a file of its own
+        # (groups hunt, rule 9). Decided again under the locks. Never for an
+        # untag that removed no feed tag: a puzzle that only informs a group
+        # must not lose its place because some other tag was tidied away.
+        if lost_feed:
+            self._schedule_sheet_return(hunt, puzzle)
         if failed:
             raise SheetRefreshError(failed_group_ids=failed)
+
+    # -- The `groups` defaults (sheet engine stage 5) ---------------------------
+    #
+    # Three things happen by themselves in a `groups` hunt and in no other
+    # (sheet_location.groups_get_files): a group gets a file when it gains its
+    # target; a puzzle's sheet follows its channel into its target's file,
+    # once; and it goes back to a file of its own when its last feed tag goes
+    # or its group is deleted. The moves need the puzzle's lock AND its
+    # subpuzzles', which no tagging edge holds, so they are SCHEDULED
+    # (bot/core/sheet_ops.py takes the locks) and decide again from the puzzle
+    # as it is then. Never await one under a puzzle lock.
+
+    async def _group_gained_target(self, hunt, tag_group) -> None:
+        """13 December rule 1, for a groups hunt: a group's file is chosen when
+        the group is formed. The target's own file becomes it ("its own
+        thing"), or the group joins the file its target's tab is already in
+        (promoted in place). Nobody is asked: the file follows where the
+        target is. The caller holds the target's lock. Never raises."""
+        try:
+            if sheet_location.groups_get_files(hunt):
+                # A target that is a tab of the hunt's spreadsheet (an
+                # ungrouped puzzle promoted, in a hunt that keeps those
+                # together) STAYS there (user, 2026-12-25): its group then has
+                # no file, and its new puzzles go where ungrouped ones do,
+                # beside it. A file of its own is an offer someone accepts
+                # (sheet_ops.group_own_file).
+                await self.ensure_group_file(hunt, tag_group)
+        except Exception:
+            logger.exception("could not give group %s its file", getattr(tag_group, "id", "?"))
+        # In every mode: wherever the new target's tab is, it goes to sit with
+        # the other targets at the far left of its spreadsheet.
+        await self._targets_to_the_left(hunt, tag_group)
+
+    async def _hunt_tab_target_to_the_left(self, gsheet_cog, hunt, target) -> None:
+        """The same for a target whose tab is in the HUNT's spreadsheet (a tabs
+        hunt, or the Reference spreadsheet where ungrouped puzzles share it):
+        a NEW target's tab is made after the last unsolved target's
+        (compute_insert_index), and a puzzle promoted where it was now goes
+        there too. Only leftwards, and not a tab on the solved spreadsheet."""
+        if target.on_solved_sheet:
+            return
+        spreadsheet = gsheet_cog.spreadsheet_of(target)
+        others = [p for p in PuzzleJsonDb.get_all_from_hunt(hunt.id) if p.id != target.id]
+        index = await gsheet_cog.compute_insert_index(True, others, spreadsheet_id=spreadsheet)
+        # By the tab's id, not its title (a title can be shared or changed).
+        here = next((sheet["properties"]["index"]
+                     for sheet in (await gsheet_cog.sheet_list(spreadsheet))["sheets"]
+                     if str(sheet["properties"]["sheetId"]) == str(target.google_page_id)), None)
+        if here is None or here <= index:
+            return
+        block = [str(target.google_page_id),
+                 *[str(s.google_page_id) for s in target.additional_sheets or []
+                   if s.google_page_id and not s.on_solved_sheet],
+                 *self._block_followers(target)]
+        await gsheet_cog.move_tabs_to_index(spreadsheet, block, index)
+
+    async def _group_formed_without_target(self, hunt, tag_group) -> None:
+        """A plain group has been made: in a groups hunt it gets a spreadsheet
+        of its own at once (_make_plain_group_file), so its puzzles are tabs
+        there from the first. Never raises."""
+        if not sheet_location.groups_get_files(hunt):
+            return
+        try:
+            result = await self.ensure_group_file(hunt, tag_group)
+            if not result["ok"]:
+                logger.warning("group %s was made without a file (%s)",
+                               getattr(tag_group, "id", "?"), result["reason"])
+        except Exception:
+            logger.exception("could not give group %s its file", getattr(tag_group, "id", "?"))
+
+    async def _targets_to_the_left(self, hunt, tag_group) -> None:
+        """In a file that holds several groups, the target puzzles' tabs stay
+        together at the far left (user, 2026-12-25), as targets do in a tabs
+        hunt. *tag_group* has just gained its target: if that tab is among the
+        other puzzles of the group's file, it moves, with its block, to just
+        after the last target's. A target already on the left (the one whose
+        own file this was) is not touched. Its link does not change. Never
+        raises."""
+        try:
+            target = (PuzzleJsonDb.get_by_attr(id=tag_group.target_puzzle_id)
+                      if tag_group.target_puzzle_id else None)
+            gsheet_cog = self._gsheet_cog(hunt)
+            if (target is None or gsheet_cog is None or target.solved
+                    or target.mini_of is not None or not target.google_page_id):
+                return
+            if not target.google_sheet_id:
+                await self._hunt_tab_target_to_the_left(gsheet_cog, hunt, target)
+                return
+            if not sheet_location.in_group_file(target):
+                return                      # a file of its own: nothing to sit beside
+            positions: dict = {}
+            index = await self._group_file_target_index(
+                gsheet_cog, hunt, target.google_sheet_id, exclude_id=target.id,
+                positions=positions)
+            here = positions.get(str(target.google_page_id))
+            if here is None or here <= index:
+                return                      # already at (or left of) its place
+            block = [str(target.google_page_id),
+                     *[str(s.google_page_id) for s in target.additional_sheets or []
+                       if s.google_page_id],
+                     *self._block_followers(target)]
+            await gsheet_cog.move_tabs_to_index(target.google_sheet_id, block, index)
+        except Exception:
+            logger.exception("could not move the target of group %s to the left of its file",
+                             getattr(tag_group, "id", "?"))
+
+    def _spawn_sheet_task(self, coro, what) -> None:
+        """Run a sheet_ops coroutine in the background; never raises. Without a
+        running event loop (a plain unit test) nothing is started."""
+        try:
+            task = asyncio.get_running_loop().create_task(coro)
+        except RuntimeError:
+            coro.close()
+            return
+        except Exception:
+            coro.close()
+            logger.exception("could not schedule %s", what)
+            return
+        self._given_matching_tasks.add(task)
+        task.add_done_callback(self._given_matching_tasks.discard)
+
+    def _schedule_sheet_follow(self, puzzle, group) -> None:
+        """13 December rule 3: *puzzle*'s channel has just followed a feeds tag
+        into *group*'s category, so in a groups hunt its sheet follows it into
+        the group's file, automatically and ONCE. Not a target puzzle (rule
+        4), a subpuzzle, a puzzle already in a group's file, or one that has
+        moved before. Never awaits, never raises."""
+        try:
+            if (puzzle.is_target or puzzle.mini_of is not None
+                    or getattr(puzzle, "sheet_moved_once", False) is True
+                    or sheet_location.in_group_file(puzzle)
+                    or not (group.target_puzzle_id or 0)):
+                return
+            hunt = HuntJsonDb.get_by_attr(id=puzzle.hunt_id)
+            if not sheet_location.groups_get_files(hunt):
+                return
+            self._spawn_sheet_task(
+                sheet_ops.follow_channel(self, hunt, puzzle.id, group.id),
+                f"the sheet of puzzle {puzzle.id} following its channel")
+        except Exception:
+            logger.exception("could not schedule the sheet of puzzle %s to follow its "
+                             "channel", getattr(puzzle, "id", "?"))
+
+    def _schedule_sheet_return(self, hunt, puzzle) -> None:
+        """13 December rule 9: *puzzle* has lost a tag. In a groups hunt, if it
+        now feeds nothing and its tab is in a group's file, its sheet goes back
+        to a file of its own. Never awaits, never raises."""
+        try:
+            if (not sheet_location.groups_get_files(hunt)
+                    or not sheet_location.in_group_file(puzzle)
+                    or puzzle.is_target or puzzle.mini_of is not None
+                    or self._has_feed_tag(puzzle)
+                    or self._still_in_a_group_of_its_file(hunt, puzzle)):
+                return
+            self._spawn_sheet_task(
+                sheet_ops.return_to_ungrouped(self, hunt, puzzle.id),
+                f"the sheet of puzzle {puzzle.id} returning to its own file")
+        except Exception:
+            logger.exception("could not schedule the sheet of puzzle %s to return to a "
+                             "file of its own", getattr(puzzle, "id", "?"))
+
+    @staticmethod
+    def _has_feed_tag(puzzle) -> bool:
+        return any(puzzle.has_edge(gid, "feeds") for gid in list(puzzle.tags or []))
+
+    @staticmethod
+    def _still_in_a_group_of_its_file(hunt, puzzle) -> bool:
+        """Is *puzzle* still tagged, with ANY tag, into a group whose file is
+        the one its tab is in? Then its sheet stays there (user, 2026-12-25):
+        a puzzle that informs Plum, in Plum's file, keeps its place when the
+        feed tag it had onto another group is removed. As its channel does."""
+        tags = set(puzzle.tags or [])
+        return any(g.id in tags
+                   for g in TagGroupJsonDb.groups_of_file(hunt.id, puzzle.google_sheet_id))
+
+    async def follow_first_feed(self, hunt, puzzle, group, *, now=None) -> dict:
+        """The automatic move of rule 3, decided from *puzzle* as it is now
+        (the caller holds its lock and its subpuzzles'): into *group*'s file,
+        unless it has moved before, is already in a group's file, is a target,
+        or no longer feeds *group* ("not_needed"). Returns move_block's result."""
+        if (not sheet_location.groups_get_files(hunt) or puzzle.is_target
+                or puzzle.sheet_moved_once or sheet_location.in_group_file(puzzle)
+                or not puzzle.has_edge(group.id, "feeds")):
+            return {"ok": False, "reason": "not_needed"}
+        return await self.move_sheet_into_group(hunt, puzzle, group, now=now)
+
+    async def return_sheet_to_ungrouped(self, hunt, puzzle, *, now=None) -> dict:
+        """The automatic move of rules 8 and 9, decided from *puzzle* as it is
+        now (same locks): out of a group's file into a file of its own, when
+        it feeds nothing any more AND is no longer tagged into any group of
+        that file. It may then move again on its next first feed, so the
+        "moved once" flag is cleared. A puzzle that still feeds something, is
+        still tagged (with any tag) into a group whose file it is in, is a
+        target, or is not in a group's file stays ("not_needed"); a solved one
+        stays too (move_block refuses it)."""
+        if (not sheet_location.groups_get_files(hunt) or puzzle.is_target
+                or not sheet_location.in_group_file(puzzle) or self._has_feed_tag(puzzle)
+                or self._still_in_a_group_of_its_file(hunt, puzzle)):
+            return {"ok": False, "reason": "not_needed"}
+        # Back to where an ungrouped puzzle lives in this hunt: a file of its
+        # own, or a tab in the hunt's spreadsheet with the other ungrouped ones.
+        result = await self.move_block(hunt, puzzle, sheet_location.ungrouped_kind(hunt), now=now)
+        if result["ok"]:
+            try:
+                PuzzleJsonDb.mark_sheet_moved_once(puzzle.id, False)
+                puzzle.sheet_moved_once = False
+            except Exception:
+                logger.exception("could not clear the moved flag of puzzle %s", puzzle.id)
+        return result
+
+    async def retire_group_file(self, hunt, file_id) -> str:
+        """A group that named *file_id* has been deleted (rule 8). If another
+        group still names it, the file stays and the oldest of them is the one
+        that formed it ("kept"). If puzzles' tabs are still in it, it stays
+        ("in_use"), and with ONE puzzle left it is that puzzle's own file again
+        ("own_again"). Otherwise the file goes TO THE BIN (trash_file, never a
+        permanent delete: the group's notes tab and tabs added by hand are in
+        it, and it can be put back for 30 days): at once when no note is
+        standing in it ("deleted"), else when the last note's hour is up, by
+        re-kinding its rows FILE_RETIRED so the worker takes the whole file
+        ("with_notes"). The caller holds the file's lock (sheet_ops). Never
+        raises."""
+        try:
+            if not file_id or file_id in (hunt.google_sheet_id, hunt.solved_sheet_id):
+                return "kept"
+            still = TagGroupJsonDb.groups_of_file(hunt.id, file_id)
+            if still:
+                row = SheetFilesDb.row_of(hunt.id, file_id)
+                if row and row.get("forming_group_id") not in {g.id for g in still}:
+                    SheetFilesDb.set_forming_group(hunt.id, file_id, still[0].id)
+                await self._settle_group_file_folder(hunt, file_id)
+                return "kept"
+            if PuzzleJsonDb.get_by_attr(google_sheet_id=file_id) is not None:
+                owners = {p.id for p in PuzzleJsonDb.get_all_from_hunt(hunt.id)
+                          if p.google_sheet_id == file_id and p.mini_of is None}
+                if len(owners) == 1:
+                    # One puzzle is left in it (a target converted back to a
+                    # puzzle, say): the file is that puzzle's own again.
+                    SheetFilesDb.drop_group(hunt.id, file_id)
+                    _sync_sheet_files(hunt)
+                    return "own_again"
+                return "in_use"
+            notes = [r for r in SheetMovesDb.pending_stubs_in_hunt(hunt.id) or []
+                     if r["from_sheet_id"] == file_id]
+            SheetFilesDb.drop_group(hunt.id, file_id)
+            if notes:
+                # Every note waits for the LAST one's hour: the first of these
+                # rows to come due takes the whole file, notes and all.
+                last = max(r["due_at"] for r in notes)
+                for r in notes:
+                    SheetMovesDb.bring_forward(r["id"], last)
+            SheetMovesDb.rekind_from(hunt.id, file_id, sheet_location.FILE_GROUP,
+                                     sheet_location.FILE_RETIRED)
+            if notes:
+                return "with_notes"
+            gsheet_cog = self._gsheet_cog(hunt)
+            if gsheet_cog is not None:
+                await gsheet_cog.trash_file(file_id)
+                drive_sharing.forget_file(file_id)
+            return "deleted"
+        except Exception:
+            logger.exception("could not retire group file %s of hunt %s", file_id, hunt.id)
+            return "kept"
+
+    @staticmethod
+    def groups_sharing_file(hunt, group) -> list:
+        """The OTHER groups whose file is *group*'s file too, oldest first; []
+        when the group has no file or has it to itself. Rule 1's offer (a file
+        of its own) is made only when this is not empty."""
+        file_id = getattr(group, "google_sheet_id", "") or ""
+        if not isinstance(file_id, str) or not file_id:
+            return []
+        return [g for g in TagGroupJsonDb.groups_of_file(hunt.id, file_id) if g.id != group.id]
+
+    @staticmethod
+    def target_is_a_hunt_tab(hunt, group) -> bool:
+        """Is *group* without a file because its target puzzle's tab is in the
+        hunt's own spreadsheet (a puzzle promoted where it was, which stays
+        there by default)? Then the group can be OFFERED a file of its own:
+        the target's tab moves into a new file, which becomes the group's
+        (sheet_ops.group_own_file). Not without a Drive folder, nor for a
+        solved target (a solved puzzle's sheet does not move)."""
+        if getattr(group, "google_sheet_id", "") or not getattr(hunt, "drive_folder_id", ""):
+            return False
+        target = (PuzzleJsonDb.get_by_attr(id=group.target_puzzle_id)
+                  if getattr(group, "target_puzzle_id", 0) else None)
+        return (target is not None and target.mini_of is None and not target.solved
+                and bool(target.google_page_id) and not target.google_sheet_id
+                and not target.on_solved_sheet)
+
+    async def give_group_own_file(self, hunt, group, *, target=None, now=None) -> dict:
+        """Rule 1's offer, accepted: *group*'s target puzzle was promoted as
+        its own thing while its tab was in another group's file. Move the
+        target's tab (and its block) into a new file, which becomes *group*'s
+        file. Its link changes; the group's other puzzles stay where they are
+        (Collect moves them). {"ok": False, "reason": "already_own"} when the
+        group's file is its alone, or it has none. The caller holds the
+        target's lock and its subpuzzles'; run after_block_move after, with
+        the SAME puzzle object (*target*, when the caller has loaded it: the
+        move sets its new address on that object)."""
+        if target is None or target.id != group.target_puzzle_id:
+            target = (PuzzleJsonDb.get_by_attr(id=group.target_puzzle_id)
+                      if group.target_puzzle_id else None)
+        old = group.google_sheet_id
+        if target is None:
+            return {"ok": False, "reason": "group_no_target"}
+        if not old or len(TagGroupJsonDb.groups_of_file(hunt.id, old)) < 2:
+            return {"ok": False, "reason": "already_own"}
+        result = await self.move_block(hunt, target, sheet_location.FILE_OWN, now=now)
+        if not result["ok"]:
+            return result
+        new_file = target.google_sheet_id
+        SheetFilesDb.make_group(hunt.id, new_file, group.id, bool(target.solved))
+        SheetMovesDb.rekind_from(hunt.id, new_file, sheet_location.FILE_OWN,
+                                 sheet_location.FILE_GROUP)
+        TagGroupJsonDb.set_file(group.id, new_file)
+        group.google_sheet_id = new_file
+        target.shared_file = True
+        self._mark_sheet_moved(target)
+        await self.retire_group_file(hunt, old)
+        return result
 
     async def leave_dropped_groups(self, guild, puzzle, groups) -> None:
         """After *puzzle* was untagged from every one of *groups* in one go (the
@@ -2230,6 +2845,7 @@ class PuzzleService:
                 puzzle, **self._header_links_kw(self._header_links(hunt, puzzle)))
 
     @pushes_board(matching=True)
+    @syncs_sheet_files()      # converting a target away can delete its own file
     async def convert_to_type(self, guild, hunt, puzzle, new_type):
         """Convert *puzzle* into a group of *new_type*.
 
@@ -2284,6 +2900,7 @@ class PuzzleService:
             TagGroupJsonDb.commit(tag_group)
             puzzle.add_tag(tag_group.id)
             await self._make_target_in_place(hunt, puzzle, tag_group)
+            await self._group_gained_target(hunt, tag_group)
         else:
             # Already grouped — just update type (the tab is already structured).
             tag_group.type = new_type
@@ -2456,6 +3073,7 @@ class PuzzleService:
 
         tag_group.target_puzzle_id = puzzle.id
         TagGroupJsonDb.commit(tag_group)
+        await self._group_gained_target(hunt, tag_group)
 
         if not created and getattr(puzzle, "is_minimeta", False):
             # A reused member that has minis held a hidden group: its minis go
@@ -2816,6 +3434,7 @@ class PuzzleService:
         is dropped, before the render, so the roll-up lists them."""
         tag_group.target_puzzle_id = puzzle.id
         TagGroupJsonDb.commit(tag_group)
+        await self._group_gained_target(hunt, tag_group)
         if minis:
             self._rehome_minis(hunt, puzzle, minis)
             self._drop_empty_minimeta_group(puzzle.id)
@@ -3152,16 +3771,30 @@ class PuzzleService:
             # uncaught raise here would incorrectly present it as failed while
             # leaving the DB out of sync with what did/didn't move to the archive.
             try:
-                if self._mini_marks_in_place(hunt, puzzle):
+                if sheet_location.in_group_file(puzzle):
+                    await self._solve_in_group_file(gsheet_cog, hunt, puzzle)
+                elif self._mini_marks_in_place(hunt, puzzle):
                     # A mini's tab stays beside its parent's (see sync_minis_side),
                     # after the minis still unsolved.
                     await gsheet_cog.mark_solved_in_place(
                         puzzle, **await self._mini_block_index(gsheet_cog, puzzle, solved=True))
+                elif self._defers_solve_move(hunt, puzzle):
+                    # The solve delay: everything is written on the tab where
+                    # it is, and it crosses to the solved spreadsheet later
+                    # (bot/cogs/sheet_moves.py), so its link works meanwhile.
+                    await gsheet_cog.move_puzzle_to_solved_sheet(puzzle, defer_move=True)
+                    self._schedule_solve_move(hunt, puzzle)
+                    # Its subpuzzles' tabs go to the end with it, so the block
+                    # stays together while it waits (as in a group's file).
+                    followers = self._block_followers(puzzle)
+                    if followers:
+                        await gsheet_cog.move_tabs_to_index(
+                            gsheet_cog.spreadsheet_of(puzzle), followers)
                 else:
                     # Files hunt: the cog needs the hunt's folders. Passed only
                     # then, so a tab hunt's call keeps its old shape.
                     await gsheet_cog.move_puzzle_to_solved_sheet(
-                        puzzle, **self._files_hunt_kw(hunt))
+                        puzzle, **self._own_file_kw(hunt, puzzle))
             except Exception:
                 logger.exception("solve: failed to archive spreadsheet for puzzle %s", puzzle.id)
                 failed_puzzle_ids.append(puzzle.id)
@@ -3195,7 +3828,687 @@ class PuzzleService:
                                      puzzle.mini_of)
 
         await self._refresh_links_to_moved(hunt, puzzle, moved_from)
+        if sheet_location.in_group_file(puzzle):
+            await self._settle_group_file_folder(hunt, puzzle.google_sheet_id)
         return failed_group_ids, failed_puzzle_ids
+
+    # -- The solve delay (sheet engine stage 0) ---------------------------------
+    #
+    # A solved tab that would cross to the solved spreadsheet changes its link,
+    # and people are often still in it. So the solve writes on the tab where it
+    # is and records a move in sheet_moves, due solve_move_delay() later; the
+    # worker (bot/cogs/sheet_moves.py) carries it across, and an unsolve before
+    # then cancels it. A file moving to the Solved folder keeps its link and is
+    # not delayed.
+
+    def _defers_solve_move(self, hunt, puzzle) -> bool:
+        """Does solving *puzzle* change its sheet's link? Its tab is in the
+        hunt's spreadsheet and the hunt has a solved spreadsheet to send it to.
+        Not a files hunt (the file moves folder, same link), not a mini (it
+        stays beside its parent), not a tab that is already across."""
+        return (not sheet_location.in_own_file(hunt, puzzle)
+                and bool(getattr(hunt, "solved_sheet_id", ""))
+                and puzzle.mini_of is None
+                and not puzzle.on_solved_sheet)
+
+    def _schedule_solve_move(self, hunt, puzzle) -> None:
+        """Record *puzzle*'s delayed move to the solved spreadsheet. Never
+        raises: the solve is already applied, and a move that was not recorded
+        leaves the tab, green, on the live spreadsheet (logged)."""
+        try:
+            solved_at = puzzle.solve_time or datetime.datetime.now(tz=pytz.UTC)
+            SheetMovesDb.schedule(
+                hunt.id, puzzle.id, sheet_moves.SOLVE, hunt.google_sheet_id or "",
+                str(puzzle.google_page_id or ""), solved_at + sheet_moves.solve_move_delay())
+        except Exception:
+            logger.exception("solve: could not schedule the move of puzzle %s to the "
+                             "solved spreadsheet; its tab stays on the live one", puzzle.id)
+
+    def _cancel_solve_move(self, puzzle) -> None:
+        """An unsolve: the tab must not cross later. Never raises (the worker
+        also refuses to move a puzzle that is no longer solved)."""
+        try:
+            SheetMovesDb.cancel_pending(puzzle.id, sheet_moves.SOLVE,
+                                        datetime.datetime.now(tz=pytz.UTC))
+        except Exception:
+            logger.exception("unsolve: could not cancel the pending move of puzzle %s",
+                             puzzle.id)
+
+    async def apply_due_solve_move(self, row, now):
+        """Carry a solved puzzle's tabs to the solved spreadsheet: *row* is its
+        due sheet_moves row (SheetMovesDb.due), *now* the time to record.
+
+        The caller holds puzzle_lock(row["puzzle_id"]) (the worker,
+        bot/cogs/sheet_moves.py); this takes no lock. Everything is decided
+        again here from the puzzle as it is now, so a row that no longer applies
+        (puzzle or hunt gone, hunt archived, unsolved since, no solved
+        spreadsheet, not a tab of the hunt's spreadsheet) is cancelled and a
+        puzzle already across is closed as done, both without a Sheets call.
+
+        Whatever landed is committed even when a later tab failed. A failure
+        leaves the row pending, due again after sheet_moves.retry_gap; after
+        MAX_ATTEMPTS it is cancelled. Returns the puzzle when any of its tabs
+        moved (the caller then runs after_solve_move, outside the lock), else
+        None. Never raises."""
+        move_id = row["id"]
+        try:
+            puzzle = PuzzleJsonDb.get_by_attr(id=row["puzzle_id"])
+            hunt = HuntJsonDb.get_by_attr(id=row["hunt_id"])
+            if (puzzle is None or hunt is None or getattr(hunt, "archived", False)
+                    or not puzzle.solved or not hunt.solved_sheet_id
+                    or puzzle.google_sheet_id or puzzle.mini_of is not None
+                    or not puzzle.google_page_id):
+                SheetMovesDb.mark_cancelled(move_id, now)
+                return None
+            tabs = [puzzle, *[s for s in puzzle.additional_sheets
+                              if len(str(s.google_page_id or "")) > 0]]
+
+            def across():
+                return all(bool(t.on_solved_sheet) for t in tabs)
+            if across():
+                SheetMovesDb.mark_done(move_id, hunt.solved_sheet_id,
+                                       str(puzzle.google_page_id), now)
+                return None
+            gsheet_cog = self._gsheet_cog(hunt)
+            before = [(t.google_page_id, bool(t.on_solved_sheet)) for t in tabs]
+            failed = gsheet_cog is None
+
+            def save(tab):
+                # A tab has landed under a new page id and its original is
+                # deleted: save it now, not after the last tab, so a restart in
+                # between cannot leave the database naming a tab that is gone.
+                if tab is puzzle:
+                    PuzzleJsonDb.commit(puzzle)
+                else:
+                    SheetsJsonDb.commit(tab)
+            if gsheet_cog is not None:
+                try:
+                    # repeatable: this move is tried again after a failure, so a
+                    # failed try removes its own copy from the solved spreadsheet.
+                    await gsheet_cog.move_tabs_to_side(puzzle, True, repeatable=True,
+                                                       on_landed=save)
+                except Exception:
+                    logger.exception("solve move %s: puzzle %s did not finish moving to "
+                                     "the solved spreadsheet", move_id, puzzle.id)
+                    failed = True
+                finally:
+                    # Belt and braces: every tab again, whatever happened above
+                    # (as sync_minis_side).
+                    PuzzleJsonDb.commit(puzzle)
+                    for sheet in puzzle.additional_sheets:
+                        SheetsJsonDb.commit(sheet)
+            moved = before != [(t.google_page_id, bool(t.on_solved_sheet)) for t in tabs]
+            try:
+                if not failed and across():
+                    SheetMovesDb.mark_done(move_id, hunt.solved_sheet_id,
+                                           str(puzzle.google_page_id), now)
+                elif int(row.get("attempts") or 0) + 1 >= sheet_moves.MAX_ATTEMPTS:
+                    logger.error("solve move %s: giving up on puzzle %s after %s tries; "
+                                 "tabs still on the live spreadsheet stay there",
+                                 move_id, puzzle.id, sheet_moves.MAX_ATTEMPTS)
+                    SheetMovesDb.mark_cancelled(move_id, now)
+                else:
+                    SheetMovesDb.retry_at(
+                        move_id, now + sheet_moves.retry_gap(int(row.get("attempts") or 0)))
+            except Exception:
+                logger.exception("solve move %s: could not record the outcome", move_id)
+            return puzzle if moved else None
+        except Exception:
+            logger.exception("solve move %s: failed", move_id)
+            return None
+
+    async def after_solve_move(self, puzzle) -> None:
+        """A delayed solve move has given *puzzle*'s tabs new page ids on the
+        solved spreadsheet: bring everything that links to them up to date. The
+        same follow-ups a solve ran when it moved the tab itself (_enter_solved),
+        plus the board and the pin, which carry the sheet link. Call it AFTER
+        releasing the puzzle's lock: it schedules sync_minis_side, which takes
+        the minis' locks. Best effort, each step on its own; never raises."""
+        try:
+            hunt = HuntJsonDb.get_by_attr(id=puzzle.hunt_id)
+        except Exception:
+            logger.exception("after solve move: no hunt for puzzle %s", puzzle.id)
+            return
+        if hunt is None:
+            return
+
+        async def step(what, run):
+            try:
+                result = run()
+                if asyncio.iscoroutine(result):
+                    await result
+            except Exception:
+                logger.exception("after solve move of puzzle %s: %s failed", puzzle.id, what)
+
+        # First, before the slow link and roll-up work: tabs still open on the
+        # old address are sent on (stage 3). Google Sheets hops an open browser
+        # tab to a neighbour the moment its tab is deleted, and the extension
+        # only follows a tab that left the old address in the last few seconds.
+        await step("open tabs", lambda: self.notifier.sheet_moved(hunt, [puzzle.id]))
+        await step("matching tab", lambda: self._schedule_own_matching_after_move(hunt, puzzle))
+        await step("minis", lambda: self._schedule_minis_side_after(hunt, puzzle))
+        for tag in list(puzzle.tags or []):
+            async def refresh(tag=tag):
+                group = TagGroupJsonDb.get_by_attr(id=tag)
+                if group is not None:
+                    await self.refresh_target(hunt, group)
+            await step(f"roll-up of group {tag}", refresh)
+        if puzzle.mini_of is not None:
+            async def parent_rollup():
+                parent = PuzzleJsonDb.get_by_attr(id=puzzle.mini_of)
+                if parent is not None:
+                    await self.refresh_parent_rollup(hunt, parent)
+            await step("parent roll-up", parent_rollup)
+
+        async def links():
+            feeders = self._feeders_of(puzzle)
+            if feeders:
+                await self.refresh_header_links(hunt, feeders)
+        await step("feeders' links", links)
+        await step("board", lambda: self.notifier.board_changed(hunt))
+
+        async def pin():
+            guild = voice._guild_for_hunt(self.bot, hunt)
+            if guild is not None:
+                await self.notifier.refresh_info(guild, hunt, puzzle)
+        await step("pin", pin)
+
+    # -- Moving a tab between spreadsheets (sheet engine stage 3) ----------------
+    #
+    # One primitive for every move that is not a solve move: a puzzle's tab, with
+    # its block, from the spreadsheet it is in to another. Google Sheets cannot
+    # move a tab between spreadsheets, so it is copy, re-point, then delete, and
+    # every tab gets a new id. The old place keeps a stub for an hour (a pending
+    # sheet_moves row the worker removes), and a done row per puzzle says where
+    # its old address went (the by-sheet lookup reads those).
+
+    async def move_block(self, hunt, puzzle, to_kind: str, to_sheet_id: "str | None" = None,
+                         *, now=None) -> dict:
+        """Move *puzzle*'s tab and its block to another spreadsheet.
+
+        *to_kind* is a sheet_location FILE_ kind: FILE_HUNT (the hunt's own
+        spreadsheet), FILE_OWN (a file of the puzzle's own: the one it left
+        inside the last hour if its stub is still there, else a new one), or
+        FILE_GROUP with *to_sheet_id* (a group's file; stage 4 is its caller).
+
+        The block is the puzzle's main tab, its extra sheets, and each
+        subpuzzle's main tab and extras. Leaving a file of its own, every other
+        tab in the file goes too (a solver's, not yet recorded).
+
+        Returns {"ok": True, "moved": [puzzle ids], "url": the new link}, or
+        {"ok": False, "reason": ...} having changed nothing: "mini" (it moves
+        with its parent), "solved" and "on_solved_sheet" (stage 4's rules),
+        "no_sheet", "no_folder", "already_there", "sheets_error" (a copy failed;
+        the copies made were removed), "not_saved" (the new ids could not be
+        saved; the old ones were put back and the copies removed).
+
+        The caller holds the locks of with_minis_lock_ids(puzzle.id), and runs
+        after_block_move once it has released them. This takes no lock.
+
+        ORDER MATTERS, for a restart between any two steps:
+          1. copy every tab; nothing is saved until all have landed
+          2. save the new ids (the database must never name a tab that is gone)
+          3. record the moves and the stub row, which lists the original tabs
+             (the worker then knows what is left to clear, whatever happens)
+          4. clear the old place, last: write the stub, delete the originals
+        Step 4 is _clear_old_place, the same job the worker does. If it does
+        not finish here (a failure, a restart) the worker finishes it on its
+        next tick, and no file is deleted until it has (rule agreed with the
+        user, 2026-12-24). The move has happened either way."""
+        now = now or datetime.datetime.now(tz=pytz.UTC)
+
+        def refuse(reason):
+            return {"ok": False, "reason": reason}
+        if puzzle.mini_of is not None:
+            return refuse("mini")
+        from_id = puzzle.google_sheet_id or hunt.google_sheet_id or ""
+        from_kind = sheet_location.file_kind(
+            hunt, puzzle, SheetFilesDb.kind_of(hunt.id, puzzle.google_sheet_id))
+        own = sheet_location.FILE_OWN
+        # A solved puzzle moves only when its group is collected: out of a file
+        # of its own, into the group's, where its tabs go to the end (stage 4).
+        if puzzle.solved and not (to_kind == sheet_location.FILE_GROUP and from_kind == own):
+            return refuse("solved")
+        if puzzle.on_solved_sheet:
+            return refuse("on_solved_sheet")
+        if not puzzle.google_page_id:
+            return refuse("no_sheet")
+        to_id = ""
+        if to_kind == sheet_location.FILE_HUNT:
+            to_id = hunt.google_sheet_id or ""
+        elif to_kind == own:
+            if from_kind == own:
+                return refuse("already_there")
+            if not hunt.drive_folder_id:
+                return refuse("no_folder")
+        elif to_kind == sheet_location.FILE_GROUP:
+            to_id = to_sheet_id or ""
+        else:
+            raise ValueError(f"move_block: unknown destination kind {to_kind!r}")
+        if to_kind != own and (not to_id or to_id == from_id):
+            return refuse("already_there" if to_id else "no_sheet")
+        gsheet_cog = self._gsheet_cog(hunt)
+        if gsheet_cog is None or not from_id:
+            return refuse("no_sheet")
+
+        # A stub of this puzzle's still standing in the destination: the move is
+        # an undo. Its own old file is reused (the original link works again);
+        # in a shared file the stub tab simply goes. An old file that is not
+        # clear yet still holds the old tabs, so it is not reused.
+        stubs = SheetMovesDb.pending_stubs(puzzle.id)
+        if to_kind == own:
+            undone = next((s for s in stubs if s["from_kind"] == own and s["from_page_id"]
+                           and not sheet_moves.old_pages(s)), None)
+            if undone is not None:
+                to_id = undone["from_sheet_id"]
+        else:
+            undone = next((s for s in stubs if s["from_kind"] != own
+                           and s["from_sheet_id"] == to_id), None)
+
+        minis = list(PuzzleJsonDb.get_minis(puzzle.id) or [])
+        owners = [puzzle, *minis]
+        try:
+            source = (await gsheet_cog.sheet_list(from_id))["sheets"]
+        except Exception:
+            logger.exception("move_block: could not read %s for puzzle %s", from_id, puzzle.id)
+            return refuse("sheets_error")
+        titles = {str(s["properties"]["sheetId"]): s["properties"]["title"] for s in source}
+        main_page = str(puzzle.google_page_id)
+        if main_page not in titles:
+            return refuse("no_sheet")
+        # Main tab first, so tab names are taken in a stable order.
+        block: list = []
+        for owner in owners:
+            block.append((owner, str(owner.google_page_id or "")))
+            block.extend((extra, str(extra.google_page_id or ""))
+                         for extra in owner.additional_sheets)
+        recorded = {page for _, page in block}
+        if from_kind == own:
+            block.extend((None, page) for page in titles if page not in recorded)
+        for obj, page in block:
+            if page and page not in titles:
+                logger.warning("move_block: tab %s of puzzle %s is not in %s; left behind",
+                               page, puzzle.id, from_id)
+        block = [(obj, page) for obj, page in block if page in titles]
+
+        # 1. Copy.
+        template = None
+        copies: list = []            # (object or None, old page, new page)
+
+        async def remove_copies():
+            """Back to "the originals only". Each copy on its own: one that
+            will not go must not keep the rest."""
+            if template is not None:
+                try:
+                    await gsheet_cog.delete_file(to_id)
+                except Exception:
+                    logger.exception("move_block: could not delete the new file %s of "
+                                     "puzzle %s", to_id, puzzle.id)
+                return
+            for _, _, new_page in copies:
+                try:
+                    await gsheet_cog.delete_sheet_tab(new_page, to_id)
+                except Exception:
+                    logger.exception("move_block: could not remove the copy %s of puzzle %s "
+                                     "from %s", new_page, puzzle.id, to_id)
+        try:
+            if to_kind == own and undone is None:
+                to_id, template = await gsheet_cog.new_empty_file(
+                    puzzle.name, hunt.drive_folder_id)
+            # Where the block goes. A file of its own: from the front. A group's
+            # file: before the first solved puzzle's tabs (a solved block, and
+            # a file with none solved: the end). The hunt's spreadsheet: the end.
+            first = 0 if to_kind == own else None
+            if to_kind == sheet_location.FILE_GROUP and not puzzle.solved:
+                first = await self._group_file_index_for(gsheet_cog, hunt, to_id, puzzle)
+            for position, (obj, page) in enumerate(block):
+                new_page = await gsheet_cog.copy_tab(
+                    page, titles[page], from_id, to_id,
+                    index=None if first is None else first + position)
+                copies.append((obj, page, new_page))
+        except Exception:
+            logger.exception("move_block: puzzle %s did not finish copying to %s; undoing",
+                             puzzle.id, to_id)
+            await remove_copies()
+            return refuse("sheets_error")
+
+        # 2. Re-point and save: only what landed. A tab that was not in the
+        # source keeps the address it had.
+        stored = "" if to_kind == sheet_location.FILE_HUNT else to_id
+        old_main = {owner.id: str(owner.google_page_id or "") for owner in owners}
+        landed = {id(obj) for obj, _, _ in copies if obj is not None}
+        before = [(obj, obj.google_page_id, obj.google_sheet_id)
+                  for obj, _, _ in copies if obj is not None]
+        for obj, _, new_page in copies:
+            if obj is not None:
+                obj.google_page_id = str(new_page)
+                obj.google_sheet_id = stored
+        saved: list = []                 # (commit, object), in the order saved
+
+        def save(commit, obj):
+            if id(obj) in landed:
+                commit(obj)
+                saved.append((commit, obj))
+        try:
+            for owner in owners:
+                save(PuzzleJsonDb.commit, owner)
+                for extra in owner.additional_sheets:
+                    save(SheetsJsonDb.commit, extra)
+        except Exception:
+            logger.exception("move_block: could not save the new tabs of puzzle %s; "
+                             "putting the old ones back", puzzle.id)
+            for obj, page, sheet in before:
+                obj.google_page_id, obj.google_sheet_id = page, sheet
+            put_back = True
+            for commit, obj in saved:
+                try:
+                    commit(obj)
+                except Exception:
+                    put_back = False
+                    logger.exception("move_block: %s still names its copy in %s",
+                                     getattr(obj, "id", obj), to_id)
+            # The database must never name a tab that is gone: the copies only
+            # go once nothing saved points at them.
+            if put_back:
+                await remove_copies()
+            else:
+                logger.error("move_block: the copies of puzzle %s in %s are left in place",
+                             puzzle.id, to_id)
+            return refuse("not_saved")
+        for owner in owners:
+            if id(owner) in landed:
+                owner.shared_file = to_kind == sheet_location.FILE_GROUP
+        _sync_sheet_files(hunt)
+        new_url = sheet_location.puzzle_location(hunt, puzzle).url
+        gone_at = now + sheet_moves.stub_life()
+
+        # 3. Record. The stub row lists the original tabs, due to go now.
+        originals = [str(page) for _, page, _ in copies]
+        stub = {"id": None, "hunt_id": hunt.id, "puzzle_id": puzzle.id,
+                "kind": sheet_moves.STUB, "from_sheet_id": from_id, "from_page_id": "",
+                "from_kind": from_kind, "old_pages": originals, "due_at": gone_at,
+                "attempts": 0}
+        try:
+            for owner in owners:
+                if id(owner) in landed:
+                    SheetMovesDb.record_done(
+                        hunt.id, owner.id, sheet_moves.MOVE, from_id, old_main[owner.id],
+                        from_kind, to_id, str(owner.google_page_id), now)
+            stub["id"] = SheetMovesDb.schedule(
+                hunt.id, puzzle.id, sheet_moves.STUB, from_id, "", gone_at,
+                from_kind=from_kind, replace=False, old_pages=originals, clear_at=now)
+        except Exception:
+            logger.exception("move_block: could not record the move of puzzle %s", puzzle.id)
+
+        # 4. The old place: a stub, then the originals go. The worker finishes
+        # this if it does not finish here.
+        try:
+            stub_page = await self._clear_old_place(hunt, gsheet_cog, stub, puzzle,
+                                                    listing=source)
+            if stub["id"] is not None:
+                SheetMovesDb.cleared(stub["id"], stub_page)
+        except Exception:
+            logger.exception("move_block: old tabs of puzzle %s are still in %s; "
+                             "the worker will remove them", puzzle.id, from_id)
+
+        # The new place: drop what was only holding it open.
+        if template is not None:
+            try:
+                await gsheet_cog.finish_empty_file(to_id, template)
+            except Exception:
+                logger.exception("move_block: could not trim %s after moving puzzle %s in",
+                                 to_id, puzzle.id)
+        if undone is not None:
+            # The stub left here when the puzzle moved out goes now. It is made
+            # due first, so the worker removes it if this try fails.
+            try:
+                SheetMovesDb.bring_forward(undone["id"], now)
+                await self._work_stub(hunt, {**undone, "due_at": now}, now)
+            except Exception:
+                logger.exception("move_block: the stub of puzzle %s is still in %s",
+                                 puzzle.id, to_id)
+        return {"ok": True, "moved": [owner.id for owner in owners], "url": new_url}
+
+    async def _clear_old_place(self, hunt, gsheet_cog, row, puzzle, *, listing=None):
+        """Clear the old place of a move: *row* is its stub row, whose
+        old_pages are the original tabs still there. Leave the stub if it is
+        not there yet, then delete the originals. Returns the stub's page id
+        ('' when there is none). Raises when it could not finish; nothing it
+        did needs undoing, and running it again carries on.
+
+        The one job move_block and the worker (_work_stub) both run. It looks
+        at the spreadsheet as it is (*listing* saves the read when the caller
+        has one), so tabs already gone, a stub already written and a file
+        already deleted are all fine. The stub goes in BEFORE the originals
+        come out: a spreadsheet cannot be emptied, and nobody should find the
+        tab gone with nothing in its place. *puzzle* None (it was deleted)
+        leaves no stub: there is nowhere to send anyone. In a file of its own
+        the old tabs then stay for the caller to delete with the file."""
+        sheet_id = row["from_sheet_id"]
+        own_file = row.get("from_kind") == sheet_location.FILE_OWN
+        if listing is None:
+            try:
+                listing = (await gsheet_cog.sheet_list(sheet_id))["sheets"]
+            except HttpError as error:
+                if getattr(error.resp, "status", None) == 404:
+                    return ""                  # the file is gone, and its tabs with it
+                raise
+        present = {str(s["properties"]["sheetId"]): s["properties"] for s in listing}
+        stub_page = str(row.get("from_page_id") or "")
+        if stub_page not in present:
+            stub_page = ""
+        old = [page for page in sheet_moves.old_pages(row) if page in present]
+        if not old:
+            return stub_page
+        if not stub_page and puzzle is not None:
+            new_url = sheet_location.puzzle_location(hunt, puzzle).url
+            if own_file:
+                written = await gsheet_cog.write_stub_tab(
+                    sheet_id, "Moved", puzzle.name, new_url, row["due_at"], index=0)
+            else:
+                written = await gsheet_cog.write_stub_tab(
+                    sheet_id, f"Moved: {puzzle.name}", puzzle.name, new_url, row["due_at"],
+                    index=present[old[0]].get("index"))
+            # Saved at once: a failure below must not write a second stub.
+            if row.get("id") is not None:
+                SheetMovesDb.set_from_page(row["id"], written)
+            stub_page = str(written)
+        if own_file and not stub_page:
+            return ""
+        await gsheet_cog.delete_tabs(sheet_id, old)
+        return stub_page
+
+    @staticmethod
+    def _pending_stub_places(hunt) -> tuple:
+        """(files, tabs) holding a stub of *hunt*'s that has not been removed
+        yet: the ids of old own files, and in shared files the page ids of stub
+        tabs and of old tabs the worker has still to remove. Reconcile expects
+        them all (an old tab is not an orphan to adopt: its puzzle has moved).
+        Raises if the store cannot be read."""
+        files, tabs = set(), set()
+        for row in SheetMovesDb.pending_stubs_in_hunt(hunt.id) or []:
+            if row["from_kind"] in (sheet_location.FILE_OWN, sheet_location.FILE_RETIRED):
+                files.add(row["from_sheet_id"])
+                continue
+            if row["from_page_id"]:
+                tabs.add(str(row["from_page_id"]))
+            tabs.update(sheet_moves.old_pages(row))
+        return files, tabs
+
+    async def apply_due_stub(self, row, now) -> None:
+        """Work a due stub row: *row* as it is NOW (the worker reads it again
+        under the lock). The caller holds puzzle_lock(row["puzzle_id"]); this
+        takes no lock. See _work_stub. Never raises."""
+        try:
+            hunt = HuntJsonDb.get_by_attr(id=row["hunt_id"])
+            if hunt is None:
+                SheetMovesDb.mark_cancelled(row["id"], now)
+                return
+            await self._work_stub(hunt, row, now)
+        except Exception:
+            logger.exception("stub %s: failed", row.get("id"))
+
+    async def _work_stub(self, hunt, row, now) -> None:
+        """What a stub row has left to do, in two steps.
+
+        1. While it lists old tabs (old_pages): clear the old place
+           (_clear_old_place). This is the step move_block did not finish, and
+           it does not wait for the hour.
+        2. When the hour is up, or the puzzle is gone, or it has moved back
+           in: remove the stub. A stub in a file of the puzzle's own (from_kind
+           "own") takes the whole file with it, deleted; so does one in a
+           retired group's file (from_kind "retired"), which goes to the bin
+           instead, because more than notes may be in it; anywhere else only
+           the stub tab goes.
+
+        A file is deleted only after step 1 has finished. Everything is decided
+        again from the database as it is now: the hunt's own and solved
+        spreadsheets are never deleted (the row is cancelled), and in a file a
+        puzzle names again only the stub tab goes. A tab or file already gone
+        counts as done. A failure in either step leaves the row pending, tried
+        again after sheet_moves.retry_gap and cancelled after MAX_ATTEMPTS; a
+        row cancelled in step 1 leaves the file where it is."""
+        move_id = row["id"]
+        sheet_id = row.get("from_sheet_id") or ""
+        retired = row.get("from_kind") == sheet_location.FILE_RETIRED
+        # Does this row take the whole file with it, once nothing names it?
+        takes_file = retired or row.get("from_kind") == sheet_location.FILE_OWN
+        if not sheet_id:
+            SheetMovesDb.mark_cancelled(move_id, now)
+            return
+        if takes_file and sheet_id in (hunt.google_sheet_id, hunt.solved_sheet_id):
+            logger.warning("stub %s: %s is the hunt's own; not deleted", move_id, sheet_id)
+            SheetMovesDb.mark_cancelled(move_id, now)
+            return
+        puzzle = (PuzzleJsonDb.get_by_attr(id=row["puzzle_id"])
+                  if row.get("puzzle_id") is not None else None)
+        gsheet_cog = self._gsheet_cog(hunt)
+        attempts = int(row.get("attempts") or 0)
+
+        def failed(what, retry):
+            if attempts + 1 >= sheet_moves.MAX_ATTEMPTS:
+                logger.error("stub %s: giving up on %s after %s tries; %s is left as it is",
+                             move_id, what, sheet_moves.MAX_ATTEMPTS, sheet_id)
+                SheetMovesDb.mark_cancelled(move_id, now)
+            else:
+                logger.exception("stub %s: %s failed; will try again", move_id, what)
+                retry(move_id, now + sheet_moves.retry_gap(attempts))
+
+        page_id = str(row.get("from_page_id") or "")
+        if sheet_moves.old_pages(row):
+            try:
+                if gsheet_cog is None:
+                    raise RuntimeError("no Sheets cog")
+                page_id = await self._clear_old_place(hunt, gsheet_cog, row, puzzle)
+            except Exception:
+                failed("clearing the old tabs", SheetMovesDb.retry_clear_at)
+                return
+            SheetMovesDb.cleared(move_id, page_id)
+            attempts = 0
+
+        # A puzzle names it again, or it has become a group's file since (its
+        # rows are re-kinded then; this is the belt to those braces).
+        in_use = takes_file and (
+            PuzzleJsonDb.get_by_attr(google_sheet_id=sheet_id) is not None
+            or SheetFilesDb.kind_of(hunt.id, sheet_id) == sheet_location.FILE_GROUP)
+        # A retired file holds several puzzles' notes: one of those puzzles
+        # being deleted does not take the others' notes early.
+        gone = puzzle is None and not retired
+        if not (sheet_moves.hour_is_up(row, now) or gone or in_use):
+            return
+        whole_file = takes_file and not in_use
+        try:
+            if gsheet_cog is None:
+                raise RuntimeError("no Sheets cog")
+            if whole_file and retired:
+                await gsheet_cog.trash_file(sheet_id)           # a 404 is fine there
+                drive_sharing.forget_file(sheet_id)
+            elif whole_file:
+                await gsheet_cog.delete_file(sheet_id)          # a 404 is fine there
+            elif page_id:
+                await self._remove_stub_tab(gsheet_cog, sheet_id, page_id)
+        except Exception:
+            failed("removing the stub", SheetMovesDb.retry_at)
+            return
+        SheetMovesDb.mark_done(move_id, "", "", now)
+        if whole_file:
+            _sync_sheet_files(hunt)
+
+    @staticmethod
+    async def _remove_stub_tab(gsheet_cog, sheet_id, page_id) -> None:
+        """Delete one stub tab. The spreadsheet is read first, so "already
+        gone" is seen and not guessed from an error: a 400 from the delete also
+        means "the only tab left", which is not gone."""
+        try:
+            listing = (await gsheet_cog.sheet_list(sheet_id))["sheets"]
+        except HttpError as error:
+            if getattr(error.resp, "status", None) == 404:
+                return
+            raise
+        if str(page_id) not in {str(s["properties"]["sheetId"]) for s in listing}:
+            return
+        if len(listing) <= 1:
+            # The note is the last tab of a file every puzzle has left (a
+            # group's file nobody names any more). A spreadsheet cannot be
+            # emptied, and the file is not deleted: a solver's own tabs may
+            # have been in it. The note stays.
+            return
+        await gsheet_cog.delete_sheet_tab(page_id, sheet_id)
+
+    async def after_block_move(self, hunt, puzzle) -> None:
+        """move_block has given *puzzle*'s tabs, and its subpuzzles', new
+        addresses: bring everything that links to them up to date, then tell
+        the chat extension which puzzles' open tabs to send on. Call it AFTER
+        releasing the locks. Best effort, each step on its own; never raises."""
+        async def step(what, run):
+            try:
+                result = run()
+                if asyncio.iscoroutine(result):
+                    await result
+            except Exception:
+                logger.exception("after move of puzzle %s: %s failed", puzzle.id, what)
+
+        minis: list = []
+
+        async def read_minis():
+            minis.extend(PuzzleJsonDb.get_minis(puzzle.id) or [])
+        await step("minis", read_minis)
+        block = [puzzle, *minis]
+        # First, before the slow work (see after_solve_move): send on the tabs
+        # still open on the old addresses.
+        await step("open tabs", lambda: self.notifier.sheet_moved(
+            hunt, [owner.id for owner in block]))
+        # Its matching tab moved with it: a refresh in flight may have written
+        # to the old page (as after a solve move).
+        await step("matching tab", lambda: self._schedule_own_matching_after_move(hunt, puzzle))
+        seen: set = set()
+        for owner in block:
+            for tag in list(owner.tags or []):
+                if tag in seen:
+                    continue
+                seen.add(tag)
+
+                async def refresh(tag=tag):
+                    group = TagGroupJsonDb.get_by_attr(id=tag)
+                    if group is not None:
+                        await self.refresh_target(hunt, group)
+                await step(f"roll-up of group {tag}", refresh)
+        if minis:
+            await step("parent roll-up", lambda: self.refresh_parent_rollup(hunt, puzzle))
+
+        async def links():
+            feeders = self._feeders_of(puzzle)
+            if feeders:
+                await self.refresh_header_links(hunt, feeders)
+        await step("feeders' links", links)
+        await step("board", lambda: self.notifier.board_changed(hunt))
+
+        async def pins():
+            guild = voice._guild_for_hunt(self.bot, hunt)
+            if guild is not None:
+                for owner in block:
+                    await self.notifier.refresh_info(guild, hunt, owner)
+        await step("pins", pins)
 
     # -- A mini's tabs stay with its parent's (tabs hunts) ----------------------
 
@@ -3204,7 +4517,444 @@ class PuzzleService:
         written on its tab where it is: the tab does not cross to the solved
         spreadsheet on its own, it goes with its parent's (sync_minis_side). A
         files hunt already keeps a mini in its parent's file."""
-        return puzzle.mini_of is not None and not self._files_hunt_kw(hunt)
+        return puzzle.mini_of is not None and not sheet_location.in_own_file(hunt, puzzle)
+
+    # -- A group's file (sheet engine stage 4) ----------------------------------
+    #
+    # A group's file is the spreadsheet its target puzzle's tab is in, once
+    # someone has collected the group (or moved a sheet into it). It holds many
+    # puzzles' tabs, and often several groups'. Solving there moves a tab, not
+    # the file; the file goes to the Solved folder when every group whose file
+    # it is has a solved target.
+
+    async def ensure_group_file(self, hunt, group) -> dict:
+        """*group*'s file, making it if the group has none: the file its target
+        puzzle's tab is in. A file of the target's own BECOMES the group's file
+        (nothing moves, its link is unchanged); a file that is already a
+        group's (the target was promoted inside another group's file) is
+        JOINED. Returns {"ok": True, "file_id", "made", "joined"}, or
+        {"ok": False, "reason"}: "group_no_target" (the group has no target puzzle),
+        "target_not_in_a_file" (its tab is in the hunt's spreadsheet, or it is
+        a subpuzzle in its parent's file).
+
+        The caller holds the target puzzle's lock. Becoming a group's file
+        re-kinds the old addresses recorded for it (SheetMovesDb.rekind_from):
+        they are matched on spreadsheet and tab from then on, and no stub row
+        can delete the file."""
+        def refuse(reason):
+            return {"ok": False, "reason": reason}
+        if group.google_sheet_id:
+            return {"ok": True, "file_id": group.google_sheet_id, "made": False,
+                    "joined": False}
+        target = (PuzzleJsonDb.get_by_attr(id=group.target_puzzle_id)
+                  if group.target_puzzle_id else None)
+        if target is None:
+            if not group.target_puzzle_id:
+                # A plain group has no target whose file could be its own: it
+                # gets a new one, with a notes tab (user, 2026-12-25).
+                return await self._make_plain_group_file(hunt, group)
+            return refuse("group_no_target")
+        file_id = target.google_sheet_id or ""
+        if (not file_id or target.mini_of is not None
+                or file_id in (hunt.google_sheet_id, hunt.solved_sheet_id)):
+            return refuse("target_not_in_a_file")
+        joined = SheetFilesDb.kind_of(hunt.id, file_id) == sheet_location.FILE_GROUP
+        if not joined:
+            # A solved puzzle's own file is already in the Solved folder.
+            SheetFilesDb.make_group(hunt.id, file_id, group.id, bool(target.solved))
+            SheetMovesDb.rekind_from(hunt.id, file_id, sheet_location.FILE_OWN,
+                                     sheet_location.FILE_GROUP)
+        TagGroupJsonDb.set_file(group.id, file_id)
+        group.google_sheet_id = file_id
+        if joined:
+            # One more target now decides which folder the file belongs in.
+            await self._settle_group_file_folder(hunt, file_id)
+        return {"ok": True, "file_id": file_id, "made": not joined, "joined": joined}
+
+    # The three deliberate moves. Each is move_block plus the "moved once"
+    # flag; the locked runs both edges share are in bot/core/sheet_ops.py.
+
+    @staticmethod
+    def _mark_sheet_moved(puzzle) -> None:
+        """A puzzle's sheet has been moved on purpose: a later move-tag leaves
+        it where it is (the design's "moves once"). Never raises."""
+        try:
+            PuzzleJsonDb.mark_sheet_moved_once(puzzle.id)
+            puzzle.sheet_moved_once = True
+        except Exception:
+            logger.exception("could not record that puzzle %s's sheet has moved", puzzle.id)
+
+    @staticmethod
+    def _anchors_its_file(hunt, puzzle) -> bool:
+        """Is *puzzle* the target of a group whose file is the one its tab is
+        in? That file is the group's BECAUSE its target is in it (and a target
+        that feeds another target stays put, 13 December rule 4), so the tab
+        does not leave it by an ordinary move."""
+        return sheet_location.in_group_file(puzzle) and any(
+            g.target_puzzle_id == puzzle.id
+            for g in TagGroupJsonDb.groups_of_file(hunt.id, puzzle.google_sheet_id))
+
+    def sheet_move_precheck(self, hunt, puzzle) -> "str | None":
+        """The refusals that can be told from the puzzle alone, before a
+        group's file is made for it: None when the move may be tried."""
+        if puzzle.mini_of is not None:
+            return "mini"
+        if puzzle.on_solved_sheet:
+            return "on_solved_sheet"
+        if not puzzle.google_page_id:
+            return "no_sheet"
+        if puzzle.solved and not sheet_location.has_own_file(puzzle):
+            return "solved"
+        if self._anchors_its_file(hunt, puzzle):
+            return "group_target"
+        return None
+
+    async def move_sheet_into_group(self, hunt, puzzle, group, *, anchor_ok=False,
+                                    now=None) -> dict:
+        """Move *puzzle*'s tab and its block into *group*'s file ("Move sheet
+        into <group>"). The group must have a file already (ensure_group_file,
+        run first under the target's lock): "no_group_file" otherwise. Returns
+        move_block's result. The caller holds the locks of
+        with_minis_lock_ids(puzzle.id) and runs after_block_move after."""
+        if not group.google_sheet_id:
+            return {"ok": False, "reason": "no_group_file"}
+        # Another group's target stays in that group's file ("group_target").
+        # *anchor_ok*: a fold moving the FOLDED group's own target, which then
+        # takes the destination's file (settle_folded_group_file).
+        if not anchor_ok and self._anchors_its_file(hunt, puzzle):
+            return {"ok": False, "reason": "group_target"}
+        result = await self.move_block(hunt, puzzle, sheet_location.FILE_GROUP,
+                                       group.google_sheet_id, now=now)
+        if result["ok"]:
+            self._mark_sheet_moved(puzzle)
+        return result
+
+    async def give_own_file(self, hunt, puzzle, *, now=None) -> dict:
+        """Move *puzzle*'s tab and its block into a file of its own again ("Give
+        this puzzle its own file again"). It stays there from then on, whatever
+        it is tagged onto. A group's target stays in its group's file
+        ("group_target"): the file is the group's because the target is in it.
+        Returns move_block's result. Same locks as move_sheet_into_group."""
+        if self._anchors_its_file(hunt, puzzle):
+            return {"ok": False, "reason": "group_target"}
+        result = await self.move_block(hunt, puzzle, sheet_location.FILE_OWN, now=now)
+        if result["ok"]:
+            self._mark_sheet_moved(puzzle)
+        return result
+
+    def collect_candidates(self, hunt, group) -> list:
+        """The puzzles whose sheets "Collect this group's sheets" would move:
+        every puzzle tagged into *group* whose tab is not in the group's file
+        already. Not the target (the file is where its tab is), not a
+        subpuzzle (it moves with its parent), and not a puzzle with no tab or
+        one on the solved spreadsheet. Before the group has a file, "the
+        group's file" is its target's. A solved puzzle is included when it is
+        in a file of its own (the only place a solved one moves from); a
+        puzzle that is another group's target, in that group's file, is not."""
+        target = (PuzzleJsonDb.get_by_attr(id=group.target_puzzle_id)
+                  if group.target_puzzle_id else None)
+        file_id = group.google_sheet_id or (target.google_sheet_id if target else "")
+        return [p for p in PuzzleJsonDb.get_all_from_tag_group(group.id)
+                if p.id != group.target_puzzle_id and p.mini_of is None
+                and p.google_page_id and not p.on_solved_sheet
+                and not (file_id and p.google_sheet_id == file_id)
+                # A solved puzzle moves only out of a file of its own, and
+                # another group's target stays in that group's file.
+                and (not p.solved or sheet_location.has_own_file(p))
+                and not self._anchors_its_file(hunt, p)]
+
+    def fold_sheet_candidates(self, hunt, meta, destination, *, move_placed=False) -> list:
+        """The puzzles whose sheets folding *meta* into *destination* carries
+        into the destination's file (13 December rule 5). None unless the
+        destination HAS a file: a fold never makes one. By default only the
+        puzzles of *meta* (its target and everything tagged into it) that are
+        in files of their own; *move_placed* also takes the ones already
+        placed somewhere else (another group's file, or a tab of the hunt's
+        spreadsheet), whose links then change too. Never a subpuzzle (it moves
+        with its parent), a tab on the solved spreadsheet, or a puzzle already
+        in the destination's file. A solved puzzle only from a file of its own."""
+        file_id = destination.google_sheet_id
+        if not file_id:
+            return []
+        members = {p.id: p for p in PuzzleJsonDb.get_all_from_tag_group(meta.id)}
+        target = (PuzzleJsonDb.get_by_attr(id=meta.target_puzzle_id)
+                  if meta.target_puzzle_id else None)
+        if target is not None:
+            members.setdefault(target.id, target)
+        out = []
+        for puzzle in members.values():
+            if (puzzle.mini_of is not None or not puzzle.google_page_id
+                    or puzzle.on_solved_sheet or puzzle.google_sheet_id == file_id):
+                continue
+            own = sheet_location.has_own_file(puzzle)
+            if not own and puzzle.id != meta.target_puzzle_id \
+                    and self._anchors_its_file(hunt, puzzle):
+                continue        # a nested group's target stays in that group's file
+            if own or (move_placed and not puzzle.solved):
+                out.append(puzzle)
+        return out
+
+    async def settle_folded_group_file(self, hunt, meta, destination) -> None:
+        """After a fold has carried sheets: if *meta*'s target is now in the
+        destination's file, that file is *meta*'s file too (a new puzzle made
+        in *meta* goes where its target is). A file *meta* had before, that no
+        group and no puzzle names any more, is forgotten (its spreadsheet stays
+        in Drive; reconcile lists it as a stray file), and one it merely formed
+        passes to the next group naming it. The caller holds the target's
+        lock. Never raises."""
+        try:
+            file_id = destination.google_sheet_id
+            target = (PuzzleJsonDb.get_by_attr(id=meta.target_puzzle_id)
+                      if meta.target_puzzle_id else None)
+            if not file_id or target is None or target.google_sheet_id != file_id:
+                return
+            old = meta.google_sheet_id
+            if old == file_id:
+                return
+            TagGroupJsonDb.set_file(meta.id, file_id)
+            meta.google_sheet_id = file_id
+            if old:
+                still = TagGroupJsonDb.groups_of_file(hunt.id, old)
+                if still:
+                    row = SheetFilesDb.row_of(hunt.id, old)
+                    if row and row.get("forming_group_id") == meta.id:
+                        SheetFilesDb.set_forming_group(hunt.id, old, still[0].id)
+                elif PuzzleJsonDb.get_by_attr(google_sheet_id=old) is None:
+                    logger.warning("group file %s of hunt %s is named by nobody after a "
+                                   "fold; left in Drive", old, hunt.id)
+                    SheetFilesDb.drop_group(hunt.id, old)
+            await self._settle_group_file_folder(hunt, file_id)
+        except Exception:
+            logger.exception("fold: could not settle the file of group %s", meta.id)
+
+    async def undo_group_file(self, hunt, group) -> bool:
+        """Take back a group's file that was MADE (not joined) a moment ago for
+        a move that then failed: the group has no file again, and the
+        spreadsheet is what it was (its target puzzle's own file again; a
+        plain group's brand-new file is deleted). Only while nothing else has
+        arrived in it: with another puzzle's tab in the file, or another group
+        naming it, it stays and False is returned. The caller holds the
+        target's lock when the group has one. Never raises."""
+        try:
+            file_id = group.google_sheet_id
+            if not file_id or len(TagGroupJsonDb.groups_of_file(hunt.id, file_id)) != 1:
+                return False
+            inside = [p for p in PuzzleJsonDb.get_all_from_hunt(hunt.id)
+                      if p.google_sheet_id == file_id and p.mini_of is None]
+            if any(p.id != group.target_puzzle_id for p in inside):
+                return False
+            TagGroupJsonDb.set_file(group.id, "")
+            group.google_sheet_id = ""
+            SheetFilesDb.drop_group(hunt.id, file_id)
+            if group.target_puzzle_id:
+                SheetMovesDb.rekind_from(hunt.id, file_id, sheet_location.FILE_GROUP,
+                                         sheet_location.FILE_OWN)
+                _sync_sheet_files(hunt)
+            else:
+                gsheet_cog = self._gsheet_cog(hunt)
+                if gsheet_cog is not None:
+                    await gsheet_cog.delete_file(file_id)
+            return True
+        except Exception:
+            logger.exception("could not take back the file made for group %s",
+                             getattr(group, "id", "?"))
+            return False
+
+    async def _make_plain_group_file(self, hunt, group) -> dict:
+        """A new spreadsheet for a group that has no target puzzle, named after
+        the group, in the hunt's folder. A spreadsheet cannot be empty, so it
+        is made with ONE tab: a notes tab named after the group, which is the
+        group's own and stays first (sheet_files.notes_page_id). The group's
+        puzzles then become tabs after it. Returns ensure_group_file's shape:
+        {"ok": True, "file_id", "made": True, "joined": False}, or a refusal
+        ("no_folder": the hunt has no Drive folder; "sheets_error": the file
+        could not be made, and nothing is left behind)."""
+        if not hunt.drive_folder_id:
+            return {"ok": False, "reason": "no_folder"}
+        gsheet_cog = self._gsheet_cog(hunt)
+        if gsheet_cog is None:
+            return {"ok": False, "reason": "sheets_error"}
+        file_id = ""
+        try:
+            file_id, template = await gsheet_cog.new_empty_file(group.name, hunt.drive_folder_id)
+            notes_page = await gsheet_cog.create_blank_tab(file_id, group.name, 0)
+            await gsheet_cog.finish_empty_file(file_id, template)
+        except Exception:
+            logger.exception("could not make a file for group %s", group.id)
+            if file_id:
+                try:
+                    await gsheet_cog.delete_file(file_id)
+                except Exception:
+                    logger.exception("could not delete the half-made file %s", file_id)
+            return {"ok": False, "reason": "sheets_error"}
+        SheetFilesDb.make_group(hunt.id, file_id, group.id, False)
+        SheetFilesDb.set_notes_page(hunt.id, file_id, notes_page)
+        TagGroupJsonDb.set_file(group.id, file_id)
+        group.google_sheet_id = file_id
+        return {"ok": True, "file_id": file_id, "made": True, "joined": False}
+
+    @staticmethod
+    def _block_followers(puzzle) -> list:
+        """The page ids that follow *puzzle*'s own tab and extras in its block:
+        each subpuzzle's tab and that subpuzzle's extras, unsolved subpuzzles
+        first. Only tabs in the same spreadsheet as the puzzle's."""
+        pages = []
+        home = puzzle.google_sheet_id
+        for mini in sorted(PuzzleJsonDb.get_minis(puzzle.id) or [],
+                           key=lambda m: (bool(m.solved), m.id)):
+            if mini.google_sheet_id != home:
+                continue
+            if mini.google_page_id:
+                pages.append(str(mini.google_page_id))
+            pages.extend(str(s.google_page_id) for s in mini.additional_sheets or []
+                         if s.google_page_id and (s.google_sheet_id or home) == home)
+        return pages
+
+    async def _group_file_open_index(self, gsheet_cog, hunt, file_id, *, exclude_id=None,
+                                     positions=None):
+        """Where an UNSOLVED puzzle's block goes in a group's file: the index
+        of the first tab that belongs to a solved top-level puzzle (its own
+        tab, its extras, its subpuzzles' tabs), so the block lands before the
+        solved ones. None when the file has no such tab: the end. *exclude_id*
+        leaves one puzzle's tabs out (the one being unsolved, still at the
+        solved end). One read of the file; *positions*, a dict, is filled with
+        {tab id: index} from that read."""
+        solved_pages: set = set()
+        for puzzle in PuzzleJsonDb.get_all_from_hunt(hunt.id):
+            if (puzzle.google_sheet_id != file_id or puzzle.mini_of is not None
+                    or not puzzle.solved or puzzle.id == exclude_id):
+                continue
+            if puzzle.google_page_id:
+                solved_pages.add(str(puzzle.google_page_id))
+            solved_pages.update(str(s.google_page_id) for s in puzzle.additional_sheets or []
+                                if s.google_page_id)
+            solved_pages.update(self._block_followers(puzzle))
+        if not solved_pages:
+            return None
+        first = None
+        for sheet in (await gsheet_cog.sheet_list(file_id))["sheets"]:
+            props = sheet["properties"]
+            if positions is not None:
+                positions[str(props["sheetId"])] = props["index"]
+            if str(props["sheetId"]) in solved_pages and (first is None or props["index"] < first):
+                first = props["index"]
+        return first
+
+    async def _group_file_target_index(self, gsheet_cog, hunt, file_id, *, exclude_id=None,
+                                       positions=None) -> int:
+        """Where a TARGET puzzle's block goes in a group's file: just after the
+        last tab of the unsolved target puzzles already there (their own tabs,
+        extras and subpuzzles' tabs), so the targets sit together at the far
+        left; 0 when the file has none. *exclude_id* leaves one puzzle out
+        (the one being placed). One read of the file; *positions*, a dict, is
+        filled with {tab id: index} from it."""
+        target_pages: set = set()
+        for puzzle in PuzzleJsonDb.get_all_from_hunt(hunt.id):
+            if (puzzle.google_sheet_id != file_id or puzzle.mini_of is not None
+                    or not puzzle.is_target or puzzle.solved or puzzle.id == exclude_id):
+                continue
+            if puzzle.google_page_id:
+                target_pages.add(str(puzzle.google_page_id))
+            target_pages.update(str(s.google_page_id) for s in puzzle.additional_sheets or []
+                                if s.google_page_id)
+            target_pages.update(self._block_followers(puzzle))
+        # A plain group's file begins with its notes tab, which stays first.
+        try:
+            row = SheetFilesDb.row_of(hunt.id, file_id)
+            notes_page = str(row.get("notes_page_id") or "") if isinstance(row, dict) else ""
+        except Exception:
+            notes_page = ""
+        if notes_page:
+            target_pages.add(notes_page)
+        last = -1
+        for sheet in (await gsheet_cog.sheet_list(file_id))["sheets"]:
+            props = sheet["properties"]
+            if positions is not None:
+                positions[str(props["sheetId"])] = props["index"]
+            if str(props["sheetId"]) in target_pages and props["index"] > last:
+                last = props["index"]
+        return last + 1
+
+    async def _group_file_index_for(self, gsheet_cog, hunt, file_id, puzzle, *, positions=None):
+        """Where *puzzle*'s unsolved block goes in a group's file: a target's
+        with the targets at the far left (_group_file_target_index), any other
+        puzzle's before the first solved puzzle's tabs (None: the end)."""
+        if getattr(puzzle, "is_target", False):
+            return await self._group_file_target_index(
+                gsheet_cog, hunt, file_id, exclude_id=puzzle.id, positions=positions)
+        return await self._group_file_open_index(
+            gsheet_cog, hunt, file_id, exclude_id=puzzle.id, positions=positions)
+
+    async def _solve_in_group_file(self, gsheet_cog, hunt, puzzle) -> None:
+        """Solve placement in a group's file (13 December rules 6 and 6a). A
+        subpuzzle's tab goes green and stays in its parent's block. Any other
+        puzzle's tab and extras go green and to the end of the file, and its
+        subpuzzles' tabs follow, so the block stays together. The file itself
+        is settled by the caller (_settle_group_file_folder)."""
+        if puzzle.mini_of is not None:
+            await gsheet_cog.mark_solved_in_place(puzzle)
+            return
+        await gsheet_cog.move_puzzle_to_solved_sheet(puzzle, hunt=hunt)
+        followers = self._block_followers(puzzle)
+        if followers:
+            await gsheet_cog.move_tabs_to_index(puzzle.google_sheet_id, followers)
+
+    async def _unsolve_in_group_file(self, gsheet_cog, hunt, puzzle) -> None:
+        """The reverse of _solve_in_group_file: a subpuzzle's tab loses its
+        green where it is; any other puzzle's block comes back before the
+        first solved puzzle's tabs (it is already in place when there are
+        none)."""
+        if puzzle.mini_of is not None:
+            await gsheet_cog.mark_unsolved_in_place(puzzle)
+            return
+        positions: dict = {}
+        index = await self._group_file_index_for(
+            gsheet_cog, hunt, puzzle.google_sheet_id, puzzle, positions=positions)
+        here = positions.get(str(puzzle.google_page_id))
+        if index is not None and here is not None and here < index:
+            # It was solved before every other solved puzzle, so its block
+            # already sits just before theirs: nothing moves. (Moving a tab to
+            # an index on its RIGHT lands one short, and would split the block.)
+            index = None
+        await gsheet_cog.restore_puzzle_from_solved_sheet(
+            puzzle, restore_index=index, hunt=hunt)
+        followers = self._block_followers(puzzle)
+        if followers and index is not None:
+            own = 1 + sum(1 for s in puzzle.additional_sheets or [] if s.google_page_id)
+            await gsheet_cog.move_tabs_to_index(puzzle.google_sheet_id, followers,
+                                                index + own)
+
+    async def _settle_group_file_folder(self, hunt, file_id) -> None:
+        """Put a group's file in the folder its state calls for: the Solved
+        folder once EVERY group whose file it is has a solved target, the
+        hunt's folder otherwise (13 December rule 6). One file often holds
+        several groups. Moves it only when sheet_files says it is in the other
+        one, and records where it went. A move keeps the file's link. Never
+        raises: the solve or unsolve that led here is already applied, and
+        reconcile puts a file in the wrong folder right."""
+        try:
+            row = SheetFilesDb.row_of(hunt.id, file_id)
+            if not row or row["kind"] != sheet_location.FILE_GROUP:
+                return
+            groups = TagGroupJsonDb.groups_of_file(hunt.id, file_id)
+            targets = [PuzzleJsonDb.get_by_attr(id=g.target_puzzle_id) if g.target_puzzle_id
+                       else None for g in groups]
+            want = bool(targets) and all(t is not None and t.solved for t in targets)
+            if bool(row["in_solved_folder"]) == want:
+                return
+            gsheet_cog = self._gsheet_cog(hunt)
+            if gsheet_cog is None or not (hunt.drive_folder_id and hunt.solved_folder_id):
+                logger.warning("group file %s of hunt %s: no Drive folders; not moved",
+                               file_id, hunt.id)
+                return
+            if want:
+                await gsheet_cog.move_file(file_id, hunt.solved_folder_id, hunt.drive_folder_id)
+            else:
+                await gsheet_cog.move_file(file_id, hunt.drive_folder_id, hunt.solved_folder_id)
+            SheetFilesDb.set_in_solved_folder(hunt.id, file_id, want)
+        except Exception:
+            logger.exception("group file %s of hunt %s: could not settle its folder "
+                             "(!reconcile apply repairs it)", file_id, hunt.id)
 
     async def _mini_block_index(self, gsheet_cog, mini, *, solved: bool) -> dict:
         """`index=` for a mini's tab within its parent's block, as a keyword dict:
@@ -3227,8 +4977,8 @@ class PuzzleService:
     def _schedule_minis_side_after(self, hunt, puzzle) -> None:
         """A solve or unsolve of *puzzle* is committed: put its minis' tabs (or,
         for a mini, its own and its siblings') on the parent's side."""
-        if self._files_hunt_kw(hunt):
-            return
+        if sheet_location.in_own_file(hunt, puzzle):
+            return      # a file of its own: its minis' tabs are in it, always
         if puzzle.mini_of is not None:
             self.schedule_minis_side(hunt, puzzle.mini_of)
         elif puzzle.is_minimeta or TagGroupJsonDb.get_minimeta_group(puzzle.id) is not None:
@@ -3271,7 +5021,7 @@ class PuzzleService:
         moved: list = []
         try:
             gsheet_cog = self._gsheet_cog(hunt)
-            if gsheet_cog is None or self._files_hunt_kw(hunt):
+            if gsheet_cog is None:
                 return moved
             # Unsolved minis first, so the solved ones end after them on the
             # side they arrive at (the order within a block).
@@ -3281,7 +5031,9 @@ class PuzzleService:
                         parent = PuzzleJsonDb.get_by_attr(id=parent_id)
                         fresh = PuzzleJsonDb.get_by_attr(id=mini.id)
                         if (parent is None or fresh is None or fresh.mini_of != parent_id
-                                or not fresh.google_page_id):
+                                or not fresh.google_page_id
+                                # In its parent's file: nothing ever crosses.
+                                or sheet_location.in_own_file(hunt, fresh)):
                             continue
                         to_solved = bool(parent.on_solved_sheet)
                         tabs = [fresh, *[s for s in fresh.additional_sheets
@@ -3318,6 +5070,29 @@ class PuzzleService:
         except Exception:
             logger.exception("minis of puzzle %s: sync_minis_side failed", parent_id)
         return moved
+
+    async def sync_all_sheet_files(self) -> int:
+        """When the bot starts: bring sheet_files in step for every live hunt
+        (SheetFilesDb.sync_hunt), so a sync missed by a restart or a failed
+        write does not last. One hunt at a time, off the event loop; one hunt
+        failing does not stop the rest. Never raises. Returns hunts synced."""
+        done = added = removed = 0
+        try:
+            for hunt_id in await asyncio.to_thread(SheetFilesDb.live_hunt_ids):
+                try:
+                    plus, minus = await asyncio.to_thread(SheetFilesDb.sync_hunt, hunt_id)
+                    added, removed = added + plus, removed + minus
+                    done += 1
+                except Exception:
+                    logger.exception("start-up: sheet_files sync failed for hunt %s", hunt_id)
+        except Exception:
+            logger.exception("start-up: the sheet_files sync failed")
+        if added or removed:
+            # Nothing to put right is the normal case; anything else means a
+            # path changed a spreadsheet without syncing (find it and decorate it).
+            logger.info("start-up: sheet_files was out of step: added %d, removed %d "
+                        "row(s) across %d hunt(s)", added, removed, done)
+        return done
 
     async def sync_stranded_minis(self) -> int:
         """When the bot starts: carry home every mini whose tab is in the other
@@ -3377,6 +5152,26 @@ class PuzzleService:
         if puzzle.mini_of is None and self._wants_given_matching(puzzle):
             self.schedule_given_matching(hunt, puzzle.id)
 
+    async def _record_brought_back(self, hunt, puzzle, moved_from) -> None:
+        """An unsolve has brought *puzzle*'s tab back from the solved
+        spreadsheet (*moved_from* is its (page id, on_solved_sheet) before):
+        record where it was, so the old address is answered with the new one
+        (data.find_moved_sheet), and tell open browsers. Nothing when the tab
+        did not cross (an unsolve inside the solve delay, or a failed restore).
+        Never raises: the unsolve is already saved."""
+        old_page, was_across = moved_from
+        if (not was_across or puzzle.on_solved_sheet or not old_page
+                or str(puzzle.google_page_id or "") in ("", str(old_page))):
+            return
+        try:
+            SheetMovesDb.record_done(
+                hunt.id, puzzle.id, sheet_moves.UNSOLVE, hunt.solved_sheet_id or "",
+                str(old_page), "", hunt.google_sheet_id or "", str(puzzle.google_page_id),
+                datetime.datetime.now(tz=pytz.UTC))
+            await self.notifier.sheet_moved(hunt, [puzzle.id])
+        except Exception:
+            logger.exception("unsolve: could not record where puzzle %s's tab was", puzzle.id)
+
     async def _leave_solved(self, guild, hunt, puzzle, after_commit=None):
         """Side effects of leaving the solved state: restore the sheet, commit,
         refresh the metas, unarchive a mini thread, undo a round solve.
@@ -3384,10 +5179,17 @@ class PuzzleService:
         where unsolve announces. Returns (failed_group_ids, failed_puzzle_ids).
         """
         failed_puzzle_ids = []
+        self._cancel_solve_move(puzzle)
         moved_from = (puzzle.google_page_id, puzzle.on_solved_sheet)
         gsheet_cog = self._gsheet_cog(hunt)
-        if gsheet_cog is not None and self._files_hunt_kw(hunt):
-            # Files hunt: an own file keeps its tabs in place (the file moves
+        if gsheet_cog is not None and sheet_location.in_group_file(puzzle):
+            try:
+                await self._unsolve_in_group_file(gsheet_cog, hunt, puzzle)
+            except Exception:
+                logger.exception("unsolve: sheet restore failed for puzzle %s", puzzle.id)
+                failed_puzzle_ids.append(puzzle.id)
+        elif gsheet_cog is not None and self._own_file_kw(hunt, puzzle):
+            # A file of its own: it keeps its tabs in place (the file moves
             # back), so no index; a mini goes back before the first solved mini
             # in its minimeta's file, by the creation rule (this mini excluded:
             # its tab is still at the solved end).
@@ -3423,6 +5225,15 @@ class PuzzleService:
                         puzzle.is_target, existing)
                     await gsheet_cog.restore_puzzle_from_solved_sheet(
                         puzzle, restore_index=restore_idx)
+                    # Unsolved inside the solve delay: its subpuzzles' tabs
+                    # went to the end with it and come back with it. (After
+                    # the crossing they are carried by sync_minis_side.)
+                    followers = [] if moved_from[1] else self._block_followers(puzzle)
+                    if followers:
+                        own = 1 + sum(1 for s in puzzle.additional_sheets or []
+                                      if s.google_page_id)
+                        await gsheet_cog.move_tabs_to_index(
+                            gsheet_cog.spreadsheet_of(puzzle), followers, restore_idx + own)
             except Exception:
                 # As the files branch: a failed restore (e.g. a Sheets quota
                 # 429) is badged, not fatal -- the DB state below is still
@@ -3441,6 +5252,9 @@ class PuzzleService:
         if after_commit is not None:
             await after_commit()
 
+        # Recorded and pushed first: the extension follows a browser tab only
+        # in the few seconds after its tab left (see after_solve_move).
+        await self._record_brought_back(hunt, puzzle, moved_from)
         await self._refresh_links_to_moved(hunt, puzzle, moved_from)
 
         # Refresh metas so the unsolved answer disappears from the meta sheet.
@@ -3490,6 +5304,8 @@ class PuzzleService:
             hidden.solve_time = None
             hidden.status = "active"
             TagGroupJsonDb.commit(hidden)
+        if sheet_location.in_group_file(puzzle):
+            await self._settle_group_file_folder(hunt, puzzle.google_sheet_id)
         return failed_group_ids, failed_puzzle_ids
 
     @pushes_board(matching=True)
@@ -3609,7 +5425,22 @@ class PuzzleService:
             # every tag into it, and a mini whose tag went with no new one
             # written has no parent and is found by nothing.
             self._rehome_minis(hunt, puzzle, minis, hidden=True)
+            # Read before the delete takes the tags: its members, for rule 8.
+            group_file = getattr(target_group, "google_sheet_id", "") or ""
+            members = ([p.id for p in PuzzleJsonDb.get_all_from_tag_group(target_group.id)
+                        if p.id != puzzle.id]
+                       if isinstance(group_file, str) and group_file
+                       and sheet_location.groups_get_files(hunt) else [])
             TagGroupJsonDb.delete(target_group.id)
+            if members or (isinstance(group_file, str) and group_file
+                           and sheet_location.groups_get_files(hunt)):
+                # The group is gone, as if deleted keeping its puzzles (user,
+                # 2026-12-25): each member left feeding nothing goes back to a
+                # file of its own, and the file is this puzzle's own again once
+                # only its tabs are left. Scheduled: the edge holds their locks.
+                self._spawn_sheet_task(
+                    sheet_ops.after_group_deleted(self, hunt, group_file, members),
+                    f"the sheets of group {target_group.id}, converted to a puzzle")
             # Drop every edge to the deleted group (normally just the 'target'
             # self-edge), not just puzzle.tags — leaving one in tag_edges makes the
             # next commit's tag-sync try to INSERT a row against the tag_group we
@@ -3758,6 +5589,7 @@ class PuzzleService:
             return False
 
     @pushes_board(matching=_not_a_mini)
+    @syncs_sheet_files()
     async def delete_puzzle(self, guild, hunt, puzzle, *, refresh_parent=True,
                             clue_targets=None):
         """Delete a puzzle: sheet tab, DB record, Discord channel, then refresh any
@@ -3810,7 +5642,7 @@ class PuzzleService:
         # file -- every extra of a mini (its tabs are in its parent's file) and of
         # a tabs-hunt puzzle -- must have its tab removed here or it is left
         # behind (seen on the test site, 2026-12-12).
-        own_file = puzzle.google_sheet_id if not puzzle.mini_of else None
+        own_file = puzzle.google_sheet_id if sheet_location.has_own_file(puzzle) else None
         for sheet in list(puzzle.additional_sheets or []):
             if own_file and sheet.google_sheet_id == own_file:
                 continue
@@ -3949,6 +5781,7 @@ class PuzzleService:
         return None
 
     @pushes_board(matching=True)
+    @syncs_sheet_files()      # deletes its puzzles' files itself, not through delete_puzzle
     async def delete_round(self, guild, hunt, tag_group, keep_puzzles=True):
         """Delete a group's Discord category (including its solved-divider channel)
         and the group DB record. Per-puzzle/channel failures are isolated: one
@@ -4016,15 +5849,24 @@ class PuzzleService:
         other_fed_group_ids = set()
         clue_targets: set = set()
         deleted_files = set()
+        # The group's file. When every puzzle with a tab in it is being
+        # deleted and no other group names it, the whole file goes in one
+        # call: the last tab of a spreadsheet cannot be deleted on its own.
+        group_file = getattr(tag_group, "google_sheet_id", "") or ""
+        if not isinstance(group_file, str):
+            group_file = ""
+        if group_file and await self._delete_whole_group_file(
+                hunt, tag_group, group_file, deleted_ids):
+            deleted_files.add(group_file)
         for puzzle in to_delete:
             # Its clues go with its row (FK cascade): note the tables they were on.
             clue_targets |= self._clue_target_ids(hunt, puzzle)
             gsheet_cog = self._gsheet_cog(hunt)
-            if puzzle.mini_of and puzzle.google_sheet_id in deleted_files:
-                # Files hunt: this mini's tab was in its minimeta's file, which
-                # was deleted above (parents come first) -- nothing left to delete.
+            if puzzle.google_sheet_id and puzzle.google_sheet_id in deleted_files:
+                # Its tab was in a file deleted above: its parent's (a mini,
+                # parents come first) or the group's -- nothing left to delete.
                 gsheet_cog = None
-            elif puzzle.google_sheet_id and not puzzle.mini_of:
+            elif sheet_location.has_own_file(puzzle):
                 deleted_files.add(puzzle.google_sheet_id)
             if gsheet_cog is not None:
                 try:
@@ -4164,7 +6006,42 @@ class PuzzleService:
 
         TagGroupJsonDb.delete(tag_group.id)
         await self.refresh_header_links(hunt, orphaned_feeders, reload=True)
+        if group_file and group_file not in deleted_files \
+                and sheet_location.groups_get_files(hunt):
+            # Rule 8: the kept puzzles go back to files of their own, and the
+            # group's file goes once nothing is left in it. In the background:
+            # each move takes its puzzle's lock (this edge holds them now).
+            self._spawn_sheet_task(
+                sheet_ops.after_group_deleted(
+                    self, hunt, group_file, [p.id for p in to_keep if p.id not in deleted_ids]),
+                f"the sheets of deleted group {tag_group.id}")
         return failed_channels
+
+    async def _delete_whole_group_file(self, hunt, tag_group, file_id, deleted_ids) -> bool:
+        """Remove *tag_group*'s file whole when its deletion leaves nothing
+        in it: no other group names it, and every puzzle whose tab is in it is
+        in *deleted_ids*. To the bin, not a permanent delete: the group's notes
+        tab and tabs added by hand go with it. True when the file has gone. A
+        failure is logged and False (the tabs are then removed one by one, as
+        far as they can be)."""
+        try:
+            if file_id in (hunt.google_sheet_id, hunt.solved_sheet_id):
+                return False
+            if any(g.id != tag_group.id for g in TagGroupJsonDb.groups_of_file(hunt.id, file_id)):
+                return False
+            if any(p.google_sheet_id == file_id and p.id not in deleted_ids
+                   for p in PuzzleJsonDb.get_all_from_hunt(hunt.id)):
+                return False
+            gsheet_cog = self._gsheet_cog(hunt)
+            if gsheet_cog is None:
+                return False
+            await gsheet_cog.trash_file(file_id)
+            SheetFilesDb.drop_group(hunt.id, file_id)
+            drive_sharing.forget_file(file_id)
+            return True
+        except Exception:
+            logger.exception("delete_round: could not delete group file %s", file_id)
+            return False
 
     async def _relocate_kept_puzzle(self, guild, hunt, tag_group, puzzle, channel,
                                     doomed_category_ids: AbstractSet[int] = frozenset()):
@@ -5186,6 +7063,8 @@ class PuzzleService:
         """Fold *meta* into *destination*'s category, reverting meta to channel-home.
 
         Raises RuntimeError("no_target_puzzle") if meta's target is missing,
+        "discord_error" if the one request that moves the channels failed
+        (channels moved before the failed request stay moved; try again),
         "bad_destination" if the destination has no category, or "would_overflow"
         if placing the channels would push the destination past the soft cap and not
         *force*. Returns *destination*."""
@@ -5207,13 +7086,52 @@ class PuzzleService:
 
         keep_ids = set()
         owned_ids = {c.id for c in owned}
-        for channel, puzzle in moves:
+        # When everything fits in the destination's one category, the channels
+        # go in together, in ONE request. A loop of single moves scatters them
+        # either side of the solved line (each makes discord.py renumber every
+        # text channel in the server from a stale cache; user, 2026-12-25).
+        together = (not category_layout.is_split(destination, TagGroupCategoryDb)
+                    and category_layout.puzzle_count(dest_primary) + len(moves)
+                    <= category_layout.CATEGORY_SOFT_LIMIT)
+        if together:
+            items = [(channel, bool(getattr(puzzle, "solved", False)))
+                     for channel, puzzle in moves
+                     if getattr(channel, "category_id", None) != dest_primary.id]
+            try:
+                await self._place_channels_together(
+                    guild, dest_primary, items, reason="consolidate_to")
+            except Exception as error:
+                # Stop here. Discord takes one channel per request, so the
+                # channels of the requests before the failed one HAVE moved;
+                # the group keeps its category, and a second try moves the
+                # rest (those already in the destination are left out above).
+                logger.exception("consolidate_to: could not place the channels of group %s "
+                                 "in category %s", meta.id, dest_primary.id)
+                raise RuntimeError("discord_error") from error
+            await self._wait_until_in_category(dest_primary, [ch for ch, _ in items])
+            for channel, _puzzle in moves:
+                # A channel the cache still shows in a category that is about
+                # to be deleted is kept, whatever the request said.
+                if getattr(channel, "category_id", None) in owned_ids:
+                    keep_ids.add(channel.id)
+                    logger.warning(
+                        "consolidate_to: channel %s not relocated out of the source; "
+                        "leaving it in place", getattr(channel, "id", "?"))
+        # Otherwise the destination is split, or will have to split to take
+        # them: each channel is placed by the layout's own rules, one at a time.
+        for channel, puzzle in ([] if together else moves):
             solved = getattr(puzzle, "solved", False)
+            was_in = getattr(channel, "category_id", None)
             if getattr(puzzle, "is_target", False):
                 moved = await self._place_channel_in_category(dest_primary, channel, solved)
             else:
                 moved = await category_layout.move_channel_to_owner(
                     guild, destination, TagGroupCategoryDb, channel, solved)
+            if moved:
+                # Each single move renumbers every text channel in the server
+                # from the cache: wait until the cache shows THIS move before
+                # the next one is worked out from it.
+                await self._wait_until_left(channel, was_in)
             if not moved or getattr(channel, "category_id", None) in owned_ids:
                 keep_ids.add(channel.id)
                 logger.warning(
@@ -5328,10 +7246,10 @@ class PuzzleService:
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is not None:
             await gsheet_cog.update_puzzle(puzzle, True)
-            if self._files_hunt_kw(hunt) and puzzle.google_sheet_id \
-                    and not puzzle.mini_of:
-                # Files hunt: a puzzle's own file is named after it (a mini's
-                # tab is in its minimeta's file -- the tab rename above is all).
+            if sheet_location.has_own_file(puzzle):
+                # A puzzle's own file is named after it (a mini's tab is in
+                # its minimeta's file, and a group's file is not one puzzle's:
+                # the tab rename above is all).
                 # Best-effort: the id and link are unchanged, so a stale file
                 # name is cosmetic and must not skip the refreshes below.
                 try:
@@ -5577,7 +7495,9 @@ class PuzzleService:
             raise RuntimeError("mini_of_a_mini")
         if self.mini_name_taken(minimeta.id, name):
             raise RuntimeError("mini_exists")
-        files_mode = hunt.sheet_mode == "files"
+        # The mini's tab goes where its parent's is: in the parent's file when
+        # it has one (or should have: a files hunt whose copy failed).
+        files_mode = sheet_location.in_own_file(hunt, minimeta)
         if files_mode and not minimeta.google_sheet_id:
             raise RuntimeError("parent_sheet_missing")
 
@@ -5616,8 +7536,15 @@ class PuzzleService:
                 existing = PuzzleJsonDb.get_all_from_hunt(hunt.id)
                 insert_idx = await gsheet_cog.compute_insert_index(  # minis are regular
                     False, existing, spreadsheet_id=gsheet_cog.spreadsheet_of(mini))
+            # The sheet code makes a mini's tab where its file id says, but it
+            # reads a files-mode hunt as "this mini must have a file". A mini of
+            # a parent that is a tab of the hunt's spreadsheet has none, rightly,
+            # so in that one case (a hunt holding both kinds) the hunt is
+            # withheld and the tab is made as in a tabs hunt.
+            tab_in_files_mode = (not files_mode
+                                 and sheet_location.new_sheets_get_own_file(hunt))
             await gsheet_cog.create_puzzle_spreadsheet(
-                mini, index=insert_idx, hunt=hunt,
+                mini, index=insert_idx, hunt=None if tab_in_files_mode else hunt,
                 **self._header_links_kw(self._links_to_safe(hunt, [minimeta])))
 
         PuzzleJsonDb.commit(mini)
@@ -5728,6 +7655,7 @@ class PuzzleService:
         sheet_id = sheets[index - 1].id
         await self.remove_sheet(hunt, puzzle, sheet_id)
 
+    @syncs_sheet_files()
     async def create_hunt_solved_sheet(self, hunt) -> str:
         """Create the hunt's solved-puzzles spreadsheet and record it (C7).
 
@@ -5748,7 +7676,9 @@ class PuzzleService:
         no Sheets cog. Truthiness covers both spellings of "not set", and the
         commit happens only after a sheet really exists.
         """
-        if hunt.sheet_mode == "files":
+        # A solved spreadsheet is a tabs-hunt setting: it can be turned on
+        # only while the mode is tabs.
+        if sheet_location.new_sheets_get_own_file(hunt):
             raise RuntimeError("files_mode_no_solved_sheet")
         if hunt.solved_sheet_id:
             raise RuntimeError("solved_sheet_exists")
@@ -5757,6 +7687,14 @@ class PuzzleService:
             raise RuntimeError("gsheet_unavailable")
         hunt.solved_sheet_id = await gsheet_cog.create_solved_sheet(hunt.name)
         HuntJsonDb.commit(hunt)
+        if hunt.drive_folder_id:
+            # A hunt that has a folder (its mode was changed mid-hunt) keeps
+            # everything in it: delete_hunt and sharing go by the folder.
+            try:
+                await gsheet_cog.move_file(hunt.solved_sheet_id, hunt.drive_folder_id)
+            except Exception:
+                logger.exception("could not move the new solved spreadsheet %s into the "
+                                 "hunt's folder %s", hunt.solved_sheet_id, hunt.drive_folder_id)
         drive_sharing.schedule_preshare_hunt(self.bot, hunt)
         return hunt.solved_sheet_id
 
@@ -5950,8 +7888,9 @@ class PuzzleService:
         return None
 
     @pushes_board(matching=True)
+    @syncs_sheet_files()
     async def create_puzzle(self, guild, hunt, round_data, name, is_meta=False, notifier=None,
-                            on_channel_clash="suffix"):
+                            on_channel_clash="suffix", sheet_file=""):
         """Create a new puzzle: DB row + Google sheet + Discord channel.
 
         Mirrors the old cog path but calls *discord_channels* module functions
@@ -6042,7 +7981,27 @@ class PuzzleService:
             # A files hunt's puzzle gets its own file (created inline, before the
             # channel, so a failure fails the create): no tab order to fit into.
             insert_idx = None
-            if hunt.sheet_mode != "files":
+            shares_hunt_sheet = False
+            group_file = getattr(round_data, "google_sheet_id", "") if round_data is not None else ""
+            if sheet_file:
+                # A new target asked into another group's spreadsheet
+                # (create_tag_group's sheet_group): a tab there, with the
+                # targets at the far left.
+                new_puzzle.google_sheet_id = sheet_file
+                new_puzzle.shared_file = True
+                insert_idx = await self._group_file_target_index(gsheet_cog, hunt, sheet_file)
+            elif isinstance(group_file, str) and group_file and not is_meta:
+                # A puzzle made in a group that has a file is a tab there, in
+                # every mode: before the solved puzzles' tabs.
+                new_puzzle.google_sheet_id = group_file
+                new_puzzle.shared_file = True
+                insert_idx = await self._group_file_open_index(gsheet_cog, hunt, group_file)
+            elif (not sheet_location.new_sheets_get_own_file(hunt)
+                  or (shares_hunt_sheet := not is_meta
+                      and sheet_location.ungrouped_share_hunt_sheet(hunt))):
+                # A tab in the hunt's spreadsheet: every puzzle of a tabs hunt,
+                # and in a groups hunt a puzzle with no group's file to go to,
+                # when the hunt keeps those together.
                 existing = PuzzleJsonDb.get_all_from_hunt(hunt.id)
                 insert_idx = await gsheet_cog.compute_insert_index(
                     new_puzzle.is_target, existing,
@@ -6054,11 +8013,15 @@ class PuzzleService:
                     and default_edge_for_group(round_data) == "feeds":
                 header_links = self._links_to_safe(
                     hunt, None, fed_group_ids=[round_data.id])
+            # With no hunt the cog makes a tab (its tabs path), not a file.
             await gsheet_cog.create_puzzle_spreadsheet(
-                new_puzzle, index=insert_idx, hunt=hunt,
+                new_puzzle, index=insert_idx, hunt=None if shares_hunt_sheet else hunt,
                 **self._header_links_kw(header_links))
 
         PuzzleJsonDb.commit(new_puzzle)
+        if sheet_location.in_group_file(new_puzzle):
+            # Made in its group's file: it "doesn't move on its own" (rule 2).
+            self._mark_sheet_moved(new_puzzle)
 
         # Persist the membership edge for the assigned group. A bare commit inserts
         # the tags row with the DB default ('feeds'), so without this every new puzzle
@@ -6146,7 +8109,8 @@ class PuzzleService:
 
     @pushes_board(matching=True)
     async def create_tag_group(self, guild, hunt, name, notifier=None,
-                               meta_puzzle_name=None, round_type="Metapuzzle"):
+                               meta_puzzle_name=None, round_type="Metapuzzle",
+                               sheet_group=None):
         """Create a new metapuzzle/round: category clone + group row + optional meta puzzle.
 
         Returns (TagGroupData, PuzzleData) when ``meta_puzzle_name`` is not False,
@@ -6155,9 +8119,22 @@ class PuzzleService:
         ``meta_puzzle_name``: name for the meta puzzle. Defaults to group ``name``.
         Pass a string to override it.  Pass ``False`` to skip (no meta / Group).
         ``round_type`` lets callers specify group classification.
+        ``sheet_group`` (a TagGroupData; user, 2026-12-25): the new target
+        puzzle's sheet is a TAB in that group's spreadsheet, with the targets
+        at its far left, and the new group shares that file. Default (None):
+        the target gets a sheet of its own. Either way the new group keeps a
+        Discord category of its own: sharing a sheet says nothing about
+        categories. Raises RuntimeError("no_group_file") when that group has
+        no spreadsheet and cannot have one, before anything is created.
         """
         mp_name = meta_puzzle_name if isinstance(meta_puzzle_name, str) else name
         create_meta = meta_puzzle_name is not False
+        sheet_file = ""
+        if sheet_group is not None and create_meta:
+            shared = await self.ensure_group_file(hunt, sheet_group)
+            if not shared["ok"]:
+                raise RuntimeError("no_group_file")
+            sheet_file = shared["file_id"]
         if TagGroupJsonDb.check_duplicates_in_hunt(name, hunt):
             raise RuntimeError("round_exists")
         if create_meta and PuzzleJsonDb.check_duplicates_in_hunt(mp_name, hunt.id):
@@ -6223,6 +8200,10 @@ class PuzzleService:
             TagGroupJsonDb.commit(new_round)
 
             if is_group:
+                # Its own spreadsheet, in a groups hunt (user, 2026-12-25).
+                # Best-effort: a group with no file is still a group, and
+                # `!collect_sheets` makes the file later.
+                await self._group_formed_without_target(hunt, new_round)
                 # Group: no meta puzzle — but post a welcome.
                 if notifier is not None:
                     await notifier.welcome(
@@ -6237,10 +8218,17 @@ class PuzzleService:
             if create_meta:
                 puzzle = await self.create_puzzle(
                     guild, hunt, new_round, mp_name, is_meta=True, notifier=notifier,
+                    sheet_file=sheet_file,
                 )
                 new_round.target_puzzle_id = puzzle.id
 
             TagGroupJsonDb.commit(new_round)
+            if new_round.target_puzzle_id and sheet_file:
+                # Asked for by name, so in any mode: the new group shares the
+                # file its target was made in.
+                await self.ensure_group_file(hunt, new_round)
+            elif new_round.target_puzzle_id:
+                await self._group_gained_target(hunt, new_round)
 
             return new_round, puzzle
         except Exception:
@@ -7720,28 +9708,40 @@ class PuzzleService:
         overwrites = self._gating_overwrites(guild, team_role)
         return await self._apply_gating_overwrites(guild, hunt, overwrites)
 
+    @syncs_sheet_files()
     async def set_sheet_mode(self, hunt, mode: str, *, guild_parent_id: str | None) -> None:
-        """Switch a hunt between "tabs" and "files" sheet mode.
+        """Change a hunt's sheet mode: "tabs", "files" or "groups".
 
-        Allowed only while the hunt has no puzzle and no tag group. Raises
-        RuntimeError("bad_sheet_mode"), ("sheet_mode_locked") or
-        ("gsheet_unavailable"). The same mode is a no-op. Lock-free: callers hold
-        hunt_sheet_lock at the edge, like create_hunt_solved_sheet.
+        Allowed at any time (user, 2026-12-24). A mode is only the default for
+        what happens NEXT, so with puzzles or groups in the hunt nothing that
+        exists changes: no sheet moves, is renamed or is deleted, and every
+        link stays as it is (_set_mode_in_place). Raises
+        RuntimeError("bad_sheet_mode") or ("gsheet_unavailable"). The same mode
+        is a no-op. Lock-free: callers hold hunt_sheet_lock at the edge, like
+        create_hunt_solved_sheet.
 
-        tabs -> files: make the hunt folder (under ``guild_parent_id``) and its
-        Solved subfolder, MOVE the existing hunt spreadsheet in and rename it
-        "<hunt> Reference", drop an (empty) solved spreadsheet. files -> tabs:
-        move the reference spreadsheet back out to ``guild_parent_id`` (the Drive
-        root when None), rename it to the hunt name, delete both folders.
-        Spreadsheets created without a parent sit in the service account's root,
-        addressed by Drive's "root" alias.
+        An EMPTY hunt (no puzzle, no group) is also tidied, as it always was.
+        tabs -> files or groups: make the hunt folder (under
+        ``guild_parent_id``) and its Solved subfolder, MOVE the existing hunt
+        spreadsheet in and rename it "<hunt> Reference", drop an (empty) solved
+        spreadsheet. files or groups -> tabs: move the reference spreadsheet
+        back out to ``guild_parent_id`` (the Drive root when None), rename it to
+        the hunt name, delete both folders. Spreadsheets created without a
+        parent sit in the service account's root, addressed by Drive's "root"
+        alias.
         """
-        if mode not in ("tabs", "files"):
+        if mode not in sheet_location.SHEET_MODES:
             raise RuntimeError("bad_sheet_mode")
         if mode == hunt.sheet_mode:
             return
-        if PuzzleJsonDb.get_all_from_hunt(hunt.id) or TagGroupJsonDb.get_all(hunt.id):
-            raise RuntimeError("sheet_mode_locked")
+        wants_folder = sheet_location.mode_uses_folder(mode)
+        occupied = bool(PuzzleJsonDb.get_all_from_hunt(hunt.id)
+                        or TagGroupJsonDb.get_all(hunt.id))
+        if occupied or wants_folder == bool(hunt.drive_folder_id):
+            # Mid-hunt, or between two modes that keep the same things (files
+            # and groups): only the defaults change.
+            await self._set_mode_in_place(hunt, mode, guild_parent_id)
+            return
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is None:
             raise RuntimeError("gsheet_unavailable")
@@ -7772,9 +9772,9 @@ class PuzzleService:
             await gsheet_cog.move_file(sid, ",".join(prev), folder)
             in_created["v"] = False
 
-        old_name = hunt.name if mode == "files" else f"{hunt.name} Reference"
+        old_name = hunt.name if wants_folder else f"{hunt.name} Reference"
         try:
-            if mode == "files":
+            if wants_folder:
                 folder = await self._create_hunt_folder(
                     gsheet_cog, hunt.name, guild_parent_id or None)
                 undo.append(lambda: delete_created(folder))
@@ -7796,6 +9796,13 @@ class PuzzleService:
                 undo.append(lambda: gsheet_cog.move_file(sid, old_folder, back_from))
                 await gsheet_cog.rename_file(sid, hunt.name)
                 undo.append(lambda: gsheet_cog.rename_file(sid, old_name))
+                if hunt.solved_sheet_id:
+                    # A solved spreadsheet moved into the folder by an earlier
+                    # mid-hunt switch comes out too: the folder is deleted below,
+                    # and the hunt still names it.
+                    solved_sid = hunt.solved_sheet_id
+                    await gsheet_cog.move_file(solved_sid, target, hunt.drive_folder_id)
+                    undo.append(lambda: gsheet_cog.move_file(solved_sid, old_folder, back_from))
                 hunt.drive_folder_id = ""
                 hunt.solved_folder_id = ""
             hunt.sheet_mode = mode
@@ -7806,7 +9813,7 @@ class PuzzleService:
             await self._run_undo(undo)
             raise
         # Committed: what remains is best-effort cleanup, logged, never raised.
-        leftovers = [old_solved] if mode == "files" else old_folders
+        leftovers = [old_solved] if wants_folder else old_folders
         for file_id in leftovers:
             if file_id:
                 try:
@@ -7817,6 +9824,59 @@ class PuzzleService:
                     logger.exception("set_sheet_mode: could not delete %s", file_id)
                 else:
                     drive_sharing.forget_file(file_id)
+        drive_sharing.schedule_preshare_hunt(self.bot, hunt)
+
+    async def _set_mode_in_place(self, hunt, mode, guild_parent_id) -> None:
+        """The mid-hunt switch: change the defaults and nothing else. Every
+        sheet stays where it is and keeps its link; a solved spreadsheet the
+        hunt has keeps taking the tabs of the hunt's spreadsheet when they are
+        solved; nothing is renamed or deleted.
+
+        A hunt that has never had a Drive folder gets one, with its Solved
+        folder, the first time a mode needs it (the switch away from tabs).
+        The hunt's own spreadsheet, and its solved one, are then moved INTO
+        that folder: a file moved between folders keeps its link, and it keeps
+        true what sharing and delete_hunt rely on, that a hunt with a folder
+        has everything in it. Switching back to tabs leaves the folder and its
+        files alone. A failure before the commit undoes what was made."""
+        snapshot = (hunt.sheet_mode, hunt.drive_folder_id, hunt.solved_folder_id)
+        undo: list = []
+        try:
+            if sheet_location.mode_uses_folder(mode) and not hunt.drive_folder_id:
+                gsheet_cog = self._gsheet_cog(hunt)
+                if gsheet_cog is None:
+                    raise RuntimeError("gsheet_unavailable")
+                folder = await self._create_hunt_folder(
+                    gsheet_cog, hunt.name, guild_parent_id or None)
+                moved_in: list = []     # spreadsheets now inside the new folder
+
+                async def remove_folder():
+                    # Deleting a Drive folder deletes what is in it.
+                    if moved_in:
+                        logger.error("set_sheet_mode: not deleting folder %s -- a "
+                                     "spreadsheet may still be inside it", folder)
+                        return
+                    await gsheet_cog.delete_file(folder)
+                undo.append(remove_folder)
+                solved_folder = await gsheet_cog.create_folder("Solved", folder)
+                for sheet_id in (hunt.google_sheet_id, hunt.solved_sheet_id):
+                    if not sheet_id:
+                        continue
+                    moved_in.append(sheet_id)       # before the call: a failed move is ambiguous
+                    prev = await gsheet_cog.move_file(sheet_id, folder)
+
+                    async def move_back(sheet_id=sheet_id, prev=prev):
+                        if prev:
+                            await gsheet_cog.move_file(sheet_id, ",".join(prev), folder)
+                            moved_in.remove(sheet_id)
+                    undo.append(move_back)      # undone newest first: before remove_folder
+                hunt.drive_folder_id, hunt.solved_folder_id = folder, solved_folder
+            hunt.sheet_mode = mode
+            HuntJsonDb.commit(hunt)
+        except BaseException:
+            hunt.sheet_mode, hunt.drive_folder_id, hunt.solved_folder_id = snapshot
+            await self._run_undo(undo)
+            raise
         drive_sharing.schedule_preshare_hunt(self.bot, hunt)
 
     @staticmethod
@@ -7862,7 +9922,8 @@ class PuzzleService:
                           create_solved_sheet=False,
                           guild_id=0, creator=None, confirm_existing_role=False,
                           sheet_mode="files", voice_per_puzzle=None,
-                          header_style=DEFAULT_HEADER_STYLE, team_name=None):
+                          header_style=DEFAULT_HEADER_STYLE, team_name=None,
+                          shared_unassigned_sheet=None):
         """Create a hunt: Discord category/channels + Google Sheet + DB row.
 
         ``team_name`` is stored cleaned (bot.core.team_name); one too long raises
@@ -7885,11 +9946,11 @@ class PuzzleService:
         RuntimeError("files_mode_no_solved_sheet") for a files hunt asked to
         have a solved spreadsheet. Returns the committed HuntData.
         """
-        if sheet_mode not in ("tabs", "files"):
+        if sheet_mode not in sheet_location.SHEET_MODES:
             raise RuntimeError("bad_sheet_mode")
         if header_style not in HEADER_STYLES:
             raise RuntimeError("bad_header_style")
-        if sheet_mode == "files" and create_solved_sheet:
+        if sheet_location.mode_uses_folder(sheet_mode) and create_solved_sheet:
             raise RuntimeError("files_mode_no_solved_sheet")
         team_name = clean_team_name(team_name)
         # Scoped to the INVOKING guild (M6). guild.id is the Discord snowflake --
@@ -7942,7 +10003,7 @@ class PuzzleService:
         solved_sheet_id = ""
         drive_folder_id = ""
         solved_folder_id = ""
-        if gsheet_cog is not None and sheet_mode == "files":
+        if gsheet_cog is not None and sheet_location.mode_uses_folder(sheet_mode):
             settings = GuildSettingsDb.get(guild.id)
             parent_id = (getattr(settings, "drive_parent_id", "") or None)
             made: list = []   # folders this call created, deleted if a later step fails
@@ -7989,6 +10050,7 @@ class PuzzleService:
             new_hunt.solved_sheet_id = solved_sheet_id
 
         HuntJsonDb.commit(new_hunt)
+        _sync_sheet_files(new_hunt)
         # Voice (best-effort): an explicit choice wins; else the guild toggle is
         # the default for new hunts.
         try:
@@ -8001,6 +10063,16 @@ class PuzzleService:
                 new_hunt.voice_per_puzzle = True
         except Exception:
             logger.exception("create_hunt: could not default voice_per_puzzle for %s", name)
+        # Where a groups hunt keeps puzzles with no group: together in its
+        # Reference spreadsheet (the column's default) unless asked otherwise.
+        # A narrow-setter column, so set after the row exists.
+        if shared_unassigned_sheet is False:
+            try:
+                HuntJsonDb.set_shared_unassigned_sheet(new_hunt.id, False)
+                new_hunt.shared_unassigned_sheet = False
+            except Exception:
+                logger.exception("create_hunt: could not turn off shared_unassigned_sheet "
+                                 "for %s", name)
         try:
             HuntJsonDb.set_header_style(new_hunt.id, header_style)
             new_hunt.header_style = header_style
@@ -8101,7 +10173,9 @@ class PuzzleService:
         survivors: list[str] = []
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is not None:
-            if hunt.sheet_mode == "files" and hunt.drive_folder_id:
+            # By what the hunt HAS, not its mode (it may have changed mid-hunt):
+            # a hunt with a Drive folder keeps every spreadsheet in it.
+            if hunt.drive_folder_id:
                 # Deleting an owned folder takes its descendants (reference, puzzle
                 # files, Solved/) with it. Tolerant like delete_hunt_spreadsheet:
                 # a Drive failure is logged and the teardown carries on.
@@ -8114,7 +10188,7 @@ class PuzzleService:
             elif hunt.google_sheet_id:
                 if not await gsheet_cog.delete_hunt_spreadsheet(hunt.google_sheet_id):
                     survivors.append(hunt.google_sheet_id)
-            if hunt.sheet_mode != "files" and hunt.solved_sheet_id:
+            if not hunt.drive_folder_id and hunt.solved_sheet_id:
                 if not await gsheet_cog.delete_hunt_spreadsheet(hunt.solved_sheet_id):
                     survivors.append(hunt.solved_sheet_id)
         # A file that outlives the hunt keeps its named Drive permissions, and

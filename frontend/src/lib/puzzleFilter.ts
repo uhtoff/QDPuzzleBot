@@ -22,6 +22,12 @@ export function filterActive(f: PuzzleFilter): boolean {
   );
 }
 
+/** How many of the filters other than the search box are in use: what the phone's
+ *  "Filter and sort" button counts, since the search box stays in view beside it. */
+export function filterCount(f: PuzzleFilter): number {
+  return [f.statuses.length > 0, f.priorities.length > 0, f.types.length > 0, f.hideSolved].filter(Boolean).length;
+}
+
 /** `rounds: false` searches only the puzzle's name and answer; the By group
  *  view uses that, because there the groups themselves are the rounds. */
 export function puzzleMatches(p: Filterable, f: PuzzleFilter, { rounds = true } = {}): boolean {

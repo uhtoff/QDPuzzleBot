@@ -37,15 +37,17 @@ STAMP_SYMBOLS = ("circle-white", "circle-black", "square", "cross", "dot", "star
 MAX_POINTS = 2000
 MAX_TEXT = 500
 
-#: Blank margin around the image that marks may be drawn in, as a fraction of
-#: the image's width/height on each side. MUST match MARKUP_MARGIN in
-#: frontend/src/lib/canvasMath.ts — the editor clamps to the same bounds.
+#: The blank band drawn around the image (and around a board that has grown), as a
+#: fraction of the image's width/height on each side. MUST match MARKUP_MARGIN in
+#: frontend/src/lib/canvasMath.ts. The editor holds new ink inside the board as it is now
+#: plus this band; the server's own limit is MARK_REACH below.
 MARGIN = 0.25
 
-#: How far outside the image a jigsaw piece's centre may sit, on each side. A board grows
-#: (on screen and in exports) to hold the pieces put beyond its edge, up to this. MUST match
-#: PIECE_MARGIN in frontend/src/lib/boardExtent.ts, which holds a drag inside it.
-PIECE_MARGIN = 4.0
+#: How far outside the image any mark's coordinates may sit, on each side. A board grows
+#: (on screen and in exports) to hold the pieces put beyond its edge, up to this, and ink,
+#: text and stamps may be drawn or carried anywhere on it. MUST match MARK_REACH in
+#: frontend/src/lib/boardExtent.ts, which holds a drag inside it.
+MARK_REACH = 4.0
 
 _COLOUR = re.compile(r"#[0-9a-fA-F]{6}")  # used with fullmatch: "$" lets "\n" through
 
@@ -63,7 +65,7 @@ def _float(value, message):
         raise MarkupRejected(message) from None
 
 
-def _coord(value, margin=MARGIN):
+def _coord(value, margin=MARK_REACH):
     """One normalised coordinate as a float in 0-1, or up to `margin` outside it.
 
     bool is excluded explicitly: it is a subclass of int, so a plain numeric
@@ -86,7 +88,7 @@ def _number(value, name, low, high):
     return out
 
 
-def _points(raw, least, most, margin=MARGIN):
+def _points(raw, least, most, margin=MARK_REACH):
     if not isinstance(raw, list) or not (least <= len(raw) <= most):
         raise MarkupRejected("That mark has the wrong number of points.")
     out = []
@@ -128,7 +130,7 @@ def parse_mark(payload) -> tuple[str, str, str | None]:
             raise MarkupRejected("A text box needs some text.")
         return kind, json.dumps({"points": points, "size": size}), text
     if kind == PIECE:
-        points = _points(payload.get("points"), 1, 1, PIECE_MARGIN)
+        points = _points(payload.get("points"), 1, 1)
         media = payload.get("media")
         if isinstance(media, bool) or not isinstance(media, int) or media < 1:
             raise MarkupRejected("A piece needs the picture it shows.")

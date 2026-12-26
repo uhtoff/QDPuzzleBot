@@ -70,3 +70,22 @@ async def test_timeout_leaves_value_none():
     await view.on_timeout()
     assert view.value is None
     view.message.edit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_the_no_button_can_be_named_for_an_offer():
+    """Hand-test 2026-12-25 (D12): after an extract, "Cancel" beside "Give it its
+    own spreadsheet" read as cancelling the extract, which had already happened."""
+    assert ConfirmView(author_id=1).cancel.label == "Cancel"
+    view = ConfirmView(author_id=1, confirm_label="Give it its own spreadsheet",
+                       cancel_label="Leave its sheet where it is")
+    assert (view.confirm.label, view.cancel.label) == (
+        "Give it its own spreadsheet", "Leave its sheet where it is")
+
+
+def test_the_extract_offer_names_its_no_button():
+    import inspect
+    from bot.cogs import puzzles
+    source = inspect.getsource(puzzles.Puzzles)
+    offer = source[source.index('title="A spreadsheet of its own?"') - 300:]
+    assert 'cancel_label="Leave its sheet where it is"' in offer[:400]

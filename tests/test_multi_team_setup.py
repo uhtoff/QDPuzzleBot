@@ -31,6 +31,10 @@ def _no_organiser_reminder():
     ("Foo, tabs, Bar", ("Foo, tabs, Bar", "files", False)),
     ("Foo, multi-team, Bar", ("Foo, multi-team, Bar", "files", False)),
     ("Big Hunt, multi-teams", ("Big Hunt, multi-teams", "files", False)),
+    # One spreadsheet per group (sheet engine stage 5).
+    ("Big Hunt, groups", ("Big Hunt", "groups", False)),
+    ("Big Hunt, multi-team, GROUPS", ("Big Hunt", "groups", True)),
+    ("Foo, groups, Bar", ("Foo, groups, Bar", "files", False)),
 ])
 def test_parse_setup_tail(text, expected):
     assert parse_setup_tail(text) == expected

@@ -461,3 +461,35 @@ async def test_retag_non_string_fields_are_400(web, body):
     want = "bad_mode" if not isinstance(body["mode"], str) else "bad_request"
     assert (await resp.get_json())["error"] == want
     web.svc.tag_with_edge.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# Create endpoint — the new target's sheet (user, 2026-12-25)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_create_meta_gives_the_target_its_own_sheet_unless_a_group_is_named(web):
+    await web.client.post("/api/hunts/U1/metas", json={"name": "Foo"})
+    assert web.svc.create_tag_group.call_args.kwargs.get("sheet_group") is None
+
+
+@pytest.mark.asyncio
+async def test_create_meta_passes_the_group_whose_sheet_to_share(web):
+    group = web.TagGroupJsonDb.get_by_attr.return_value
+    group.hunt_id = web.HuntJsonDb.get_by_attr.return_value.id
+    resp = await web.client.post("/api/hunts/U1/metas",
+                                 json={"name": "Foo", "sheet_tag_group_id": 5})
+    assert resp.status_code == 200
+    assert web.svc.create_tag_group.call_args.kwargs["sheet_group"] is group
+    web.TagGroupJsonDb.get_by_attr.assert_called_with(id=5)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("value", ["x", 0])
+async def test_create_meta_refuses_a_sheet_group_that_is_not_this_hunts(web, value):
+    web.TagGroupJsonDb.get_by_attr.return_value.hunt_id = 99999
+    resp = await web.client.post("/api/hunts/U1/metas",
+                                 json={"name": "Foo", "sheet_tag_group_id": value})
+    assert resp.status_code == 400
+    assert (await resp.get_json())["error"] == "bad_sheet_group"
+    web.svc.create_tag_group.assert_not_called()

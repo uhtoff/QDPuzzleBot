@@ -1,3 +1,4 @@
+import "./PuzzleTable.css";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
   DndContext,
@@ -28,6 +29,8 @@ import {
   Transition,
 } from "@mantine/core";
 import { IconCheck, IconDotsVertical, IconX } from "@tabler/icons-react";
+import { CollectSheetsModal } from "./GroupFile";
+import { groupCanHaveFile, sheetsToCollect } from "../lib/groupFile";
 import { notifications } from "@mantine/notifications";
 import type { BoardGroup, HuntDetail, Puzzle } from "../types";
 import {
@@ -48,7 +51,7 @@ import {
   type RetagMode,
   ApiError,
 } from "../api";
-import { formatStatus, notifyError, showSheetWarning, sortPuzzles, statusColor } from "../util";
+import { formatStatus, notifyError, showSheetWarning, sortPuzzles, statusBadgeProps } from "../util";
 import { trackInToast } from "../lib/progressToast";
 import { answerProgress } from "../lib/answers";
 import { puzzlesById } from "../lib/boardPuzzles";
@@ -209,11 +212,12 @@ const PuzzleCard = memo(function PuzzleCard({
       withBorder
       padding="xs"
       radius="sm"
+      data-solved={puzzle.solved || undefined}
+      data-open={!puzzle.solved || undefined}
       style={{
         transform: transform ? `translate3d(${transform.x}px, ${transform.y}px, 0)` : undefined,
         opacity: isDragging ? 0.4 : isPending ? 0.5 : 1,
         cursor: "grab",
-        backgroundColor: puzzle.solved ? "var(--mantine-color-green-light)" : undefined,
         borderLeft: kind ? `4px solid ${kindAccentVar(kind)}` : undefined,
       }}
       {...listeners}
@@ -226,12 +230,14 @@ const PuzzleCard = memo(function PuzzleCard({
               size="xs"
               color="orange"
               variant="light"
+              miw="max-content"
+              tt="none"
               title={`In ${metaCount} groups — dragging moves it and removes it from the others`}
             >
               {metaCount} groups
             </Badge>
           )}
-          <Text size="sm" fw={puzzle.is_meta ? 600 : 400} lineClamp={1}>
+          <Text className="puzzle-name" size="sm" fw={puzzle.is_meta ? 600 : 400} lineClamp={1}>
             {puzzle.name}
           </Text>
         </Group>
@@ -379,18 +385,19 @@ const PuzzleCard = memo(function PuzzleCard({
         )}
       </Group>
       {puzzle.solved && puzzle.solution && puzzle.answers.length < 2 ? (
-        <Text size="xs" ff="monospace" c="green" mt={2}>
+        <Text size="xs" ff="monospace" fw={600} mt={2}>
           {puzzle.solution}
         </Text>
       ) : (
         <Group gap={4} mt={4}>
           {puzzle.status && (
-            <Badge size="xs" variant="light" color={statusColor(puzzle.status)}>
+            <Badge size="xs" {...statusBadgeProps(puzzle.status)}>
               {formatStatus(puzzle.status)}
             </Badge>
           )}
           {answerProgress(puzzle) && (
-            <Badge size="xs" variant="outline" color="gray">
+            // Not in capitals: "2 OF 2" reads oddly (user, 2026-12-25). Kind badges keep theirs.
+            <Badge size="xs" variant="outline" color="gray" miw="max-content" tt="none">
               {answerProgress(puzzle)}
             </Badge>
           )}
@@ -433,6 +440,8 @@ const Column = memo(function Column({
   onConvertGroupToFeeder,
   onExtractCategory,
   onFoldCategory,
+  onCollectSheets,
+  hasFolder,
   onDeleteGroup,
 }: {
   group: BoardGroup;
@@ -455,6 +464,9 @@ const Column = memo(function Column({
   onConvertGroupToFeeder: (group: BoardGroup) => void;
   onExtractCategory: (group: BoardGroup) => void;
   onFoldCategory: (group: BoardGroup) => void;
+  onCollectSheets: (group: BoardGroup) => void;
+  /** The hunt has a Drive folder (without one no group can have a file). */
+  hasFolder: boolean;
   onDeleteGroup: (group: BoardGroup) => void;
 }) {
   // The Unassigned and Feeds Nothing buckets are drop targets too (not real
@@ -514,7 +526,6 @@ const Column = memo(function Column({
         outlineOffset: -2,
         opacity: convertingTo !== undefined ? 0.6 : isUnassigned && !isOver ? 0.85 : 1,
         borderLeft: kind ? `4px solid ${kindAccentVar(kind)}` : undefined,
-        backgroundColor: group.target_solved ? "var(--mantine-color-green-light)" : undefined,
       }}
     >
       <Group justify="space-between" mb="xs">
@@ -600,6 +611,23 @@ const Column = memo(function Column({
                         Convert to feeder (keep puzzle)…
                       </Menu.Item>
                       <Menu.Divider />
+                      {/* Only where the group can have a file: its target is in one
+                          (never in a hunt whose puzzles are all tabs). */}
+                      {groupCanHaveFile(group, hasFolder) && (
+                        <>
+                          <Menu.Label>Sheets</Menu.Label>
+                          <Menu.Item
+                            disabled={sheetsToCollect(group).length === 0}
+                            onClick={() => {
+                              setMenuOpen(false);
+                              onCollectSheets(group);
+                            }}
+                          >
+                            Collect this group's sheets…
+                          </Menu.Item>
+                          <Menu.Divider />
+                        </>
+                      )}
                       <Menu.Label>Discord category</Menu.Label>
                       {group.own_category ? (
                         <Menu.Item
@@ -793,6 +821,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
   // Arrange-menu Discord category actions (null = dialog closed).
   const [extractTarget, setExtractTarget] = useState<BoardGroup | null>(null);
   const [foldTarget, setFoldTarget] = useState<BoardGroup | null>(null);
+  const [collectTarget, setCollectTarget] = useState<BoardGroup | null>(null);
   // A fold the server refused as overflowing: its dialog reopens asking "Fold anyway".
   const [foldOverflow, setFoldOverflow] = useState<{ groupId: number; destination: string } | null>(null);
   const [deleteAllPuzzles, setDeleteAllPuzzles] = useState(false);
@@ -1356,6 +1385,8 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
                 onConvertGroupToFeeder={onConvertGroupToFeeder}
                 onExtractCategory={setExtractTarget}
                 onFoldCategory={setFoldTarget}
+                onCollectSheets={setCollectTarget}
+                hasFolder={detail.hunt.drive_folder_url != null}
                 onDeleteGroup={onDeleteGroup}
               />
             ))}
@@ -1553,6 +1584,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
           <ExtractCategoryModal group={group} opened={opened} uid={uid} onClose={() => setExtractTarget(null)} />
         )}
       </Lingering>
+      <CollectSheetsModal group={collectTarget} uid={uid} onClose={() => setCollectTarget(null)} />
       <Lingering value={foldTarget}>
         {(group, opened) => (
           <FoldCategoryModal

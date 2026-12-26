@@ -1,6 +1,5 @@
 import { notifications } from "@mantine/notifications";
 import { priorityColor } from "./lib/priority";
-import { statusTone } from "./lib/statusTone";
 import type { BoardGroup, Puzzle } from "./types";
 
 /**
@@ -132,21 +131,10 @@ export function answerLength(solution: string | null): number {
   return (solution.match(/[\p{L}\p{N}]/gu) ?? []).length;
 }
 
-const STATUS_TONE_COLOR: Record<ReturnType<typeof statusTone>, string> = {
-  solved: "green",
-  stuck: "red",
-  working: "yellow",
-  unstarted: "gray",
-  unknown: "blue",
-};
-
-export function statusColor(status: string | null): string {
-  return STATUS_TONE_COLOR[statusTone(status)];
-}
-
 // Re-exported so components can keep importing display helpers from one place;
 // the logic lives in lib/ (like statusTone) so it is unit-testable without Mantine.
 export { formatStatus, formatPriority } from "./lib/statusLabel";
 export { priorityColor };
+export { statusColor, statusBadgeProps, priorityBadgeProps } from "./lib/badgeStyle";
 
 export { sortPuzzles } from "./lib/puzzleSort";

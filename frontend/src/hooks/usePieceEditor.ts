@@ -2,9 +2,10 @@
  *  tool, dragging its body, corners or rotate handle, locking and removing.
  *  Kept out of MarkupCanvas, which calls in from its pointer handlers.
  *
- *  Several can be selected (Shift+click adds or takes out one; a box dragged on empty board
- *  takes every piece it touches). A group moves together from any of its pieces, and its bar
- *  locks, unlocks or removes them all; the handles and stacking are for one piece only.
+ *  Several things can be selected, pieces and ink, text and stamps alike (Shift+click adds or
+ *  takes out one; a box dragged on empty board takes everything it touches). A group moves
+ *  together from any of its members, and its bar locks or unlocks its pieces and removes them
+ *  all; the handles and stacking are for one piece only.
  *
  *  Drags save once, on release, optimistically (as moving ink does); a refused
  *  save (a 409 for a piece someone has locked meanwhile) snaps it back with a
@@ -22,7 +23,7 @@ import type { MarkPayload } from "../lib/markupCache";
 import type { PickerImage } from "../lib/overlay/pickerImages";
 import type { useDeleteMark, useUpdateMark } from "../api";
 import type { UploadedPiece } from "./usePieceUploads";
-import { boxBetween, groupLock, groupMove, piecesInBox, toggleSelected, type Box } from "../lib/pieceSelect";
+import { boxBetween, groupLock, groupMove, marksInBox, toggleSelected, type Box, type Moved } from "../lib/pieceSelect";
 import type { Limits } from "../lib/boardExtent";
 import type { MarkStyle, MediaMark } from "../types";
 import { notifyError } from "../util";
@@ -50,16 +51,23 @@ type Args = {
 };
 
 /** `others` are the rest of a group being moved (unlocked, as they were at the press); `g` holds
- *  every moving piece's previewed geometry. */
+ *  every moving mark's previewed geometry. `start` is a piece unless the group was picked up by
+ *  one of its other marks. */
 type Drag = {
   id: number; handle: PieceHandle; start: MediaMark; from: Point; others: MediaMark[];
-  g: Map<number, PieceGeometry> | null;
+  g: Map<number, Moved> | null;
 };
+const round4 = (n: number) => Math.round(n * 1e4) / 1e4;
+/** The PATCH that moves an ink, text or stamp mark to `to`, rounded as stored; null if it has not moved. */
+function inkPatch(m: MediaMark, to: Moved) {
+  const points = to.points.map(([x, y]) => [round4(x), round4(y)] as [number, number]);
+  return points.every(([x, y], i) => x === m.shape.points[i][0] && y === m.shape.points[i][1]) ? null : { points };
+}
 /** A box being dragged on empty board: `base` is the selection it adds to (Shift), `moved`
  *  whether it has left the click slop. */
 type Marquee = { from: Point; to: Point; base: number[]; moved: boolean };
 const MARQUEE_SLOP_PX = 4;
-const plural = (n: number) => `${n} ${n === 1 ? "piece" : "pieces"}`;
+const plural = (n: number, one = "piece") => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 export function usePieceEditor({
   marks, imgRef, frameRef, boardW, boardH, create, updateMark, deleteMark, forget, escapeTaken, limits,
@@ -67,7 +75,7 @@ export function usePieceEditor({
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   /** The pieces mid-drag, as previewed. Cleared when their saves settle, not on release:
    *  the cache takes the new geometry a few microtasks later (see `moving` in MarkupCanvas). */
-  const [live, setLive] = useState<null | Map<number, PieceGeometry>>(null);
+  const [live, setLive] = useState<null | Map<number, Moved>>(null);
   /** Whether the pointer is down on a moving drag: the cursor's "grabbing". Ends on release,
    *  ahead of `live`, which stays until the save settles so the piece does not jump back. */
   const [held, setHeld] = useState(false);
@@ -79,13 +87,14 @@ export function usePieceEditor({
   /** The marks as drawn: the pieces being dragged at their previewed geometry. */
   const shown = useMemo(() => (live == null ? marks : marks.map((m) => {
     const g = live.get(m.id);
-    return g ? { ...m, shape: { ...m.shape, points: g.points, w: g.w, rot: g.rot } } : m;
+    if (!g) return m;
+    return { ...m, shape: { ...m.shape, points: g.points, ...(g.w != null ? { w: g.w, rot: g.rot } : {}) } } as MediaMark;
   })), [marks, live]);
-  /** The selected pieces, as drawn. A piece removed meanwhile drops out of it. */
-  const selection = useMemo(
-    () => shown.filter((m) => m.kind === "piece" && selectedIds.includes(m.id)), [shown, selectedIds]);
+  /** The selected marks, as drawn: pieces, and ink, text and stamps. One removed meanwhile
+   *  drops out of it. */
+  const selection = useMemo(() => shown.filter((m) => selectedIds.includes(m.id)), [shown, selectedIds]);
   /** The one selected piece: its handles and stacking show only when it is alone. */
-  const selected = selection.length === 1 ? selection[0] : null;
+  const selected = selection.length === 1 && selection[0].kind === "piece" ? selection[0] : null;
   const hasSelection = selection.length > 0;
 
   const deselect = useCallback(() => setSelectedIds([]), []);
@@ -126,17 +135,22 @@ export function usePieceEditor({
     return true;
   };
 
-  /** A press on a piece selects it; an unlocked one starts moving. With Shift it is added to
-   *  the selection, or taken out, and nothing moves. A press on one of several selected pieces
-   *  keeps them all and moves the unlocked ones together; a locked one has nothing to move, so
-   *  it becomes the only one selected. */
-  const pressPiece = (e: React.PointerEvent, m: MediaMark) => {
-    if (e.shiftKey) { setSelectedIds((ids) => toggleSelected(ids, m.id)); return; }
+  /** A press on a mark with the Move tool. True when it was dealt with here; false for a plain
+   *  press on ink, text or a stamp that is not part of a group, which the editor moves itself.
+   *
+   *  A press on a piece selects it; an unlocked one starts moving. With Shift any mark is added
+   *  to the selection, or taken out, and nothing moves. A press on one of several selected
+   *  marks keeps them all and moves the unlocked ones together; a locked piece has nothing to
+   *  move, so it becomes the only one selected. */
+  const pressMark = (e: React.PointerEvent, m: MediaMark): boolean => {
+    if (e.shiftKey) { setSelectedIds((ids) => toggleSelected(ids, m.id)); return true; }
     const grouped = selection.length > 1 && selection.some((o) => o.id === m.id);
+    if (m.kind !== "piece" && !grouped) return false;
     const v = view();
     if (!grouped || m.shape.locked) setSelectedIds([m.id]);
-    if (m.shape.locked || !v) return;
+    if (m.shape.locked || !v) return true;
     begin(e, m, "body", v, grouped ? selection.filter((o) => o.id !== m.id && !o.shape.locked) : []);
+    return true;
   };
 
   /** A press on empty board starts a box: on release, the pieces it touches are selected
@@ -201,7 +215,7 @@ export function usePieceEditor({
       marquee.current = null;
       setMarqueeBox(null);
       if (!q.moved) { setSelectedIds(q.base); return true; }
-      const inBox = piecesInBox(marks, boardW, boardH, boxBetween(q.from, q.to));
+      const inBox = marksInBox(marks, boardW, boardH, boxBetween(q.from, q.to));
       setSelectedIds([...q.base, ...inBox.filter((id) => !q.base.includes(id))]);
       return true;
     }
@@ -215,7 +229,8 @@ export function usePieceEditor({
     const movable = [d.start, ...d.others].filter((s) => marks.some((m) => m.id === s.id && !m.shape.locked));
     const patches = movable.flatMap((s) => {
       const to = g?.get(s.id);
-      const patch = to ? piecePatch(s, d.handle, to) : null;
+      const patch = !to ? null
+        : s.kind === "piece" ? piecePatch(s, d.handle, to as PieceGeometry) : inkPatch(s, to);
       return patch ? [{ markId: s.id, ...patch }] : [];
     });
     if (patches.length === 0) {
@@ -225,7 +240,7 @@ export function usePieceEditor({
       return true;
     }
     void saveAll(patches.map((p) => updateMark.mutateAsync(p)),
-      (n) => `Couldn't move ${plural(n)} — someone may have locked them; try again.`)
+      (n) => `Couldn't move ${n} of them — someone may have locked a piece; try again.`)
       .finally(() => setLive(null));
     return true;
   };
@@ -262,12 +277,12 @@ export function usePieceEditor({
     back: zToBack(shown, selected.id),
   } : { forward: null, backward: null, front: null, back: null }), [shown, selected, boardW, boardH]);
 
-  /** Remove the selected pieces that are not locked; the locked ones stay, and stay selected. */
+  /** Remove what is selected, ink included, except locked pieces: those stay, and stay selected. */
   const remove = () => {
     const open = selection.filter((m) => !m.shape.locked);
     if (open.length === 0) return;
     open.forEach((m) => forget(m.id));
-    void saveAll(open.map((m) => deleteMark.mutateAsync(m.id)), (n) => `Couldn't remove ${plural(n)} — try again.`);
+    void saveAll(open.map((m) => deleteMark.mutateAsync(m.id)), (n) => `Couldn't remove ${n} of them — try again.`);
     setSelectedIds((ids) => ids.filter((id) => !open.some((m) => m.id === id)));
   };
 
@@ -313,7 +328,9 @@ export function usePieceEditor({
   };
 
   return {
-    shown, selected, selection, hasSelection, marqueeBox, deselect, pressHandle, pressPiece, pressBoard, move, release,
+    shown, selected, selection, hasSelection, marqueeBox, deselect, pressHandle, pressMark, pressBoard, move, release,
+    /** The previewed points of the marks being moved as a group, by id (null when none are). */
+    live,
     cancel, toggleLock, remove, addPieces, stack, setZ,
     dragging: held,
   };

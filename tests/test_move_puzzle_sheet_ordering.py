@@ -225,3 +225,77 @@ async def test_a_solvers_table_sharing_the_prefix_with_a_non_numeric_suffix_is_l
     assert [(r["updateTable"]["table"]["tableId"], r["updateTable"]["table"]["name"])
             for r in body["requests"] if "updateTable" in r] == [
         ("T1", "GivenMinis 777"), ("T2", "GivenAnswers 777")]
+
+
+# --- a move that will be tried again must leave nothing behind (2026-12-24) ----
+#
+# The delayed solve move (bot/cogs/sheet_moves.py) retries a failed move, up to
+# 12 times. Without this, each failed try after the copy would leave one more
+# stray copy on the solved spreadsheet. undo_copy_on_failure is opt-in: the
+# solve/unsolve callers above try once and keep their behaviour.
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fail_on", ["rename", "delete"])
+async def test_a_repeatable_move_removes_its_copy_when_it_fails(fail_on):
+    cog = make_sheets_cog()
+    calls = []
+    undone = []
+
+    async def undo(sheet_id, spreadsheet_id=None):
+        undone.append((sheet_id, spreadsheet_id))
+
+    p1, p2, p3, p4, p5, p6, p7 = _harness(cog, calls, fail_on=fail_on)
+    with p1, p2, p3, p4, p5, p6, p7, patch.object(cog, "delete_sheet_tab", side_effect=undo):
+        with pytest.raises(RuntimeError, match=f"during {fail_on}"):
+            await cog.move_puzzle_sheet(True, "old-page", "Alpha", undo_copy_on_failure=True)
+
+    assert undone == [(777, "ARCHIVE")]          # the copy, on the destination; never the original
+
+
+@pytest.mark.asyncio
+async def test_a_repeatable_move_that_succeeds_undoes_nothing():
+    cog = make_sheets_cog()
+    calls = []
+    p1, p2, p3, p4, p5, p6, p7 = _harness(cog, calls)
+    with p1, p2, p3, p4, p5, p6, p7, \
+            patch.object(cog, "delete_sheet_tab", new=AsyncMock()) as undo:
+        assert await cog.move_puzzle_sheet(True, "old-page", "Alpha",
+                                           undo_copy_on_failure=True) == 777
+    undo.assert_not_awaited()
+    assert calls == ["copy", "rename", "delete"]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_copy_has_nothing_to_undo():
+    cog = make_sheets_cog()
+    calls = []
+    p1, p2, p3, p4, p5, p6, p7 = _harness(cog, calls, fail_on="copy")
+    with p1, p2, p3, p4, p5, p6, p7, \
+            patch.object(cog, "delete_sheet_tab", new=AsyncMock()) as undo:
+        with pytest.raises(RuntimeError):
+            await cog.move_puzzle_sheet(True, "old-page", "Alpha", undo_copy_on_failure=True)
+    undo.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_the_original_failure_is_raised_even_when_the_undo_fails_too():
+    cog = make_sheets_cog()
+    calls = []
+    p1, p2, p3, p4, p5, p6, p7 = _harness(cog, calls, fail_on="rename")
+    with p1, p2, p3, p4, p5, p6, p7, \
+            patch.object(cog, "delete_sheet_tab", new=AsyncMock(side_effect=ValueError("undo"))):
+        with pytest.raises(RuntimeError, match="during rename"):
+            await cog.move_puzzle_sheet(True, "old-page", "Alpha", undo_copy_on_failure=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fail_on", ["rename", "delete"])
+async def test_without_the_option_a_failed_move_undoes_nothing_as_before(fail_on):
+    cog = make_sheets_cog()
+    calls = []
+    p1, p2, p3, p4, p5, p6, p7 = _harness(cog, calls, fail_on=fail_on)
+    with p1, p2, p3, p4, p5, p6, p7, \
+            patch.object(cog, "delete_sheet_tab", new=AsyncMock()) as undo:
+        with pytest.raises(RuntimeError):
+            await cog.move_puzzle_sheet(True, "old-page", "Alpha")
+    undo.assert_not_awaited()

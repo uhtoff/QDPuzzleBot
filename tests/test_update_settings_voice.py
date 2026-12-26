@@ -53,11 +53,13 @@ async def test_update_settings_refuses_voice_channel_id(env):
 
 def test_every_field_the_generic_commit_skips_is_refused_with_a_pointer():
     """Guard against the next narrow-only column: each store's SPECIAL_ATTR must be
-    listed, except voice_per_puzzle and header_style, which update_settings stores itself."""
+    listed, except voice_per_puzzle, header_style and shared_unassigned_sheet, which
+    update_settings stores itself (each by its own narrow setter)."""
     from bot.cogs.puzzles import _UNSTORED_SETTING_KEYS
     from bot.store import HuntJsonDb, PuzzleData, PuzzleJsonDb, TagGroupData, TagGroupJsonDb
     assert set(PuzzleJsonDb.SPECIAL_ATTR) <= set(_UNSTORED_SETTING_KEYS[PuzzleData])
-    assert set(HuntJsonDb.SPECIAL_ATTR) - {"voice_per_puzzle", "header_style"} \
+    assert set(HuntJsonDb.SPECIAL_ATTR) - {"voice_per_puzzle", "header_style",
+                                           "shared_unassigned_sheet"} \
         <= set(_UNSTORED_SETTING_KEYS[HuntData])
     assert set(TagGroupJsonDb.SPECIAL_ATTR) <= set(_UNSTORED_SETTING_KEYS[TagGroupData])
 
@@ -97,3 +99,31 @@ async def test_update_settings_refuses_answer_fields(key, pointer):
     pdb.commit.assert_not_called()
     assert ctx.send.await_args.args[0].startswith(f":x: `{key}` can't be set")
     assert pointer in ctx.send.await_args.args[0]
+
+
+# --- shared_unassigned_sheet: a narrow-setter column too (migration 091) --------
+
+@pytest.mark.parametrize("raw,expected", [("off", False), ("false", False), ("on", True)])
+async def test_update_settings_stores_shared_unassigned_sheet_through_its_setter(
+        env, raw, expected):
+    env.hunt.sheet_mode = "groups"
+    env.hunt.shared_unassigned_sheet = not expected
+    await Puzzles.update_settings.callback(env.cog, env.ctx, "shared_unassigned_sheet", raw)
+    env.hdb.set_shared_unassigned_sheet.assert_called_once_with(10, expected)
+    assert env.hunt.shared_unassigned_sheet is expected
+    env.cog.save_settings.assert_not_called()
+    said = env.ctx.send.await_args.args[0]
+    assert said.startswith(f":white_check_mark: Updated `shared_unassigned_sheet={expected}`")
+    assert "stay where they are" in said and "only applies" not in said
+
+
+async def test_update_settings_says_when_the_setting_does_not_apply_to_this_hunt(env):
+    env.hunt.sheet_mode = "files"
+    await Puzzles.update_settings.callback(env.cog, env.ctx, "shared_unassigned_sheet", "off")
+    assert "only applies while the sheet mode is `groups`" in env.ctx.send.await_args.args[0]
+
+
+async def test_update_settings_rejects_a_non_boolean_shared_value(env):
+    await Puzzles.update_settings.callback(env.cog, env.ctx, "shared_unassigned_sheet", "maybe")
+    env.hdb.set_shared_unassigned_sheet.assert_not_called()
+    assert env.ctx.send.await_args.args[0].startswith(":x:")

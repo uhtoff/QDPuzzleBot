@@ -43,10 +43,12 @@ import type { MiniBadges } from "../lib/matching";
 import { MiniPuzzlePanel } from "./MiniPuzzlePanel";
 import { StatusCell } from "./PuzzleEditCells";
 import { PuzzleRowActionButtons, PuzzleRowActions } from "./PuzzleRowActions";
-import { formatStatus, notifyError, relativeTime, sortPuzzles, statusColor } from "../util";
+import { formatStatus, notifyError, relativeTime, sortPuzzles, statusBadgeProps } from "../util";
 import { trackInToast } from "../lib/progressToast";
 import { extensionSupports, openRound } from "../lib/extension";
+import { ownSheetUrls } from "../lib/sheetMode";
 import { groupTarget } from "../lib/groupTarget";
+import { GroupFileLink } from "./GroupFile";
 import { greyedAnswerIds, isRealGroup } from "../lib/placements";
 import { latestActivity } from "../lib/sparkline";
 import type { PuzzleSort } from "../lib/puzzleSort";
@@ -160,6 +162,8 @@ const BoardPuzzleRow = memo(function BoardPuzzleRow({
       <Table.Tr
         bg={voiceRowBg(p.solved, voiceCount)}
         className={striped ? "puzzle-row-striped" : undefined}
+        data-solved={p.solved || undefined}
+        data-open={!p.solved || undefined}
       >
         {/* Kind strip — both layouts */}
         <Table.Td w={4} p={0} style={{ backgroundColor: rowKind ? kindAccentVar(rowKind) : undefined }} />
@@ -167,13 +171,13 @@ const BoardPuzzleRow = memo(function BoardPuzzleRow({
           <Table.Td>
             {/* Phone layout: title (+solution) over links ... actions */}
             <Group gap={6} wrap="wrap" {...bandProps}>
-              <Text fw={p.is_meta ? 600 : 400}>{p.name}</Text>
+              <Text className="puzzle-name" fw={p.is_meta ? 600 : 400}>{p.name}</Text>
               <MiniCountBadge solved={miniSolved} total={miniTotal} feeders={miniFeeders} />
               <VoiceBadge count={voiceCount} />
               <PresenceBadge count={presenceCount} />
             </Group>
             {(p.answers.length > 0 || !!p.solution) && (
-              <Text ff="monospace" size="xs" c={p.solved ? "green" : "dimmed"} mt={2}>
+              <Text ff="monospace" size="xs" fw={p.solved ? 600 : 400} c={p.solved ? undefined : "dimmed"} mt={2}>
                 <AnswerText puzzle={p} groupId={groupId} bucket={bucket} fallback="" />
               </Text>
             )}
@@ -197,12 +201,12 @@ const BoardPuzzleRow = memo(function BoardPuzzleRow({
             </Table.Td>
             <Table.Td {...bandProps}>
               <Group gap={6} wrap="nowrap">
-                <Text fw={p.is_meta ? 600 : 400}>{p.name}</Text>
+                <Text className="puzzle-name" fw={p.is_meta ? 600 : 400}>{p.name}</Text>
                 <MiniCountBadge solved={miniSolved} total={miniTotal} feeders={miniFeeders} />
                 <VoiceBadge count={voiceCount} />
                 <PresenceBadge count={presenceCount} />
               </Group>
-              <Text ff="monospace" size="xs" c={p.solved ? "green" : "dimmed"} mt={2}>
+              <Text ff="monospace" size="xs" fw={p.solved ? 600 : 400} c={p.solved ? undefined : "dimmed"} mt={2}>
                 <AnswerText puzzle={p} groupId={groupId} bucket={bucket} fallback="—" />
               </Text>
             </Table.Td>
@@ -225,18 +229,18 @@ const BoardPuzzleRow = memo(function BoardPuzzleRow({
             <Table.Td {...bandProps}>
               <Group gap={6}>
                 <MetaBadge puzzle={p} />
-                <Text fw={p.is_meta ? 600 : 400}>{p.name}</Text>
+                <Text className="puzzle-name" fw={p.is_meta ? 600 : 400}>{p.name}</Text>
                 <MiniCountBadge solved={miniSolved} total={miniTotal} feeders={miniFeeders} />
                 <VoiceBadge count={voiceCount} />
                 <PresenceBadge count={presenceCount} />
               </Group>
             </Table.Td>
             <Table.Td {...bandProps}>
-              <Text ff="monospace" size="sm">
+              <Text ff="monospace" size="sm" fw={600}>
                 <AnswerText puzzle={p} groupId={groupId} bucket={bucket} fallback="" />
               </Text>
             </Table.Td>
-            <Table.Td w={130}>
+            <Table.Td w={150}>
               {editable ? (
                 <StatusCell
                   value={p.status}
@@ -245,7 +249,7 @@ const BoardPuzzleRow = memo(function BoardPuzzleRow({
                 />
               ) : (
                 p.status && (
-                  <Badge variant="light" color={statusColor(p.status)}>
+                  <Badge {...statusBadgeProps(p.status)}>
                     {formatStatus(p.status)}
                   </Badge>
                 )
@@ -406,10 +410,10 @@ export const BoardGroup = memo(function BoardGroup({
       <Box style={{ display: "flex", alignItems: "center" }}>
         <Accordion.Control
           style={{ flex: 1 }}
-          styles={solvedAll ? { control: { backgroundColor: "var(--mantine-color-green-light)" } } : undefined}
+          data-solved-group={solvedAll || undefined}
         >
           <Group gap="sm">
-            <Text fw={600}>{group.name}</Text>
+            <Text className="puzzle-name" fw={600}>{group.name}</Text>
             {group.group_code && (
               <Badge variant="light" color="grape" size="sm">
                 {group.group_code}
@@ -448,18 +452,16 @@ export const BoardGroup = memo(function BoardGroup({
             <IconRefresh size={16} />
           </ActionIcon>
         )}
+        <GroupFileLink group={group} compact={isNarrow} />
         {/* Extension: open every puzzle sheet of this round as a named tab group */}
-        {extensionSupports("openRound") && detail.hunt.sheet_mode === "files" && group.puzzles.some((p) => p.sheet_url) && (
+        {extensionSupports("openRound") && ownSheetUrls(group.puzzles, detail.hunt).length > 0 && (
           <ActionIcon
             variant="subtle"
-            color="blue"
+            color="gray"
             mr="sm"
             onClick={(e) => {
               e.stopPropagation();
-              openRound(
-                group.name,
-                group.puzzles.flatMap((p) => (p.sheet_url ? [p.sheet_url] : [])),
-              );
+              openRound(group.name, ownSheetUrls(group.puzzles, detail.hunt));
             }}
             data-tip="Open group as a tab group"
             aria-label="Open group as a tab group"
@@ -471,7 +473,7 @@ export const BoardGroup = memo(function BoardGroup({
         {isMeta && (
           <ActionIcon
             variant="subtle"
-            color="blue"
+            color="gray"
             mr="sm"
             onClick={(e) => {
               e.stopPropagation();
@@ -487,7 +489,9 @@ export const BoardGroup = memo(function BoardGroup({
         {isRealGroup(group) && isOrganiser && editable && (
           <ActionIcon
             variant="subtle"
-            color="red"
+            color="gray"
+            className="row-act"
+            data-tone="red"
             mr="sm"
             onClick={(e) => {
               e.stopPropagation();

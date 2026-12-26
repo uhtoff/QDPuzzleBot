@@ -52,6 +52,9 @@ def _fake_puzzle():
     p.name = "Some Puzzle"
     p.url = "https://example.com/puzzle"
     p.google_page_id = "gid123"
+    # Read as data since stage 2 (a puzzle with a file of its own gets a
+    # Reference link): an unset MagicMock attribute would be truthy.
+    p.google_sheet_id = ""
     return p
 
 

@@ -63,6 +63,9 @@ EXPECTED = {
     ("GET", "/tag_groups/<int:tag_group_id>/extract-category/preview"): "organiser",
     ("POST", "/tag_groups/<int:tag_group_id>/extract-category"): "organiser",
     ("POST", "/tag_groups/<int:tag_group_id>/consolidate"): "organiser",
+    ("POST", "/puzzles/<int:puzzle_id>/sheet/move"): "organiser",
+    ("POST", "/puzzles/<int:puzzle_id>/sheet/own"): "organiser",
+    ("POST", "/tag_groups/<int:tag_group_id>/collect-sheets"): "organiser",
     ("POST", "/puzzles/<int:puzzle_id>/rename"): "organiser",
     ("DELETE", "/puzzles/<int:puzzle_id>"): "organiser",
     # --- organiser: convert family (all via _convert_to_type_handler) --------

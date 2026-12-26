@@ -733,3 +733,22 @@ async def test_a_mini_is_not_offered_tagging_or_make_target():
     ordinary = await puzzle_embed()
     assert any(f.name.startswith("Tagging") for f in ordinary.fields)
     assert "`!make_target`" in _field(ordinary, "Organisers")
+
+
+# A group with a spreadsheet of its own links it (hand-test 2026-12-25, D25): an
+# empty group is not on the board, so its welcome is the only way to its file.
+
+async def test_a_group_with_a_spreadsheet_links_it_and_one_without_has_no_links_field():
+    async def embed_for(sheet_id):
+        channel = MagicMock(); channel.send = AsyncMock()
+        group = _group()
+        group.google_sheet_id = sheet_id
+        with patch("bot.cogs.puzzles.PuzzleJsonDb"):
+            await _cog().send_initial_group_channel_messages(
+                None, channel, tag_group=group, hunt=_hunt(), guild_data=_guild_data())
+        return channel.send.await_args.kwargs["embed"]
+
+    with_file = {f.name: f.value for f in (await embed_for("GROUPFILE1")).fields}
+    assert with_file["Links"] == (
+        "[Group spreadsheet](https://docs.google.com/spreadsheets/d/GROUPFILE1)")
+    assert "Links" not in {f.name for f in (await embed_for("")).fields}
