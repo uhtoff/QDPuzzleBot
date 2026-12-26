@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { emojiChoices, missingEmoji, sameNames } from "./setupEmoji";
+import { copyStartedMessage, emojiChoices, missingEmoji, sameNames } from "./setupEmoji";
+
+describe("copyStartedMessage", () => {
+  it("names the hub and the channel the result will be posted in", () => {
+    expect(copyStartedMessage("The Hub", "bot-commands")).toBe(
+      "Copying emoji from The Hub. The result will be posted in #bot-commands.",
+    );
+  });
+});
 
 describe("missingEmoji", () => {
   it("names the pinned emoji the server no longer has, in list order", () => {

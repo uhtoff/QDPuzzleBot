@@ -274,6 +274,11 @@ _TASKS: set = set()     # background copies, kept so they aren't garbage-collect
 ALREADY_COPYING = "Emoji are already being copied to this server; wait for that to finish."
 
 
+def copying(guild_id) -> bool:
+    """Whether a copy to the server with this Discord id is running now."""
+    return guild_id in _COPYING
+
+
 async def copy_from_hub(bot, hub, guild, hub_row) -> list:
     """Copy the hub's emoji to *guild* by the hub's settings and return the
     summary lines. Never raises; a second copy to the same server while one

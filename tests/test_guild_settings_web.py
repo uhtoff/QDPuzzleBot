@@ -50,9 +50,14 @@ def web():
     db = MagicMock()
     db.get.return_value = settings
     db.get_cached.return_value = settings
+    # Not a team server unless a test says so (and never the real database).
+    hunts = MagicMock()
+    hunts.live_team_hunt_for_guild.return_value = None
+    audit = AsyncMock()
 
     patches = [
         patch("bot.web.auth.session", {"user": {"id": 1, "username": "t"}}),
+        patch("bot.web.actions.HuntJsonDb", hunts),
         patch("bot.web.actions.require_admin", AsyncMock(return_value=None)),
         patch("bot.web.actions.web_data.get_guilds_map", AsyncMock(return_value={
             GUILD_ROW_ID: {"guild_snowflake": SNOWFLAKE, "guild_name": "Team A",
@@ -62,12 +67,12 @@ def web():
               AsyncMock(return_value={EVERYONE_ID, RUNNERS_ID})),
         patch("bot.store.GuildSettingsDb", db),
         patch("bot.web.actions.GuildSettingsDb", db),
-        patch("bot.web.actions._audit", AsyncMock()),
+        patch("bot.web.actions._audit", audit),
     ]
     start_patches(patches)
     try:
         yield SimpleNamespace(client=app.test_client(), db=db, settings=settings,
-                              guild=guild)
+                              guild=guild, hunts=hunts, audit=audit, bot=app.bot)
     finally:
         stop_patches(patches)
 
@@ -378,3 +383,150 @@ async def test_guild_list_carries_the_servers_voice_default(guilds_list_web, on)
     guilds_list_web.guild_row["use_voice_channels"] = on
     body = await (await guilds_list_web.client.get("/api/guilds?admin=1")).get_json()
     assert body["guilds"][0]["voice_per_puzzle_default"] is on
+
+
+# ------------------------------------------------- Copy emoji from the hub
+# Web equivalent of !copy_emoji: only on a team server linked to a hub, started
+# in the background (as setup does), the summary posted in #bot-commands.
+
+HUB_SNOWFLAKE = 900
+
+
+def _linked(web, *, channels=("general", "bot-commands"), hub_row=True):
+    """Make the fixture's server a team server of a hub the bot can see.
+    Returns (hub, hub_row, the #bot-commands channel or None)."""
+    from bot.core import setup_emoji
+
+    hunt = MagicMock(roster_role_id=70)
+    hunt.name = "Big Hunt"
+    web.hunts.live_team_hunt_for_guild.return_value = hunt
+    hub = SimpleNamespace(id=HUB_SNOWFLAKE, name="The Hub")
+    row = SimpleNamespace(setup_emoji="solved", setup_emoji_fill=40) if hub_row else None
+    web.db.get.side_effect = lambda gid: row if gid == HUB_SNOWFLAKE else web.settings
+    web.guild.text_channels = [SimpleNamespace(name=n) for n in channels]
+    bot_channel = next((c for c in web.guild.text_channels if c.name == "bot-commands"), None)
+    # The conftest guard's mock: reset so each test counts only its own calls.
+    setup_emoji.schedule_copy.reset_mock()
+    return hub, row, bot_channel
+
+
+async def _copy(web, *, roster="hub"):
+    """POST the route. *roster* is the server the hub role is found on (None =
+    the role is not on any server the bot shares)."""
+    role = SimpleNamespace(guild=roster) if roster is not None else None
+    with patch("bot.core.role_panel.find_roster_role", return_value=role) as find:
+        resp = await web.client.post(f"/api/guilds/{GUILD_ROW_ID}/copy-emoji")
+    return resp, find
+
+
+def _nothing_started(web):
+    from bot.core import setup_emoji
+
+    setup_emoji.schedule_copy.assert_not_called()
+    web.audit.assert_not_awaited()
+
+
+async def test_get_says_whether_emoji_can_be_copied_from_a_hub(web):
+    body = await (await web.client.get(f"/api/guilds/{GUILD_ROW_ID}/settings")).get_json()
+    assert body["can_copy_emoji"] is False
+
+    web.hunts.live_team_hunt_for_guild.return_value = MagicMock()
+    body = await (await web.client.get(f"/api/guilds/{GUILD_ROW_ID}/settings")).get_json()
+    assert body["can_copy_emoji"] is True
+    web.hunts.live_team_hunt_for_guild.assert_called_with(SNOWFLAKE)
+
+
+async def test_copy_emoji_starts_one_background_copy_and_replies_at_once(web):
+    from bot.core import setup_emoji
+
+    hub, hub_row, bot_channel = _linked(web)
+    copy = AsyncMock()
+    with patch("bot.core.setup_emoji.copy_from_hub", copy), \
+         patch("bot.core.setup_emoji.copy_and_post", copy):
+        resp, find = await _copy(web, roster=hub)
+
+    assert resp.status_code == 202
+    assert await resp.get_json() == {"ok": True, "started": True, "hub": "The Hub",
+                                     "channel": "bot-commands"}
+    # Scheduled once, to this server from its hunt's hub, posting in #bot-commands...
+    setup_emoji.schedule_copy.assert_called_once_with(
+        web.bot, hub, web.guild, hub_row, bot_channel)
+    find.assert_called_once_with(web.bot, 70)
+    web.hunts.live_team_hunt_for_guild.assert_called_with(SNOWFLAKE)
+    # ...and the copy itself is never awaited on the way to the reply.
+    copy.assert_not_awaited()
+    web.audit.assert_awaited_once()
+    assert web.audit.await_args.args[0] == "copy_emoji"
+
+
+async def test_copy_emoji_refuses_a_server_not_linked_to_a_hub(web):
+    _linked(web)
+    web.hunts.live_team_hunt_for_guild.return_value = None
+    resp, _ = await _copy(web)
+    assert resp.status_code == 409
+    assert await resp.get_json() == {"error": "not_linked_to_hub"}
+    _nothing_started(web)
+
+
+async def test_copy_emoji_refuses_when_the_hub_cannot_be_found(web):
+    _linked(web)
+    resp, _ = await _copy(web, roster=None)
+    assert resp.status_code == 503
+    body = await resp.get_json()
+    assert body["error"] == "hub_unavailable"
+    assert "can't find the hub for Big Hunt" in body["message"]
+    _nothing_started(web)
+
+
+async def test_copy_emoji_refuses_when_the_hub_has_no_settings_row(web):
+    hub, _, _ = _linked(web, hub_row=False)
+    resp, _ = await _copy(web, roster=hub)
+    assert resp.status_code == 503
+    assert (await resp.get_json())["error"] == "hub_unavailable"
+    _nothing_started(web)
+
+
+async def test_copy_emoji_refuses_when_the_bot_is_not_on_the_server(web):
+    hub, _, _ = _linked(web)
+    web.bot.get_guild.return_value = None
+    resp, _ = await _copy(web, roster=hub)
+    assert resp.status_code == 503
+    assert await resp.get_json() == {"error": "bot_unavailable"}
+    _nothing_started(web)
+
+
+async def test_copy_emoji_refuses_with_no_bot_commands_channel_to_post_in(web):
+    hub, _, _ = _linked(web, channels=("general", "lobby"))
+    resp, _ = await _copy(web, roster=hub)
+    assert resp.status_code == 409
+    assert await resp.get_json() == {"error": "no_bot_channel"}
+    _nothing_started(web)
+
+
+async def test_copy_emoji_refuses_while_a_copy_to_that_server_is_running(web, monkeypatch):
+    from bot.core import setup_emoji
+
+    hub, _, _ = _linked(web)
+    monkeypatch.setattr(setup_emoji, "_COPYING", {SNOWFLAKE})
+    resp, _ = await _copy(web, roster=hub)
+    assert resp.status_code == 409
+    assert await resp.get_json() == {"error": "already_copying",
+                                     "message": setup_emoji.ALREADY_COPYING}
+    _nothing_started(web)
+
+    # A copy running to ANOTHER server does not block this one.
+    monkeypatch.setattr(setup_emoji, "_COPYING", {SNOWFLAKE + 1})
+    resp, _ = await _copy(web, roster=hub)
+    assert resp.status_code == 202
+    setup_emoji.schedule_copy.assert_called_once()
+
+
+async def test_copy_emoji_refuses_someone_the_command_would_refuse(web):
+    """!copy_emoji needs the Admin tier on the team server; so does the route."""
+    hub, _, _ = _linked(web)
+    with patch("bot.web.actions.require_admin",
+               AsyncMock(return_value=({"error": "insufficient_role"}, 403))) as gate:
+        resp, _ = await _copy(web, roster=hub)
+    assert resp.status_code == 403
+    gate.assert_awaited_once_with(SNOWFLAKE)   # checked on the team server itself
+    _nothing_started(web)

@@ -75,6 +75,7 @@ template. Do EM4 to EM6 first: they rest on real Discord, which the suite only m
 - [ ] **EM5** Add one emoji by hand, then `!copy_emoji`: it reports 0 pinned copied, the pinned ones as already here, and that the server already has 41 so none were added. Nothing is removed.
 - [ ] **EM6** `!copy_emoji` on the hub itself, or on a server with no team hunt: it explains the server is not linked to a hub.
 - [ ] **EM7** From the dashboard's setup page on another fresh server: the same line appears in the result and the summary is posted in that server's `#bot-commands`.
+- [ ] **EM8** On the dashboard, open Server settings for the team server (as a mod there): the Team servers card has **Copy emoji from the hub**; the hub's own Server settings does not. Press it: a toast says at once that emoji are being copied from the hub and that the result will be posted in `#bot-commands`, and a minute or two later the summary appears there. Press it twice quickly: the second press says emoji are already being copied, and only one summary is posted.
 
 ## Known gaps, not bugs
 

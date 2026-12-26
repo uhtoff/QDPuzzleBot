@@ -193,7 +193,14 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
     case "would_overflow":
       return "That category would overflow and split.";
     case "guild_unavailable":
+    case "bot_unavailable":
       return "The bot can't reach the Discord server right now — try again shortly.";
+    case "not_linked_to_hub":
+      return "This server isn't linked to a hub, so there is nowhere to copy emoji from.";
+    case "no_bot_channel":
+      return "This server has no #bot-commands channel to post the result in. Make one, then try again.";
+    case "already_copying":
+      return d.message || "Emoji are already being copied to this server; wait for that to finish.";
     case "bad_group_code":
       return "That meta no longer exists — refresh and try again.";
     case "discord_error":
@@ -1724,6 +1731,17 @@ export function useUpdateGuildSettings(guildId: number | null) {
     // The tiers block is derived server-side from what we just wrote, so refetch
     // rather than patching the cache by hand.
     onSuccess: () => qc.invalidateQueries({ queryKey: ["guild-settings", guildId] }),
+  });
+}
+
+/** Start copying the hub's emoji to this team server (the dashboard's
+ *  !copy_emoji). The reply comes at once: the copy runs on the server and its
+ *  result is posted in the named channel. */
+export function useCopyEmoji(guildId: number | null) {
+  return useMutation({
+    mutationFn: () =>
+      apiSend<{ ok: boolean; hub: string; channel: string }>(
+        `/api/guilds/${guildId}/copy-emoji`, "POST"),
   });
 }
 

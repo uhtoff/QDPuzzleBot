@@ -20,8 +20,8 @@ import {
 import { notifications } from "@mantine/notifications";
 import { IconAlertTriangle, IconShieldCheck, IconShieldOff } from "@tabler/icons-react";
 
-import { useAdminGuilds, useGuildSettings, useUpdateGuildSettings } from "../api";
-import { emojiChoices, missingEmoji, sameNames, MAX_EMOJI_FILL } from "../lib/setupEmoji";
+import { useAdminGuilds, useCopyEmoji, useGuildSettings, useUpdateGuildSettings } from "../api";
+import { copyStartedMessage, emojiChoices, missingEmoji, sameNames, MAX_EMOJI_FILL } from "../lib/setupEmoji";
 import type { GuildSettingsPatch, GuildSettingsResponse } from "../types";
 
 /** Where *what* goes with this category setting (the server trims it; blank =
@@ -76,8 +76,9 @@ function TierWarning({ pinned, tier }: { pinned: boolean; tier: "admin" | "organ
   );
 }
 
-function SettingsForm({ data, guildId }: { data: GuildSettingsResponse; guildId: number }) {
+export function SettingsForm({ data, guildId }: { data: GuildSettingsResponse; guildId: number }) {
   const update = useUpdateGuildSettings(guildId);
+  const copyEmoji = useCopyEmoji(guildId);
 
   const [adminRoles, setAdminRoles] = useState<string[]>(data.settings.admin_role_ids);
   const [organiserRoles, setOrganiserRoles] = useState<string[]>(
@@ -158,6 +159,16 @@ function SettingsForm({ data, guildId }: { data: GuildSettingsResponse; guildId:
           notifications.show({ color: "red", message: err.message });
         }
       },
+    });
+  }
+
+  // The copy takes a minute or two on the server, so nothing here waits for
+  // it: the toast says where its result will be posted.
+  function onCopyEmoji() {
+    copyEmoji.mutate(undefined, {
+      onSuccess: (res) =>
+        notifications.show({ color: "green", message: copyStartedMessage(res.hub, res.channel) }),
+      onError: (err: Error) => notifications.show({ color: "red", message: err.message }),
     });
   }
 
@@ -295,6 +306,11 @@ function SettingsForm({ data, guildId }: { data: GuildSettingsResponse; guildId:
             <Button component={Link} to={`/guilds/${guildId}/teams`} variant="light">
               Team servers
             </Button>
+            {data.can_copy_emoji && (
+              <Button variant="light" onClick={onCopyEmoji} loading={copyEmoji.isPending}>
+                Copy emoji from the hub
+              </Button>
+            )}
           </Group>
         </Stack>
       </Card>
