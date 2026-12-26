@@ -1,9 +1,11 @@
 # Hand-test: one combined run (sheet engine, mode choice, board design)
 
 **RUN FINISHED 2026-12-26 on test (staging d5776112).** Everything passed or was fixed and
-re-checked, except: **R12 (the fold after the one-parent-per-request fix) was not ticked**;
-D37 to D39 (the Shell Game) were skipped as covered by D10, D3/D9 and C29; Part J see below.
-Re-checks R1 to R11 and R13 passed, including the browser tab following (R9, R10).
+re-checked, except Part J (see below). All thirteen re-checks passed, including the browser tab following
+(R9, R10) and the fold after the one-parent-per-request fix (R12, reported by the user, not
+ticked). The Shell Game (D37 to D39) was not run at full size: the user ran its one untested
+corner in HT Groups instead (promoted-in-place groups sharing a file; the file moved to
+Solved only after the last target was solved) and it worked.
 
 **Parts F, G, H and J ticked 2026-12-26:** all passed (F17 on a second try, once the tester knew the
 dashboard follows the system's dark setting: "all legible"). Part J's eight lines were ticked inside ten
