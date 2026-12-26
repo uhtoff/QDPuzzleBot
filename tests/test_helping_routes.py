@@ -1,4 +1,5 @@
 """Root's Helping routes: what they return, who reaches them, what they change."""
+import re
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -148,3 +149,19 @@ async def test_delete_returns_a_count_not_names(web):
     assert (status, body) == (200, {"ok": True, "failed_count": 1})
     web.cog.service.delete_hunt.assert_awaited_once_with(web.guild, web.hunt)
     assert "deleted" in web.send.await_args.args[1]
+
+
+@pytest.mark.asyncio
+async def test_the_list_query_names_only_tables_that_exist(web):
+    """The database is faked here, so a mistyped table name would only fail for real."""
+    from bot.store import mysqldb
+
+    real = {cls.TABLE_NAME for cls in vars(mysqldb).values()
+            if isinstance(cls, type) and isinstance(getattr(cls, "TABLE_NAME", None), str)}
+    real.add("guilds")
+    fetch = AsyncMock(return_value=[])
+    with patch("bot.web.data.fetch_all", fetch):
+        await _call(web, "get", "/api/root/hunts")
+    sql = fetch.await_args.args[0]
+    named = set(re.findall(r"(?:FROM|JOIN)\s+`?(\w+)`?", sql))
+    assert named - real == set()

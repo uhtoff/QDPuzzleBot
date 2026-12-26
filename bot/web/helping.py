@@ -26,7 +26,7 @@ async def helping_hunts():
     rows = await data.fetch_all(
         "SELECT hunts.uid, hunts.name, hunts.role_id, hunts.archived, "
         "hunts.roster_role_id, guilds.guild_id AS guild_snowflake, "
-        "(SELECT COUNT(*) FROM puzzle WHERE puzzle.hunt_id = hunts.id) AS puzzle_count "
+        "(SELECT COUNT(*) FROM puzzles WHERE puzzles.hunt_id = hunts.id) AS puzzle_count "
         "FROM `hunts` JOIN `guilds` ON hunts.guild_id = guilds.id "
         "ORDER BY hunts.archived ASC, hunts.id DESC")
     out = []
