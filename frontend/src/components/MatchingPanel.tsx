@@ -19,6 +19,7 @@ import { KINDS, kindAccentVar } from "./MetaBadge";
 import { ConfirmModal } from "./ConfirmModal";
 import { rowActivate } from "../lib/rowActivate";
 import { UndoToasts } from "../lib/undoToasts";
+import { DIVIDER, FILL_BANNER_BG, FILL_BANNER_BORDER, rowBg } from "../lib/matchingColours";
 
 type SortCol = "puzzle" | "answer" | "len";
 
@@ -58,12 +59,9 @@ function send(op: PendingOp): Promise<{ sheet_warning?: string }> {
 const PANE_H = "max(360px, calc(100vh - 300px))";
 const LONG_PRESS_MS = 500;
 
-// "remove": a meta the selected row is already on (or, meta first, a row already on the meta):
-// a tap there takes it off, after asking (user, 2026-12-09).
-const rowBg = (kind: "sel" | "target" | "remove" | null) =>
-  kind === "sel" ? "var(--mantine-color-blue-1)"
-    : kind === "target" ? "var(--mantine-color-green-0)"
-      : kind === "remove" ? "var(--mantine-color-red-1)" : undefined;
+// Row colours are lib/matchingColours.ts (rowBg). "remove" there is a meta the selected row
+// is already on (or, meta first, a row already on the meta): a tap takes it off, after
+// asking (user, 2026-12-09).
 
 /** One queue per hunt, outliving the panel: closing the slide-out or switching views mid-burst
  *  must not orphan a queue that is still sending (a second one would break "the server never
@@ -573,14 +571,14 @@ function MatchingPanelInner({ detail, uid, layout }: {
 
   return (
     <Stack gap={0} data-testid="matching-panel">
-      <Group gap="md" px="sm" py="xs" style={{ borderBottom: "1px solid var(--mantine-color-gray-3)" }}>
+      <Group gap="md" px="sm" py="xs" style={{ borderBottom: `1px solid ${DIVIDER}` }}>
         <Text fw={700}>Matching</Text>
         <Badge variant="light" size="lg" radius="xl" tt="none">{`Still needed ${totals.stillNeeded}`}</Badge>
         <Badge variant="light" size="lg" radius="xl" tt="none">{`Unassigned ${totals.unassigned}`}</Badge>
         {hint && <Text size="xs" c="dimmed" ml="auto">{hint}</Text>}
       </Group>
       {fillMeta && (
-        <Group px="sm" py={6} bg="yellow.0" justify="space-between" style={{ borderBottom: "1px solid var(--mantine-color-yellow-3)" }}>
+        <Group px="sm" py={6} bg={FILL_BANNER_BG} justify="space-between" style={{ borderBottom: `1px solid ${FILL_BANNER_BORDER}` }}>
           <Text size="sm">
             Filling <Text span fw={700}>{fillMeta.name}</Text> — tap each answer that belongs to it
           </Text>
@@ -612,7 +610,7 @@ function MatchingPanelInner({ detail, uid, layout }: {
               {metas.map((g) => {
                 const c = groupCount(g, display);
                 return (
-                  <UnstyledButton key={g.tag_group_id} onClick={() => tapMeta(g)} py={8} px="xs" style={{ borderBottom: "1px solid var(--mantine-color-gray-2)" }}>
+                  <UnstyledButton key={g.tag_group_id} onClick={() => tapMeta(g)} py={8} px="xs" style={{ borderBottom: `1px solid ${DIVIDER}` }}>
                     <Group justify="space-between" wrap="nowrap">
                       <Text size="sm">{g.name}</Text>
                       <Text size="xs" c="dimmed">{formatNeed(c)}</Text>
@@ -634,7 +632,7 @@ function MatchingPanelInner({ detail, uid, layout }: {
       ) : (
         <Group align="flex-start" gap={0} wrap="nowrap">
           {answersPane}
-          <div style={{ borderLeft: "1px solid var(--mantine-color-gray-3)", alignSelf: "stretch" }} />
+          <div style={{ borderLeft: `1px solid ${DIVIDER}`, alignSelf: "stretch" }} />
           {metasPane}
         </Group>
       )}
