@@ -545,7 +545,7 @@ group and close tabs for you. It works in **Chrome**, as a side panel, and in **
   [Chrome Web Store](https://chromewebstore.google.com/detail/jadkkcgfeaadaobdmcgcafikblnkiand).
   It is unlisted, so use this link: it won't turn up in a Store search.
 - **Firefox:** open
-  [puzzle-chat-firefox-1.7.0.xpi](https://quarantinedecrypters.com/extension/puzzle-chat-firefox-1.7.0.xpi)
+  [puzzle-chat-firefox-1.8.0.xpi](https://quarantinedecrypters.com/extension/puzzle-chat-firefox-1.8.0.xpi)
   in Firefox and click **Add**. Firefox for Android isn't supported (it has no sidebar).
 
 Then, in either browser:
@@ -558,12 +558,12 @@ Then, in either browser:
    to the toolbar first (the jigsaw-piece menu → pin), so it is always one click away.
 
 Both browsers keep the extension up to date by themselves. When your copy is behind, the
-panel and the hunt board say so ("Update available: 1.7.0" in the panel), with what the
+panel and the hunt board say so ("Update available: 1.8.0" in the panel), with what the
 new version adds and how to update straight away.
 
 <img src="img/userguide/26-panel-update.png" alt="The update notice in the panel" width="400">
 
-This guide describes version **1.7.0**. A few things are worth setting once in the
+This guide describes version **1.8.0**. A few things are worth setting once in the
 extension's **Options** (right-click the toolbar button → Options, or your browser's
 extensions page):
 
@@ -2418,6 +2418,6 @@ rebuild it from the **sheet stale** badge on the board.
 
 ---
 
-*This guide covers Puzzbot as of December 2026: the web dashboard, Puzzle Chat 1.7.0,
+*This guide covers Puzzbot as of December 2026: the web dashboard, Puzzle Chat 1.8.0,
 answers placed per meta, voice channels and team servers. The old pre-upgrade guide
 remains available as a Google Doc for historical reference.*

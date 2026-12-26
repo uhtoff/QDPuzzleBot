@@ -1,6 +1,7 @@
 {
-  "latest": "1.7.0",
+  "latest": "1.8.0",
   "versions": [
+    { "version": "1.8.0", "adds": "when a puzzle's sheet moves to another spreadsheet, a tab you have open on it is taken to its new place, and so is a bookmark to the old one" },
     { "version": "1.7.0", "adds": "a count on each board row of teammates with that puzzle in front, and in hunts that keep every puzzle in one spreadsheet, links reuse a tab already on that puzzle's sheet and Close solved closes tabs on solved puzzles" },
     { "version": "1.6.1", "adds": "the Puzzle page link in the panel header while you read another puzzle's chat from the unread list" },
     { "version": "1.6.0", "adds": "Spreadsheet, Discord and Puzzle page links in the panel header that reuse a tab you already have open, chat on more of a puzzle's own pages, and Close solved also closing a solved puzzle's solve page" },
