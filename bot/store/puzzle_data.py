@@ -114,6 +114,10 @@ class PuzzleData:
     # 090), so a later move-tag leaves it where it is. Written only by
     # PuzzleJsonDb.mark_sheet_moved_once, never by commit().
     sheet_moved_once: bool = False
+    # Transient: the line this solve is announced with (bot/core/notifier.py
+    # choose_solve_line), kept so the channel's embed and the dashboard's toast
+    # show the same one. Not a column; never written.
+    solve_line: Optional[str] = None
 
     @classmethod
     def import_dict(cls, puzzle_data: dict):
