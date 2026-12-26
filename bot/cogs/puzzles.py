@@ -38,7 +38,7 @@ from bot.core import hub_channel, role_gate, setup_emoji, template_link, usage
 from bot.core.media_ingest import ingest_image_bytes
 from bot.core.media_store import MediaRejected
 from bot.core.media_tiling import schedule_tiling
-from bot.core.sheet_location import (SHEET_MODES, additional_sheet_location,
+from bot.core.sheet_location import (DEFAULT_SHEET_MODE, SHEET_MODES, additional_sheet_location,
                                       drive_folder_link,
                                       hunt_sheet_location, in_own_file, new_sheets_get_own_file,
                                       puzzle_location, spreadsheet_link)
@@ -953,8 +953,8 @@ class Puzzles(commands.Cog):
         Usage: `!hunt hunt-name:hunt-url[, role-name][, tabs][, voice][, full]`
         Example: `!hunt mystery-2026:https://hunt.example.com`
         Add `, Team A` to gate the hunt behind a role. New hunts get one Google
-        spreadsheet per puzzle in a Drive folder; append `, tabs` for the older
-        single spreadsheet with a tab per puzzle. Append `, voice` to give
+        spreadsheet per group in a Drive folder; append `, files` for one per
+        puzzle, or `, tabs` for a single spreadsheet with a tab per puzzle. Append `, voice` to give
         every new puzzle its own voice channel. Append `, full` for the original
         labelled sheet header (new hunts get the compact one). Run in the bot channel.
         Admins/mods only. Alias: `!h`"""
@@ -962,12 +962,11 @@ class Puzzles(commands.Cog):
         if not (await self.check_is_bot_channel(ctx)):
             return
 
-        # Hunts default to one spreadsheet per puzzle; an optional trailing ", tabs"
-        # token selects the single tabbed spreadsheet (", files" is still accepted,
-        # and is the default anyway). Strip these first so the name:url[, role]
+        # Hunts default to one spreadsheet per group; an optional trailing ", files"
+        # or ", tabs" token picks another mode. Strip these first so the name:url[, role]
         # parsing below is unaffected. Likewise a trailing ", voice" turns on a
         # voice channel for every puzzle; without it the server default applies.
-        sheet_mode = "files"
+        sheet_mode = DEFAULT_SHEET_MODE
         voice_per_puzzle = None
         header_style = DEFAULT_HEADER_STYLE
         arg = arg.rstrip()
@@ -1010,7 +1009,7 @@ class Puzzles(commands.Cog):
         await ctx.send(f"Unable to parse hunt name {arg}, try using `!h hunt-name:hunt-url`")
 
     async def create_hunt(self, ctx, hunt_name: str, hunt_url: str, role_name: Optional[str] = None,
-                          sheet_mode: str = "files", voice_per_puzzle: Optional[bool] = None,
+                          sheet_mode: str = DEFAULT_SHEET_MODE, voice_per_puzzle: Optional[bool] = None,
                           header_style: str = DEFAULT_HEADER_STYLE):
         if await self.check_available_space(ctx, 5, 2) is False:
             await ctx.send(":x: There is not enough enough space on the server to create a new hunt, please inform the moderators.")
@@ -7443,10 +7442,10 @@ class Puzzles(commands.Cog):
     async def setup_server(self, ctx, hub_id: int, roster_role_id: int, hunt_url: str, *, hunt_name: str):
         """*Set up a server freshly made from the team-server template (runs once).*
 
-        Usage: `!setup_server <hub server id> <hub role id> <hunt url> <hunt name>[, tabs][, multi-team]`
+        Usage: `!setup_server <hub server id> <hub role id> <hunt url> <hunt name>[, files|tabs][, multi-team]`
         Example: `!setup_server 123456789012345678 234567890123456789 https://hunt.example Big Hunt`
-        The hunt gets one Google spreadsheet per puzzle; add `, tabs` after the hunt
-        name for a single spreadsheet with a tab per puzzle.
+        The hunt gets one Google spreadsheet per group; add `, files` after the hunt
+        name for one per puzzle, or `, tabs` for a single spreadsheet with a tab per puzzle.
         Add `, multi-team` if several teams are fielding this hunt: it joins (or starts)
         the multi-team hunt of that name on the hub, with its no-spoiler and finishers channels.
         You must be this server's owner (or an admin here) and an admin on the hub.

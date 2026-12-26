@@ -1,6 +1,9 @@
 /** A hunt's sheet mode: only the default for where NEW sheets go. */
 export type SheetMode = "tabs" | "files" | "groups";
 
+/** What the new-hunt forms start on; the server's DEFAULT_SHEET_MODE is the same. */
+export const DEFAULT_SHEET_MODE: SheetMode = "groups";
+
 /**
  * The three modes as a form offers them, most used first. The mode can be
  * changed at any time (the server takes any of the three, whatever the hunt
@@ -16,7 +19,7 @@ export const SHEET_MODE_OPTIONS: { value: SheetMode; label: string; description:
     value: "groups",
     label: "One spreadsheet per group",
     description:
-      "Each group's puzzles are tabs in one spreadsheet. A puzzle with no group has its own until it is moved onto one.",
+      "Each group's puzzles are tabs in one spreadsheet. A puzzle with no group waits in the Reference spreadsheet until it is in one.",
   },
   {
     value: "tabs",

@@ -120,7 +120,7 @@ applied turns up nothing and looks like a missing implementation. It is not.
 !use_solved_sheet                 # tabs hunts only: move solved puzzles to a second spreadsheet
 ```
 
-New hunts get one spreadsheet per puzzle, which needs no solved sheet. For a hunt created
+New hunts get one spreadsheet per group, which needs no solved sheet. For a hunt created
 with `, tabs`, `!use_solved_sheet` is worth it for a big hunt — it keeps the main
 spreadsheet fast.
 

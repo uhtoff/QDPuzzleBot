@@ -28,11 +28,10 @@ export function metaTypeLabel(type: string): string {
 }
 
 /**
- * The type the New group dialog starts on. A plain Group (user, 2026-12-03): a
- * round's shape is rarely known when it opens, a Group makes no meta puzzle,
- * and it can be given a type or a target later without losing anything.
+ * The type the New group dialog starts on. A Metapuzzle (user, 2026-12-26),
+ * in place of the plain Group of 2026-12-03.
  */
-export const DEFAULT_CREATE_TYPE: MetaType = "Group";
+export const DEFAULT_CREATE_TYPE: MetaType = "Metapuzzle";
 
 interface CreateControlsProps {
   detail: HuntDetail;

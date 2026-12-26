@@ -573,7 +573,7 @@ async def test_create_hunt_tabs_mode_makes_exactly_todays_calls():
 
 
 @pytest.mark.asyncio
-async def test_create_hunt_defaults_to_files_mode():
+async def test_create_hunt_defaults_to_groups_mode():
     svc, guild = _create_service(), _create_guild()
     gsheet = _file_cog()
     with patch("bot.core.puzzle_service.HuntJsonDb") as hdb, \
@@ -581,7 +581,7 @@ async def test_create_hunt_defaults_to_files_mode():
         hdb.check_duplicates.return_value = False
         await svc.create_hunt(guild, name="H", url="https://h/", start_timestamp=0)
     hunt = _committed_hunt(hdb.commit)
-    assert hunt.sheet_mode == "files"
+    assert hunt.sheet_mode == "groups"
     assert hunt.drive_folder_id != ""
     gsheet.create_hunt_spreadsheet.assert_not_called()
 

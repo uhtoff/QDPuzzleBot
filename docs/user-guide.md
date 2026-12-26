@@ -37,7 +37,8 @@ The whole thing, start to finish, for whoever is keeping the hunt in order:
 
 1. **An admin starts the hunt** with **New hunt** on the front page.
 2. **Puzzles open.** An organiser clicks **New group** and names it.
-   Leave the type as **Group** unless you already know how the group works (see below).
+   The type starts on **Metapuzzle**; pick **Group** if you don't yet know how the group
+   works (see below).
 3. Anyone clicks **New puzzle** for each one and picks its group under
    **Meta**. Each gets a sheet and a Discord channel straight away.
 4. **People solve.** Status, notes and chat keep everyone in step; answers go in through
@@ -53,8 +54,8 @@ The whole thing, start to finish, for whoever is keeping the hunt in order:
 > **If in doubt, file it as a plain Group.** When a group opens you rarely know whether
 > it has one meta, several, a capstone, or which puzzle the meta will be. A plain
 > **Group** commits you to nothing: it is a category and a chat channel to put the group's
-> puzzles in. Guessing *Metapuzzle* too early makes a meta puzzle, with a channel and a
-> sheet, that may turn out not to exist.
+> puzzles in. **New group** starts on *Metapuzzle*, which makes a meta puzzle, with a
+> channel and a sheet, that may turn out not to exist.
 >
 > Switching later is quick and safe. In **Arrange**, the group's `⋮` menu has **Change
 > type** (Metapuzzle, Capstone, Runaround), and a puzzle's `⋮` menu has **Make this the
@@ -687,8 +688,8 @@ These appear on the dashboard only while the extension is installed.
   that puzzle's chat there. Ctrl/⌘/Shift-click or middle-click opens it as an ordinary
   link instead.
 
-**Open group as a tab group** needs a hunt with one spreadsheet per puzzle (the usual
-kind). On a hunt that keeps every puzzle as a tab of one spreadsheet it is absent, and the
+**Open group as a tab group** needs puzzles in spreadsheets of their own or of their
+group (the usual kind of hunt). On a hunt that keeps every puzzle as a tab of one spreadsheet it is absent, and the
 chat panel follows the sheet tab you are on. **Close solved tabs** works there too, and
 always leaves you one tab of the shared spreadsheet.
 
@@ -1558,7 +1559,8 @@ dashboard, but it helps to know what it writes where, and which parts are yours.
 
 ### Files mode: one spreadsheet per puzzle
 
-New hunts give every puzzle its own Google spreadsheet. What goes where:
+An admin can choose to give every puzzle its own Google spreadsheet (new hunts start in
+[groups mode](#groups-mode-one-spreadsheet-per-group)). What goes where:
 
 - The hunt gets a Drive folder named after it, with a **Solved** subfolder, and a
   `<hunt> Reference` spreadsheet in the folder. The Reference spreadsheet holds REFERENCE,
@@ -1597,8 +1599,8 @@ of another puzzle's group.
 
 ### Groups mode: one spreadsheet per group
 
-A third arrangement sits between the two: **one spreadsheet per group**, with each of the
-group's puzzles a tab in it. It gives a short tab bar holding just that group's puzzles, and
+The arrangement a new hunt starts with sits between the two: **one spreadsheet per group**,
+with each of the group's puzzles a tab in it. It gives a short tab bar holding just that group's puzzles, and
 ordinary formulas between a target puzzle and the puzzles that feed it.
 
 - A group gets its spreadsheet when it is made. A group with a target puzzle: the target
@@ -1918,14 +1920,14 @@ Click **New group** at the top right of the hunt board, name it and pick its **T
 
 <img src="img/userguide/16-new-group-modal.png" alt="New group" width="500">
 
-> **Not sure which? Leave it on Group.** A plain group is the safe way to file a new
-> round, which is why the dialog starts there: it makes no meta puzzle, and you can turn
-> it into any of the other types later (or make one of its puzzles the meta) without
-> losing anything. Once you pick another type, the dialog keeps it for the next group you
+> **Not sure which? Pick Group.** The dialog starts on **Metapuzzle**, but a plain group is
+> the safe way to file a new round: it makes no meta puzzle, and you can turn it into any
+> of the other types later (or make one of its puzzles the meta) without losing anything.
+> Once you pick another type, the dialog keeps it for the next group you
 > make on that visit to the board.
 
-- **Metapuzzle**: a group with a meta puzzle of the same name.
-- **Group** (the default): a category and a chat channel, with no meta puzzle. Until it
+- **Metapuzzle** (the default): a group with a meta puzzle of the same name.
+- **Group**: a category and a chat channel, with no meta puzzle. Until it
   gets a meta, its puzzles' answers also show under **Unassigned Feeders**, since no meta
   has them yet; that is expected.
 - **Capstone**: fed by *information* rather than answers.
@@ -2160,7 +2162,7 @@ Click **New hunt** on the dashboard's front page and fill in the **Discord serve
   puzzle's sheet.
 - Under **Advanced**: a **Team role name** to hide the hunt from everyone without that
   role, the hunt site's **Shared username** and **Shared password**, and **Spreadsheets**:
-  one spreadsheet per puzzle (the default), one per group, or tabs in one spreadsheet
+  one spreadsheet per group (the default), one per puzzle, or tabs in one spreadsheet
   (which then offers **Move solved feeders to their own sheet**). With one per group, a
   switch chooses whether puzzles with no group share the Reference spreadsheet (the
   default) or get a spreadsheet each. See [Google Sheets](#google-sheets). Both can be
@@ -2170,8 +2172,8 @@ The bot creates the hunt's category and main channel in Discord, its Drive folde
 Reference spreadsheet.
 
 *From Discord:* `!hunt Hunt Name:https://hunt.example` in the bot channel. Append
-`, RoleName` to gate it to a team role, then any of `, tabs` (a single spreadsheet) or
-`, groups` (one spreadsheet per group),
+`, RoleName` to gate it to a team role, then any of `, files` (one spreadsheet per puzzle)
+or `, tabs` (a single spreadsheet; without either you get one spreadsheet per group),
 `, voice` (a voice channel per puzzle) and `, full` (the labelled sheet header); the role
 name comes first, the keywords after it. Then, in the new hunt's channel, `!set_start
 TIMESTAMP` (and `!set_end TIMESTAMP` if the hunt has an end; hunts default to none) and
@@ -2289,7 +2291,7 @@ one-off preparation.
      [Multi-team hunts](#multi-team-hunts) for what that adds on the hub.
    - **Hunt name** and **Hunt website**.
    - Under **Advanced**: the start time, the hunt site's shared username and password, and
-     whether each puzzle gets its own spreadsheet (the default) or a tab in one spreadsheet.
+     which spreadsheets it uses: one per group (the default), one per puzzle, or tabs in one.
    - **Send invites when setup finishes**: leave it off if you want to look the server over
      first.
 
