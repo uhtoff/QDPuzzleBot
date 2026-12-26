@@ -165,6 +165,7 @@ _UNSTORED_SETTING_KEYS = {
         "shared_file": "It's worked out from where the puzzle's sheet is; use "
                        "`!move_sheet_to` / `!own_file`.",
         "sheet_moved_once": "The bot sets it when a puzzle's sheet is moved; it isn't a setting.",
+        "solve_line": "The bot picks it when the puzzle is solved; it isn't stored or a setting.",
     },
     HuntData: {
         "voice_channel_id": "The bot manages voice channels: use `!voice` (`!vc`) and "

@@ -691,6 +691,12 @@ async def solve_puzzle(puzzle_id):
             detail=puzzle.solution,
         )
         resp = {"ok": True, "solution": puzzle.solution, "solved": bool(puzzle.solved)}
+        if mode == "full" and puzzle.solved and not was_solved:
+            # The line the solve was announced with: the solver's own toast ends
+            # with it. Everyone else's dashboard gets it on the board push, which
+            # names the solver so this one does not show it twice.
+            from bot.core.notifier import solve_line
+            resp["line"] = solve_line(puzzle)
         if warning:
             resp["sheet_warning"] = warning
         return jsonify(resp)

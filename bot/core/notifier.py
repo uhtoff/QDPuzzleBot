@@ -57,8 +57,11 @@ class Notifier(abc.ABC):
         targeted group kept) after a type change."""
 
     @abc.abstractmethod
-    async def board_changed(self, hunt) -> None:
-        """Notify that the board state has changed for this hunt (Phase B)."""
+    async def board_changed(self, hunt, solved=None) -> None:
+        """Notify that the board state has changed for this hunt (Phase B).
+        `solved` is given only when the change is a puzzle entering solved:
+        solved_note's dict, which rides the same board push so every open
+        dashboard of the hunt can show the solve's line without asking."""
 
     async def sheet_moved(self, hunt, puzzle_ids) -> None:
         """Tell open browser tabs that these puzzles' sheets have a new address
@@ -135,7 +138,7 @@ class NullNotifier(Notifier):
     async def refresh_group_info(self, guild=None, hunt=None, tag_group=None) -> None:
         return None
 
-    async def board_changed(self, hunt=None) -> None:
+    async def board_changed(self, hunt=None, solved=None) -> None:
         return None
 
     async def feeder_answer_changed(self, guild=None, puzzle=None, targets=None,
@@ -161,7 +164,7 @@ class DiscordNotifier(Notifier):
     def _cog(self) -> "Puzzles | None":
         return cast("Puzzles | None", self.bot.get_cog("Puzzles"))
 
-    async def board_changed(self, hunt=None) -> None:
+    async def board_changed(self, hunt=None, solved=None) -> None:
         return None
 
     async def feeder_answer_changed(self, guild, puzzle, targets, kind, old, new, *,
@@ -429,9 +432,13 @@ class CompositeNotifier(Notifier):
         for n in self._notifiers:
             await n.refresh_group_info(guild, hunt, tag_group)
 
-    async def board_changed(self, hunt=None) -> None:
+    async def board_changed(self, hunt=None, solved=None) -> None:
         for n in self._notifiers:
-            await n.board_changed(hunt)
+            # Passed only when there is one, so a plain push stays board_changed(hunt).
+            if solved is None:
+                await n.board_changed(hunt)
+            else:
+                await n.board_changed(hunt, solved=solved)
 
     async def sheet_moved(self, hunt, puzzle_ids) -> None:
         for n in self._notifiers:
@@ -615,6 +622,22 @@ def solve_line(puzzle) -> str:
     (PuzzleService), or one chosen now when none was kept."""
     line = getattr(puzzle, "solve_line", None)
     return line if isinstance(line, str) and line else choose_solve_line(puzzle)
+
+
+def solved_note(puzzle, solver_id=None) -> dict:
+    """What a board push says about a puzzle that has just entered solved, for
+    the dashboard's toast: the puzzle, the line (the same one the channel's
+    embed shows), whether it was a backsolve, and who solved it. `solver_id` is
+    the solver's Discord user id when known: their own dashboard skips the
+    toast, since the solve they sent already ends with the line."""
+    return {
+        "puzzle_id": puzzle.id,
+        "name": puzzle.name,
+        "line": solve_line(puzzle),
+        "backsolved": is_backsolve(puzzle),
+        "by": getattr(puzzle, "solved_by", None),
+        "solver_id": int(solver_id) if solver_id is not None and str(solver_id).isdigit() else None,
+    }
 
 
 # The server's own emoji for a backsolve is looked up by this name each time

@@ -68,6 +68,11 @@ RENAME_WAIT_SECONDS = 5
 # Re-entrancy depth for board-push dedupe. A contextvar (not an instance attr) so
 # concurrent operations in separate asyncio tasks each get an independent count.
 _board_push_depth = contextvars.ContextVar("_board_push_depth", default=0)
+# What the outermost operation's board push says about a puzzle that entered
+# solved inside it (notifier.solved_note), or None. A contextvar for the same
+# reason.
+_board_push_solved: "contextvars.ContextVar[dict | None]" = contextvars.ContextVar(
+    "_board_push_solved", default=None)
 
 
 # Channel slots below the guild limit that automatic per-puzzle voice leaves free.
@@ -197,7 +202,11 @@ def pushes_board(hunt: "str | Callable[[dict[str, Any]], Any]" = "hunt", when=No
 
         @functools.wraps(fn)
         async def wrapper(*args, **kwargs):
+            outermost = _board_push_depth.get() == 0
             token = _board_push_depth.set(_board_push_depth.get() + 1)
+            # A puzzle entering solved inside this call leaves a note here
+            # (_choose_solve_line); the outermost call's push carries it.
+            note_token = _board_push_solved.set(None) if outermost else None
             sheet_error = None
             try:
                 result = await fn(*args, **kwargs)
@@ -207,12 +216,18 @@ def pushes_board(hunt: "str | Callable[[dict[str, Any]], Any]" = "hunt", when=No
             finally:
                 depth = _board_push_depth.get()
                 _board_push_depth.reset(token)
+                solved = _board_push_solved.get()
+                if note_token is not None:
+                    _board_push_solved.reset(note_token)
             if depth == 1 and (when is None or when(result)):
                 bound = sig.bind(*args, **kwargs)
                 bound.apply_defaults()
                 self = bound.arguments["self"]
                 target = hunt(bound.arguments) if callable(hunt) else bound.arguments.get(hunt)
-                await self.notifier.board_changed(target)
+                if solved is None:
+                    await self.notifier.board_changed(target)
+                else:
+                    await self.notifier.board_changed(target, solved=solved)
             if sheet_error is not None:
                 raise sheet_error
             return result
@@ -6092,9 +6107,11 @@ class PuzzleService:
     def _choose_solve_line(puzzle, solver_id=None) -> None:
         """Choose the line this solve is announced with, once, as the puzzle
         enters solved: the channel's embed (Notifier.answer_written) reads the
-        same one from the puzzle."""
-        from bot.core.notifier import choose_solve_line
+        same one from the puzzle, and the board push of the call under way
+        carries it to the dashboards (pushes_board)."""
+        from bot.core.notifier import choose_solve_line, solved_note
         choose_solve_line(puzzle, solver_id)
+        _board_push_solved.set(solved_note(puzzle, solver_id))
 
     async def _finish_answer_write(self, guild, hunt, puzzle, *, was_solved: bool,
                                    old_solution: str, kind: str, by: str | None,

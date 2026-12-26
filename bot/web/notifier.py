@@ -15,7 +15,10 @@ logger = logging.getLogger(__name__)
 class WebNotifier(Notifier):
     """Emits board-invalidation events via events.publish; all other methods are no-ops."""
 
-    async def board_changed(self, hunt=None) -> None:
+    async def board_changed(self, hunt=None, solved=None) -> None:
+        """Publish the board event. `solved` (notifier.solved_note) is carried
+        on it when the change is a puzzle entering solved: open dashboards toast
+        its line from this one event, with no request of their own."""
         if hunt is None:
             return
         try:
@@ -25,10 +28,13 @@ class WebNotifier(Notifier):
             # silently fail to reach any connected dashboard.
             guilds_map = await data.get_guilds_map()
             guild_snowflake = guilds_map.get(hunt.guild_id, {}).get("guild_snowflake")
-            events.publish({
+            event = {
                 "type": "board", "uid": hunt.uid,
                 "guild_id": int(guild_snowflake) if guild_snowflake else None,
-            })
+            }
+            if solved:
+                event["solved"] = solved
+            events.publish(event)
         except Exception:
             logger.exception("WebNotifier.board_changed: failed to publish board event")
 
