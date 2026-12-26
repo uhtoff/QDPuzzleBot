@@ -3,7 +3,7 @@ import { ApiError } from "../api";
 import { COMPLETE_MARK } from "./answers";
 import { sendSolve, type SolveDraft, type SolveSendDeps } from "./solveSend";
 
-function setup(result: { solved: boolean; sheet_warning?: string } | Error, canReopen = true) {
+function setup(result: { solved: boolean; line?: string; sheet_warning?: string } | Error, canReopen = true) {
   const drafts: SolveDraft[] = [];
   const deps = {
     solve: vi.fn((_vars: Parameters<SolveSendDeps["solve"]>[0]) => (result instanceof Error ? Promise.reject(result) : Promise.resolve(result))),
@@ -29,6 +29,40 @@ describe("sendSolve", () => {
     expect(deps.done).toHaveBeenCalledWith(id, 'Marked "Otter" solved', "green");
     expect(deps.reopen).not.toHaveBeenCalled();
     expect(deps.error).not.toHaveBeenCalled();
+  });
+
+  it("ends the result toast with the server's line, in the one toast", async () => {
+    const { deps } = setup({ solved: true, line: "Top marks." });
+    await sendSolve(req, deps);
+    const id = deps.progress.mock.calls[0][0];
+    expect(deps.done.mock.calls).toEqual([[id, 'Marked "Otter" solved. Top marks.', "green"]]);
+  });
+
+  it("sends the Backsolved tick with a full solve and words the result as a backsolve", async () => {
+    const { deps } = setup({ solved: true, line: "Bold of you." });
+    await sendSolve({ ...req, backsolved: true }, deps);
+    expect(deps.solve).toHaveBeenCalledWith({
+      puzzleId: 7, solution: "CAT", mode: "full", allowShort: undefined, backsolved: true,
+    });
+    expect(deps.done.mock.calls[0].slice(1)).toEqual(['Marked "Otter" backsolved. Bold of you.', "green"]);
+  });
+
+  it("does not send the tick with an added or partial answer", async () => {
+    for (const mode of ["add", "partial"] as const) {
+      const { deps } = setup({ solved: false });
+      await sendSolve({ ...req, mode, backsolved: true }, deps);
+      expect(deps.solve.mock.calls[0][0]).not.toHaveProperty("backsolved");
+    }
+  });
+
+  it("puts the tick back when a refused backsolve reopens the window", async () => {
+    const err = new ApiError("short", "answers_short", 409, { have: 2, expected: 4 });
+    const { deps, drafts } = setup(err);
+    await sendSolve({ ...req, backsolved: true }, deps);
+    expect(drafts).toEqual([{
+      puzzleId: 7, text: "CAT", backsolved: true,
+      short: { have: 2, expected: 4, mode: "full", text: "CAT" },
+    }]);
   });
 
   it("passes allowShort and the sheet warning through", async () => {

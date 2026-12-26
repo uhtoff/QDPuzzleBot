@@ -73,6 +73,10 @@ export function cutShortPrompt(have: number, expected: number): string {
 }
 
 /** Tooltips on the solve modal's Solve / Partial / Add answer buttons. */
+/** The solve window's Backsolved tick (mirrors `!backsolve`). */
+export const BACKSOLVED_TOOLTIP =
+  "Solve records this as backsolved: the answer was worked out from where it is used, not from the puzzle";
+
 export const SOLVE_BUTTON_TOOLTIPS = {
   full: "Add this answer and mark the puzzle solved",
   partial: "Add this answer — more to come (raises a guessed answer count by one if needed)",

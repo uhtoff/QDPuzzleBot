@@ -1,5 +1,6 @@
 import { ApiError, type SolveMode } from "../api";
 import { COMPLETE_MARK } from "./answers";
+import { solvedMessage } from "./solveToast";
 
 /** The cut-short choice the solve window shows: solve anyway, just add, or cancel. */
 export interface ShortPrompt {
@@ -14,6 +15,8 @@ export interface SolveDraft {
   puzzleId: number;
   text: string;
   short: ShortPrompt | null;
+  /** The Backsolved tick, when it was on. */
+  backsolved?: boolean;
 }
 
 export interface SolveRequest {
@@ -22,11 +25,15 @@ export interface SolveRequest {
   text: string;
   mode: SolveMode;
   allowShort?: boolean;
+  /** Record a full solve as a backsolve (the window's Backsolved tick). */
+  backsolved?: boolean;
 }
 
 export interface SolveSendDeps {
-  solve(vars: { puzzleId: number; solution: string; mode: SolveMode; allowShort?: boolean }): Promise<{
+  solve(vars: { puzzleId: number; solution: string; mode: SolveMode; allowShort?: boolean; backsolved?: boolean }): Promise<{
     solved: boolean;
+    /** The line the server chose for a full solve; the result toast ends with it. */
+    line?: string;
     sheet_warning?: string;
   }>;
   /** Show the in-progress toast. */
@@ -52,6 +59,8 @@ let seq = 0;
 export async function sendSolve(req: SolveRequest, deps: SolveSendDeps): Promise<void> {
   const id = `solve-${req.puzzleId}-${++seq}`;
   const complete = req.text === COMPLETE_MARK;
+  // Only a full solve can be a backsolve; adding an answer solves nothing by itself.
+  const backsolved = !!req.backsolved && req.mode === "full";
   deps.progress(id, req.mode === "full" ? `Solving "${req.name}"…` : `Adding answer to "${req.name}"…`);
   try {
     const data = await deps.solve({
@@ -59,9 +68,10 @@ export async function sendSolve(req: SolveRequest, deps: SolveSendDeps): Promise
       solution: req.text,
       mode: req.mode,
       allowShort: req.allowShort || undefined,
+      ...(backsolved ? { backsolved: true } : {}),
     });
     const message = data.solved
-      ? `Marked "${req.name}" solved`
+      ? solvedMessage(req.name, backsolved, data.line)
       : req.mode === "add"
         ? `Added answer to "${req.name}"`
         : `Marked "${req.name}" partially solved`;
@@ -73,7 +83,10 @@ export async function sendSolve(req: SolveRequest, deps: SolveSendDeps): Promise
     const short: ShortPrompt | null = isShort
       ? { have: Number(e.detail.have), expected: Number(e.detail.expected), mode: req.mode, text: req.text }
       : null;
-    const reopened = deps.reopen({ puzzleId: req.puzzleId, text: complete ? "" : req.text, short });
+    const reopened = deps.reopen({
+      puzzleId: req.puzzleId, text: complete ? "" : req.text, short,
+      ...(req.backsolved ? { backsolved: true } : {}),
+    });
     if (reopened) {
       // The reopened window's cut-short choice says it; anything else needs its reason.
       if (!isShort) deps.error(e);

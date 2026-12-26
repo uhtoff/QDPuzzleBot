@@ -719,11 +719,11 @@ type SolvableGroup = { tag_group_id: number; puzzles: SolvablePuzzle[] } & Recor
 /** The board with a solve of *puzzleId* shown at once, before the server answers:
  *  the puzzle itself, or a child nested under a puzzle's `mini_puzzles`. */
 export function withSolveApplied<G extends SolvableGroup>(
-  board: G[], puzzleId: number, solution: string, mode?: SolveMode,
+  board: G[], puzzleId: number, solution: string, mode?: SolveMode, backsolved = false,
 ): G[] {
   const apply = (p: SolvablePuzzle): SolvablePuzzle => {
     const hit = p.id === puzzleId
-      ? { ...p, solved: mode === "full" || p.solved, solution, status: mode === "full" ? "solved" : p.status }
+      ? { ...p, solved: mode === "full" || p.solved, solution, status: mode === "full" ? (backsolved ? "backsolved" : "solved") : p.status }
       : p;
     return p.mini_puzzles?.some((m) => m.id === puzzleId)
       ? { ...hit, mini_puzzles: p.mini_puzzles.map(apply) }
@@ -735,19 +735,22 @@ export function withSolveApplied<G extends SolvableGroup>(
 export function useSolvePuzzle(uid: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ puzzleId, solution, mode, allowShort }: { puzzleId: number; solution: string; mode?: SolveMode; allowShort?: boolean }) =>
-      apiSend<{ ok: boolean; solution: string; solved: boolean; sheet_warning?: string }>(
+    mutationFn: ({ puzzleId, solution, mode, allowShort, backsolved }: { puzzleId: number; solution: string; mode?: SolveMode; allowShort?: boolean; backsolved?: boolean }) =>
+      apiSend<{ ok: boolean; solution: string; solved: boolean; line?: string; sheet_warning?: string }>(
         `/api/puzzles/${puzzleId}/solve`,
         "POST",
-        { solution, mode: mode ?? "full", ...(allowShort ? { allow_short: true } : {}) }
+        {
+          solution, mode: mode ?? "full", ...(allowShort ? { allow_short: true } : {}),
+          ...(backsolved ? { backsolved: true } : {}),
+        }
       ),
-    onMutate: async ({ puzzleId, solution, mode }) => {
+    onMutate: async ({ puzzleId, solution, mode, backsolved }) => {
       await qc.cancelQueries({ queryKey: ["hunt", uid] });
       const previous = qc.getQueryData(["hunt", uid]) as { board?: SolvableGroup[] } | undefined;
       if (previous?.board) {
         qc.setQueryData(["hunt", uid], {
           ...previous,
-          board: withSolveApplied(previous.board, puzzleId, solution, mode),
+          board: withSolveApplied(previous.board, puzzleId, solution, mode, backsolved),
         });
       }
       return { previous };
