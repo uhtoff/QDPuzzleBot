@@ -184,6 +184,16 @@ afterwards, use the **Team servers** page (Server settings → **Team servers**,
 `/guilds/<id>/teams`, hub admins only): running and archived team hunts, who is on the
 server now (running hunts only), who was invited but hasn't arrived, and the access history.
 
+**Choose the emoji team servers get.** A template carries no custom emoji, and a new
+server has 50 slots where the hub has more. So the hub keeps a **pinned** list, copied first
+and in order (`!set_setup_emoji name, name, ...`, or **Emoji pinned for new team servers** on
+the dashboard's Server settings), and a number (`!set_setup_emoji_fill 40`, or the field
+beside it): after the pinned ones, the hub's newest still emoji are copied until the team
+server has that many. `!show_setup_emoji` shows both. A hub that has never set a list pins
+its status and mascot emoji (`backsolved`, `solved`, `presolved`, `skipped`, `what`, `QD` and
+eleven more: the full list is in [commands.md](commands.md)). Names are exact, capitals
+included. The default of 40 leaves ten slots free: mods can add the team's own emoji there.
+
 **Per team, per hunt:**
 
 1. On the hub, make the team's role by hand (e.g. `Team Rocket`) and copy its id.
@@ -208,6 +218,13 @@ server now (running hunts only), who was invited but hasn't arrived, and the acc
    `#bot-commands`, `!setup_server <hub id> <hub role id> <hunt url> <hunt name>` (server
    owner and hub admin; if it stops, fix what it says and re-run). Once setup reports
    complete it is locked on that server.
+
+   Setup then copies the hub's emoji in the background and posts the result where you ran
+   the command (from the setup page: in `#bot-commands`): how many pinned ones were copied,
+   how many more were filled in, how many the server now has, and any that failed with the
+   reason. It usually takes a minute or two. If Discord rate-limits it partway it stops and
+   says so; `!copy_emoji` in `#bot-commands` carries on from there, and is also how a server
+   set up before this existed gets its emoji. It never removes or replaces an emoji.
 
    If several teams are fielding this hunt, answer **Yes** to "Are we fielding more than
    one team?" on the setup page, or end the hunt name with `, multi-team` in the command

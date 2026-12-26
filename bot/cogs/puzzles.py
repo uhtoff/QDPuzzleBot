@@ -34,7 +34,7 @@ from bot.core.pin_images import images_field_value, pin_images_for
 from bot.core.team_name import TEAM_NAME_MAX, TeamNameTooLong
 from bot.core.constants import (DEFAULT_HEADER_STYLE, HEADER_FULL, HEADER_STYLES,
                                 HEADER_STYLE_LABELS, ADMIN_ROLES, ORGANISER_ROLES, ORGANISER_ROLE_NAMES, STATUSES, PRIORITIES, format_status, format_priority)
-from bot.core import hub_channel, role_gate, template_link, usage
+from bot.core import hub_channel, role_gate, setup_emoji, template_link, usage
 from bot.core.media_ingest import ingest_image_bytes
 from bot.core.media_store import MediaRejected
 from bot.core.media_tiling import schedule_tiling
@@ -111,6 +111,10 @@ PROTECTED_SETTING_KEYS = {
         "This is filled in from Discord when the guild's settings row is created.",
     "template_link":
         "Use !set_template_link, which validates it.",
+    "setup_emoji":
+        "Use !set_setup_emoji, which checks the names against this server's emoji.",
+    "setup_emoji_fill":
+        "Use !set_setup_emoji_fill, which checks the number.",
 }
 
 
@@ -4834,6 +4838,101 @@ class Puzzles(commands.Cog):
         else:
             await ctx.send(f":x: Could not post in #{channel.name}.")
 
+    @commands.hybrid_command(description="Set or clear the emoji pinned for new team servers (admin only)")
+    @commands.guild_only()
+    @is_admin()
+    async def set_setup_emoji(self, ctx, *, names: str = ""):
+        """*Set (or, with no argument, clear) the emoji this hub pins for its team servers.*
+
+        Usage: `!set_setup_emoji [name, name, ...]`
+        Example: `!set_setup_emoji backsolved, solved, presolved, skipped, what, QD`
+        Replaces the list. The pinned emoji are copied first, in this order, when a
+        team server is set up (and by `!copy_emoji`), before the server is filled
+        with the hub's newest (`!set_setup_emoji_fill`). Names are as Discord shows
+        them, capitals included; a name this server has no emoji for is reported and
+        nothing is saved. Run on the hub, in the bot channel. Admins/mods only."""
+        if not (await self.check_is_bot_channel(ctx)):
+            return
+        wanted = setup_emoji.parse(names)
+        unknown = setup_emoji.missing(ctx.guild, wanted)
+        if unknown:
+            await ctx.send(":x: This server has no emoji named "
+                           + ", ".join(f"`{n}`" for n in unknown)
+                           + " (names are case-sensitive). Nothing was saved.")
+            return
+        settings = GuildSettingsDb.get(ctx.guild.id)
+        if settings is None:
+            await ctx.send(":x: This server has no guild settings yet.")
+            return
+        settings.setup_emoji = setup_emoji.stored(wanted)
+        GuildSettingsDb.commit(settings)  # also refreshes cached_settings
+        if wanted:
+            await ctx.send(":white_check_mark: Pinned for new team servers, in this order: "
+                           + ", ".join(f"`{n}`" for n in wanted))
+        else:
+            await ctx.send(":white_check_mark: Pinned list cleared: no emoji is pinned "
+                           "for new team servers.")
+
+    @commands.hybrid_command(description="Set how many emoji a new team server is filled up to (admin only)")
+    @commands.guild_only()
+    @is_admin()
+    async def set_setup_emoji_fill(self, ctx, number: str = ""):
+        """*Set how many emoji a team server is filled up to from this hub.*
+
+        Usage: `!set_setup_emoji_fill <0-50>`
+        Example: `!set_setup_emoji_fill 40`
+        After the pinned emoji (`!set_setup_emoji`), a team server gets this hub's
+        newest still emoji until it has this many in all, counting any the team
+        added. 0 means pinned only. A new server has 50 slots, so 40 leaves the
+        team ten of its own. Run on the hub, in the bot channel. Admins/mods only."""
+        if not (await self.check_is_bot_channel(ctx)):
+            return
+        fill = setup_emoji.parse_fill(number)
+        if fill is None:
+            await ctx.send(f":x: Give a whole number from 0 to {setup_emoji.MAX_FILL} "
+                           "(0 means pinned emoji only).")
+            return
+        settings = GuildSettingsDb.get(ctx.guild.id)
+        if settings is None:
+            await ctx.send(":x: This server has no guild settings yet.")
+            return
+        settings.setup_emoji_fill = fill
+        GuildSettingsDb.commit(settings)  # also refreshes cached_settings
+        if fill:
+            await ctx.send(f":white_check_mark: New team servers are filled up to {fill} emoji.")
+        else:
+            await ctx.send(":white_check_mark: New team servers get the pinned emoji only.")
+
+    @commands.hybrid_command(description="Show the emoji this hub copies to new team servers (admin only)")
+    @commands.guild_only()
+    @is_admin()
+    async def show_setup_emoji(self, ctx):
+        """*Show the emoji this hub pins for its team servers, and the fill number.*
+
+        Usage: `!show_setup_emoji`
+        Marks any pinned name this server no longer has an emoji for (it is skipped
+        and reported when a team server is set up). Admins/mods only."""
+        settings = GuildSettingsDb.get(ctx.guild.id)
+        if settings is None:
+            await ctx.send(":x: This server has no guild settings yet.")
+            return
+        wanted = setup_emoji.names(settings)
+        gone = set(setup_emoji.missing(ctx.guild, wanted))
+        if wanted:
+            lines = ["Pinned for new team servers, in this order: " + ", ".join(
+                f"`{n}` (**not on this server any more**)" if n in gone else f"`{n}`"
+                for n in wanted)]
+        else:
+            lines = ["No emoji is pinned for new team servers."]
+        fill = setup_emoji.fill(settings)
+        if fill:
+            lines.append("After those, a team server is filled with this server's newest "
+                         f"emoji up to {fill} in all.")
+        else:
+            lines.append("Nothing more is copied after those (the fill is 0).")
+        lines.append("Change these with `!set_setup_emoji` and `!set_setup_emoji_fill`.")
+        await ctx.send("\n".join(lines))
+
     @commands.hybrid_command(description="Show channel settings (admin only)",)
     @is_admin()
     async def show_settings(self, ctx):
@@ -7364,8 +7463,44 @@ class Puzzles(commands.Cog):
         outcome = await server_setup.perform_setup(
             self.bot, self.service, ctx.guild, ctx.author, hub_id, roster_role_id,
             hunt_name, hunt_url, on_start=announce, sheet_mode=sheet_mode,
-            multi_team=multi_team)
+            multi_team=multi_team, emoji_channel=ctx.channel)
         await ctx.send("\n".join(outcome.lines))
+
+    @commands.command()
+    @commands.guild_only()
+    async def copy_emoji(self, ctx):
+        """*Copy the hub's emoji to this team server again.*
+
+        Usage: `!copy_emoji`
+        Does what !setup_server does for emoji: the hub's pinned emoji first, then
+        the hub's newest until this server has the hub's fill number (set on the hub
+        with `!set_setup_emoji` and `!set_setup_emoji_fill`). An emoji name this
+        server already has is left alone, and nothing is ever removed, so re-running
+        is safe. Only on a team server made by !setup_server with a running hunt.
+        You must be this server's owner or an admin here."""
+        if ctx.author.id != ctx.guild.owner_id and not _holds(ctx, ADMIN_ROLES):
+            await ctx.send(":x: Only this server's owner (or an admin here) can run !copy_emoji.")
+            return
+        hunt = HuntJsonDb.live_team_hunt_for_guild(ctx.guild.id)
+        if hunt is None:
+            await ctx.send(":x: This server isn't linked to a hub (only a server set up by "
+                           "!setup_server, with its hunt still running, is), so there is "
+                           "nowhere to copy emoji from.")
+            return
+        roster = role_panel.find_roster_role(self.bot, hunt.roster_role_id)
+        if roster is None:
+            await ctx.send(f":x: I can't find the hub for **{hunt.name}**: its hub role has "
+                           "been deleted, or I'm no longer on the hub.")
+            return
+        hub = roster.guild
+        hub_row = GuildSettingsDb.get(hub.id)
+        if hub_row is None:
+            await ctx.send(f":x: {hub.name} has no settings row (re-invite the bot there).")
+            return
+        await ctx.send(f"⏳ Copying emoji from **{hub.name}**… this can take a minute or two.")
+        lines = await setup_emoji.copy_from_hub(self.bot, hub, ctx.guild, hub_row)
+        await ctx.send("\n".join(f"• {line}" for line in lines),
+                       allowed_mentions=discord.AllowedMentions.none())
 
     @commands.command()
     @commands.guild_only()

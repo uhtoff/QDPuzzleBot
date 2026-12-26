@@ -90,6 +90,16 @@ async def test_unknown_keys_still_report_as_unrecognized(env):
     assert "Unrecognized" in said
 
 
+@pytest.mark.parametrize("key, command", [
+    ("setup_emoji", "!set_setup_emoji"), ("setup_emoji_fill", "!set_setup_emoji_fill")])
+async def test_update_settings_refuses_the_setup_emoji_settings(env, key, command):
+    """Both are validated by their own commands; this path must not bypass that."""
+    await Puzzles.update_settings.callback(env.cog, env.ctx, key, "x")
+
+    env.db.commit.assert_not_called()
+    assert command in env.ctx.send.await_args.args[0]
+
+
 async def test_update_settings_refuses_template_link(env):
     """The link is validated by !set_template_link; this path must not bypass it."""
     before = env.settings.template_link
