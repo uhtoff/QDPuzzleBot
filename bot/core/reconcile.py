@@ -9,6 +9,15 @@ from dataclasses import dataclass, field
 from typing import List, Tuple
 
 
+# Which half of the work a run does. "all" (the default) is both; "discord" is
+# channels and categories only, with no Google call; "sheets" is tabs, files
+# and the apply-step refreshes only, with no Discord read or write.
+PART_ALL = "all"
+PART_DISCORD = "discord"
+PART_SHEETS = "sheets"
+RECONCILE_PARTS = (PART_ALL, PART_DISCORD, PART_SHEETS)
+
+
 @dataclass
 class ReconcileAction:
     kind: str          # e.g. "channel_create", "channel_relink", "channel_move",
@@ -29,6 +38,8 @@ class ReconcileReport:
     # are not the reference spreadsheet). Reported only -- never deleted, and
     # not orphans (has_orphans ignores them), so `apply orphans` leaves them.
     stray_files: List[Tuple[str, str]] = field(default_factory=list)      # (file_id, name)
+    # The half the run did (RECONCILE_PARTS), so the report can say so.
+    part: str = PART_ALL
 
     def add(self, kind, target, detail=""):
         self.actions.append(ReconcileAction(kind, target, detail))

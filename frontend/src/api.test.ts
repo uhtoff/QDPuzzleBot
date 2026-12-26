@@ -3,6 +3,7 @@ import { QueryClient } from "@tanstack/react-query";
 import {
   ApiError, addGivenOptions, editGivenOptions, deleteRoundBody, fetchHuntBoard, friendlyError, givenErrorToasts, withSolveApplied,
   givenFeedsNothingOptions, givenWritesInFlight, placeGivenOptions, rebuildGivenMatchingOptions, setGivenExpectedOptions, withGivenState,
+  reconcilePath,
 } from "./api";
 import { notifyError } from "./util";
 
@@ -24,6 +25,19 @@ describe("friendlyError sheet-mode slugs", () => {
 
   it("still falls back to the raw slug for an unknown error", () => {
     expect(friendlyError({ error: "something_new" }, 500)).toBe("something_new");
+  });
+});
+
+describe("reconcilePath", () => {
+  it("leaves the request as it always was when both halves are run", () => {
+    expect(reconcilePath("U1", "report", "all")).toBe("/api/hunts/U1/reconcile?mode=report");
+    expect(reconcilePath("U1", "apply-orphans", "all")).toBe("/api/hunts/U1/reconcile?mode=apply-orphans");
+  });
+
+  it("names the half beside the mode when only one is run", () => {
+    expect(reconcilePath("U1", "apply", "discord")).toBe("/api/hunts/U1/reconcile?mode=apply&part=discord");
+    expect(reconcilePath("U1", "apply-orphans", "sheets")).toBe(
+      "/api/hunts/U1/reconcile?mode=apply-orphans&part=sheets");
   });
 });
 

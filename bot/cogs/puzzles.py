@@ -67,6 +67,7 @@ from bot.core.locks import (_PUZZLE_LOCKS, puzzle_lock, puzzles_lock, convert_lo
 from bot.core.errors import ChannelNameClash, SheetRefreshError
 from bot.core.refusals import ALREADY_SOLVED
 from bot.core.name_list import MAX_NAMES, NameList, split_names
+from bot.core.reconcile import PART_ALL, PART_DISCORD, PART_SHEETS
 from bot.core.puzzle_service import TYPE_DEFAULTS, GROUP_TYPES, TARGET_GROUP_TYPES, \
     full_delete_puzzles
 from bot.cogs.ui import ChoiceView, ConfirmView
@@ -1662,23 +1663,29 @@ class Puzzles(commands.Cog):
     @staticmethod
     def _format_reconcile_report(report, *, applied, limit=20):
         verb = "Applied" if applied else "Would apply"
-        lines = [f"**Reconcile — {verb.lower()}:**"]
+        # A run of one half says so, and names only what it looked at.
+        part = getattr(report, "part", PART_ALL)
+        only, checked = {PART_DISCORD: (" (Discord only)", "channel"),
+                         PART_SHEETS: (" (Sheets only)", "tab")}.get(part, ("", "channel/tab"))
+        # The command that deletes what this run listed: the same half.
+        delete_cmd = "!reconcile apply orphans" + ("" if part == PART_ALL else f" {part}")
+        lines = [f"**Reconcile{only} — {verb.lower()}:**"]
         counts = report.counts()
         if counts:
             lines += [f"- {kind}: {n}" for kind, n in sorted(counts.items())]
         else:
-            lines.append("- no channel/tab changes needed")
+            lines.append(f"- no {checked} changes needed")
         # The Meta Matching repair says what it did in full (old tab, notes).
         lines += [f":wrench: {a.detail}" for a in report.actions
                   if a.kind == "matching_tab_rebuilt"]
         if report.orphan_channels:
             lines.append(f":wastebasket: {len(report.orphan_channels)} orphan channel"
                          f"{'s' if len(report.orphan_channels) != 1 else ''} "
-                         "(not deleted unless you run `!reconcile apply orphans`)")
+                         f"(not deleted unless you run `{delete_cmd}`)")
         if report.orphan_tabs:
             lines.append(f":wastebasket: {len(report.orphan_tabs)} orphan tab"
                          f"{'s' if len(report.orphan_tabs) != 1 else ''} "
-                         "(not deleted unless you run `!reconcile apply orphans`)")
+                         f"(not deleted unless you run `{delete_cmd}`)")
         lines += Puzzles._orphan_name_lines(report, limit=limit)
         strays = report.stray_files
         if strays:
@@ -1709,30 +1716,51 @@ class Puzzles(commands.Cog):
         return "\n".join(lines)
 
     @commands.hybrid_command(description="Reconcile Discord + Sheets against the DB (organiser only)")
+    @app_commands.describe(
+        mode="apply to fix what is found; leave empty for a report only",
+        scope="orphans (with apply) to also delete orphaned channels/tabs",
+        part="Do only one half; leave empty for both")
+    @app_commands.choices(part=[
+        app_commands.Choice(name="Discord only", value=PART_DISCORD),
+        app_commands.Choice(name="Sheets only", value=PART_SHEETS),
+    ])
     @is_organiser()
-    async def reconcile(self, ctx, mode: str = "", scope: str = ""):
+    async def reconcile(self, ctx, mode: str = "", scope: str = "", part: str = ""):
         """*Heal Discord channels and Sheets tabs to match the database.*
 
-        Usage: `!reconcile [apply [orphans]]`
+        Usage: `!reconcile [apply [orphans]] [discord|sheets]`
         Example: `!reconcile` (report only)
         `!reconcile apply` fixes mismatches; `!reconcile apply orphans` also deletes
-        orphaned channels/tabs (with confirmation). In a files hunt it also checks each
-        puzzle's file (missing, wrong folder, wrong name) and lists stray files, which
-        are never deleted. Run in a hunt channel. Organisers/admins only."""
+        orphaned channels/tabs (with confirmation). Add `discord` or `sheets`, anywhere,
+        to do only that half: `!reconcile apply sheets` makes no Discord change, and
+        `!reconcile apply discord` makes no Google Sheets call. In a files hunt it also
+        checks each puzzle's file (missing, wrong folder, wrong name) and lists stray
+        files, which are never deleted. Run in a hunt channel. Organisers/admins only."""
         hunt = self.get_hunt(ctx)
         if hunt is None:
             await ctx.send(":x: I can't tell which hunt this is — run this in a hunt channel.")
             return
-        apply = mode.lower() == "apply"
-        want_orphans = scope.lower() == "orphans"
+        # `discord` / `sheets` may sit anywhere among the words; what is left
+        # is read by position, as it always was: [apply [orphans]].
+        words = [w.lower() for w in (mode, scope, part) if w]
+        parts = [w for w in words if w in (PART_DISCORD, PART_SHEETS)]
+        if len(set(parts)) > 1:
+            await ctx.send(":x: Give `discord` or `sheets`, not both — leave the word "
+                           "out to do both halves.")
+            return
+        rest = [w for w in words if w not in (PART_DISCORD, PART_SHEETS)]
+        apply = rest[:1] == ["apply"]
+        want_orphans = rest[1:2] == ["orphans"]
+        run_part = parts[0] if parts else PART_ALL
 
-        report = await self.service.reconcile(ctx.guild, hunt, apply=apply)
+        report = await self.service.reconcile(ctx.guild, hunt, apply=apply, part=run_part)
         await ctx.send(self._format_reconcile_report(report, applied=apply))
 
         if apply and want_orphans and report.has_orphans():
             desc = self._format_orphan_confirmation(report)
             if await self._confirm_destructive(ctx, desc):
-                deleted, failed = await self.service.delete_orphans(ctx.guild, hunt, report)
+                deleted, failed = await self.service.delete_orphans(
+                    ctx.guild, hunt, report, part=run_part)
                 msg = f":white_check_mark: Deleted {deleted} orphan(s)."
                 if failed:
                     msg += f" :warning: {failed} could not be deleted."
