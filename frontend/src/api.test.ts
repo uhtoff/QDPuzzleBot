@@ -58,6 +58,23 @@ describe("friendlyError teams_still_playing", () => {
   });
 });
 
+describe("friendlyError copy-emoji refusals", () => {
+  it("says each one in plain words, never the slug", () => {
+    for (const slug of ["not_linked_to_hub", "no_bot_channel", "already_copying", "bot_unavailable"]) {
+      expect(friendlyError({ error: slug }, 409)).not.toBe(slug);
+    }
+    expect(friendlyError({ error: "not_linked_to_hub" }, 409)).toMatch(/isn't linked to a hub/);
+    expect(friendlyError({ error: "no_bot_channel" }, 409)).toMatch(/#bot-commands/);
+  });
+
+  it("shows the server's own message for a copy already running and a hub it can't find", () => {
+    const running = "Emoji are already being copied to this server; wait for that to finish.";
+    expect(friendlyError({ error: "already_copying", message: running }, 409)).toBe(running);
+    const hub = "The bot can't find the hub for Big Hunt: its hub role has been deleted, or the bot is no longer on the hub.";
+    expect(friendlyError({ error: "hub_unavailable", message: hub }, 503)).toBe(hub);
+  });
+});
+
 describe("friendlyError voice slugs", () => {
   it("explains each create-voice refusal", () => {
     expect(friendlyError({ error: "solved" }, 409)).toBe("This puzzle is solved — no new voice channel.");

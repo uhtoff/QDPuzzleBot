@@ -46,6 +46,7 @@ EXPECTED = {
     ("POST", "/hunts/<uid>/voice-cleanup"): "admin",
     ("GET", "/guilds/<int:guild_id>/settings"): "admin",
     ("PATCH", "/guilds/<int:guild_id>/settings"): "admin",
+    ("POST", "/guilds/<int:guild_id>/copy-emoji"): "admin",
     ("GET", "/guilds/<int:guild_id>/team-hunts"): "admin",
     ("GET", "/guilds/<int:guild_id>/team-hunts/<uid>"): "admin",
     ("POST", "/guilds/<int:guild_id>/team-hunts/<uid>/complete"): "admin",

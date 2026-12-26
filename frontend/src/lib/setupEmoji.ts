@@ -16,6 +16,12 @@ export function emojiChoices(available: string[], pinned: string[]): string[] {
   return [...available, ...missingEmoji(pinned, available)];
 }
 
+/** What the page says once a copy from the hub has started. The copy runs on
+ *  the server for a minute or two, so this says where its result will appear. */
+export function copyStartedMessage(hub: string, channel: string): string {
+  return `Copying emoji from ${hub}. The result will be posted in #${channel}.`;
+}
+
 /** Same names in the same order (the order is the copy order, so it counts). */
 export function sameNames(a: string[], b: string[]): boolean {
   return a.length === b.length && a.every((name, i) => name === b[i]);

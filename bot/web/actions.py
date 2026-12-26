@@ -3795,6 +3795,9 @@ async def get_guild_settings(guild_id):
         "categories": [c.name for c in sorted(guild.categories, key=lambda c: c.position)],
         # This server's custom emoji names: what setup_emoji may pin.
         "emoji": sorted({e.name for e in guild.emojis}, key=str.casefold),
+        # A team server linked to a hub (!copy_emoji's own test): the page
+        # offers "Copy emoji from the hub" only then.
+        "can_copy_emoji": HuntJsonDb.live_team_hunt_for_guild(guild.id) is not None,
         "your_role_ids": sorted(str(i) for i in (your_role_ids or ())),
     })
 
@@ -3900,6 +3903,47 @@ async def patch_guild_settings(guild_id):
 
     await _audit("guild_settings", detail=f"guild_id={guild_id} keys={sorted(body)}")
     return jsonify({"ok": True})
+
+
+@actions_bp.route("/guilds/<int:guild_id>/copy-emoji", methods=["POST"])
+@login_required
+async def post_guild_copy_emoji(guild_id):
+    """Copy the hub's emoji to this team server again. Web equivalent of
+    !copy_emoji, for the same servers (one linked to a hub by a running team
+    hunt) and the Admin tier there. The copy runs in the background, as setup's
+    does, and its summary is posted in the server's #bot-commands: Discord's
+    emoji rate limit must never hold up this reply."""
+    from bot.core import role_panel, server_setup
+    resolved, err = await _guild_settings_ctx(guild_id)
+    if err:
+        return err
+    assert resolved is not None
+    _row, guild, _settings = resolved
+
+    hunt = HuntJsonDb.live_team_hunt_for_guild(guild.id)
+    if hunt is None:
+        return jsonify({"error": "not_linked_to_hub"}), 409
+    bot = bot_app().bot
+    roster = role_panel.find_roster_role(bot, hunt.roster_role_id)
+    hub = roster.guild if roster is not None else None
+    hub_row = GuildSettingsDb.get(hub.id) if hub is not None else None
+    if hub is None or hub_row is None:
+        return jsonify({"error": "hub_unavailable", "message": (
+            f"The bot can't find the hub for {hunt.name}: its hub role has been "
+            "deleted, or the bot is no longer on the hub.")}), 503
+    channel = discord.utils.get(guild.text_channels, name=server_setup.BOT_CHANNEL)
+    if channel is None:
+        return jsonify({"error": "no_bot_channel"}), 409
+    # Checked here, before scheduling: a second copy would only post a second
+    # summary, saying the first is still running.
+    if setup_emoji.copying(guild.id):
+        return jsonify({"error": "already_copying",
+                        "message": setup_emoji.ALREADY_COPYING}), 409
+
+    setup_emoji.schedule_copy(bot, hub, guild, hub_row, channel)
+    await _audit("copy_emoji", detail=f"guild_id={guild_id} hub={hub.id}")
+    return jsonify({"ok": True, "started": True, "hub": hub.name,
+                    "channel": channel.name}), 202
 
 
 # --- Reconcile (organiser only) ----------------------------------------------

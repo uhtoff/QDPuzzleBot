@@ -58,6 +58,8 @@ export interface GuildSettingsResponse {
   categories: string[];
   /** This server's custom emoji names. */
   emoji: string[];
+  /** A team server linked to a hub: its emoji can be copied from the hub again. */
+  can_copy_emoji: boolean;
   your_role_ids: string[];
 }
 
