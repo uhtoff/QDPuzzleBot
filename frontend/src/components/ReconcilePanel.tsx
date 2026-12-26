@@ -9,29 +9,54 @@ import {
   Group,
   Loader,
   Anchor,
+  SegmentedControl,
   Stack,
   Text,
 } from "@mantine/core";
 import { IconAlertTriangle, IconCheck } from "@tabler/icons-react";
 import { notifications } from "@mantine/notifications";
-import { useReconcile, type ReconcileResult } from "../api";
+import { useReconcile, type ReconcilePart, type ReconcileResult } from "../api";
 import { notifyError } from "../util";
 import { TypedConfirmModal } from "./TypedConfirmModal";
+
+const PARTS: { label: string; value: ReconcilePart }[] = [
+  { label: "Both", value: "all" },
+  { label: "Discord only", value: "discord" },
+  { label: "Sheets only", value: "sheets" },
+];
+
+/** The line a one-sided run's results carry, so "no fixes needed" is not read
+ *  as covering the half that was left out. Null for a run of both. */
+export function reconcilePartNote(part: ReconcilePart | undefined): string | null {
+  if (part === "discord") return "Discord only — Google Sheets were not checked.";
+  if (part === "sheets") return "Sheets only — Discord channels were not checked.";
+  return null;
+}
 
 export function ReconcilePanel({ uid }: { uid: string }) {
   const reconcileMut = useReconcile(uid);
   const [report, setReport] = useState<ReconcileResult | null>(null);
   const [orphanConfirmOpen, setOrphanConfirmOpen] = useState(false);
+  const [part, setPart] = useState<ReconcilePart>("all");
+  const partNote = reconcilePartNote(report?.part);
+
+  // A report belongs to the half it was run for: the orphan delete re-runs
+  // with the half chosen now, so changing it clears what is shown.
+  function choosePart(value: string) {
+    setPart(value as ReconcilePart);
+    setReport(null);
+    setOrphanConfirmOpen(false);
+  }
 
   async function runReport() {
-    reconcileMut.mutate({ mode: "report" }, {
+    reconcileMut.mutate({ mode: "report", part }, {
       onSuccess: (data) => setReport(data),
       onError: notifyError,
     });
   }
 
   async function runApply() {
-    reconcileMut.mutate({ mode: "apply" }, {
+    reconcileMut.mutate({ mode: "apply", part }, {
       onSuccess: (data) => {
         setReport(data);
         notifications.show({
@@ -49,7 +74,7 @@ export function ReconcilePanel({ uid }: { uid: string }) {
       ...report.orphan_channels.map((c) => c.name),
       ...report.orphan_tabs.map((t) => t.title),
     ];
-    reconcileMut.mutate({ mode: "apply-orphans", confirmedOrphans: confirmed }, {
+    reconcileMut.mutate({ mode: "apply-orphans", part, confirmedOrphans: confirmed }, {
       onSuccess: (data) => {
         setReport(data);
         notifications.show({
@@ -74,8 +99,19 @@ export function ReconcilePanel({ uid }: { uid: string }) {
       <Text size="sm" fw={600}>Reconcile Discord ↔ Database</Text>
       <Text size="xs" c="dimmed">
         Creates any missing Discord channels or Google Sheet tabs. &ldquo;Report&rdquo; is a dry
-        run; deleting orphans needs a separate typed confirm.
+        run; deleting orphans needs a separate typed confirm. &ldquo;Discord only&rdquo; makes no
+        Google Sheets call and &ldquo;Sheets only&rdquo; changes nothing in Discord.
       </Text>
+
+      <SegmentedControl
+        size="xs"
+        aria-label="Which half to reconcile"
+        value={part}
+        onChange={choosePart}
+        data={PARTS}
+        disabled={reconcileMut.isPending}
+        style={{ alignSelf: "flex-start" }}
+      />
 
       <Group>
         <Button variant="light" size="xs" onClick={runReport} loading={reconcileMut.isPending}>
@@ -89,6 +125,8 @@ export function ReconcilePanel({ uid }: { uid: string }) {
       {report && (
         <Box>
           <Divider mb="sm" />
+
+          {partNote && <Text size="xs" c="dimmed" mb="sm">{partNote}</Text>}
 
           {report.failures.length > 0 && (
             <Alert icon={<IconAlertTriangle size={16} />} color="red" mb="sm" title="Failures">

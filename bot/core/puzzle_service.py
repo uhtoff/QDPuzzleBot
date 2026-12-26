@@ -52,6 +52,7 @@ from bot.core.discord_channels import (
     SOLVE_CATEGORY, SOLVE_DIVIDER,
 )
 from bot.core.reconcile import ReconcileReport, ReconcileAction  # noqa: F401
+from bot.core.reconcile import PART_ALL, PART_DISCORD, PART_SHEETS, RECONCILE_PARTS
 from bot.core.sheet_location import Link, additional_sheet_location, hunt_sheet_location, puzzle_location
 from bot.core.target_glyph import GLYPHS, PRIMARY_MARKER, marked_name
 from bot.core.target_extract import select_extract_puzzles
@@ -1308,17 +1309,35 @@ class PuzzleService:
                 report.add_failure(f"group file ({name})", error)
 
     @syncs_sheet_files()
-    async def reconcile(self, guild, hunt, *, apply):
+    async def reconcile(self, guild, hunt, *, apply, part=PART_ALL):
         """Make Discord + Sheets match the DB for an entire hunt. Returns a
         ReconcileReport. Never deletes — orphans are only collected. Each puzzle is
         isolated: one failure is recorded and the run continues. Tags are left
         alone; a mini holds one hidden ``subpuzzle`` tag into its parent's group,
-        and its parent's table is re-rendered from that group."""
-        report = ReconcileReport()
+        and its parent's table is re-rendered from that group.
+
+        *part* (RECONCILE_PARTS) limits the run to one half. ``discord``: the
+        channels (found, then placed together per category), the
+        broken-category check and the orphan channels, with no Google call at
+        all (the sheets cog is not even looked up). ``sheets``: the tabs, the
+        puzzles' own files and the groups' files, the Drive folders, the
+        overdue sheet moves, the apply-step refreshes and the orphan tabs, with
+        no Discord write and no read of *guild*. The halves share nothing
+        within a run: no Sheets step reads a channel, so a Sheets-only run
+        needs nothing the Discord half would have healed. @syncs_sheet_files
+        runs for every part: it reads and writes the database only."""
+        if part not in RECONCILE_PARTS:
+            raise ValueError(f"unknown reconcile part {part!r}")
+        do_discord = part != PART_SHEETS
+        do_sheets = part != PART_DISCORD
+        report = ReconcileReport(part=part)
         puzzles = PuzzleJsonDb.get_all_from_hunt(hunt.id)
         rounds = TagGroupJsonDb.get_all(hunt.id)
-        hunt_category_ids = self._hunt_category_ids(hunt, rounds)
-        reserved_channel_ids = self._reserved_channel_ids(guild, hunt, puzzles, rounds)
+        hunt_category_ids: frozenset = frozenset()
+        reserved_channel_ids: frozenset = frozenset()
+        if do_discord:
+            hunt_category_ids = self._hunt_category_ids(hunt, rounds)
+            reserved_channel_ids = self._reserved_channel_ids(guild, hunt, puzzles, rounds)
 
         # Each puzzle is checked by where its sheet is, not by the hunt's mode:
         # a file of its own against the hunt's Drive folders, a tab of the
@@ -1329,9 +1348,10 @@ class PuzzleService:
         filed = {p.id for p in puzzles if sheet_location.in_own_file(hunt, p)}
         files_check = None
         present_ids = None
-        if filed or sheet_location.new_sheets_get_own_file(hunt):
+        if do_sheets and (filed or sheet_location.new_sheets_get_own_file(hunt)):
             files_check = await self._folder_snapshot(hunt, puzzles, report)
-        if len(filed) < len(puzzles) or not sheet_location.new_sheets_get_own_file(hunt):
+        if do_sheets and (len(filed) < len(puzzles)
+                          or not sheet_location.new_sheets_get_own_file(hunt)):
             try:
                 present_ids = await self._fetch_present_tab_ids(hunt)
             except Exception:  # noqa: BLE001
@@ -1348,13 +1368,16 @@ class PuzzleService:
         placements: "dict | None" = {} if apply else None
         for puzzle in puzzles:
             try:
-                for action in await self._reconcile_channel(
-                        guild, hunt, puzzle, report, apply=apply,
-                        hunt_category_ids=hunt_category_ids,
-                        reserved_channel_ids=reserved_channel_ids,
-                        placements=placements):
-                    report.actions.append(action)
-                if sheet_location.in_group_file(puzzle):
+                if do_discord:
+                    for action in await self._reconcile_channel(
+                            guild, hunt, puzzle, report, apply=apply,
+                            hunt_category_ids=hunt_category_ids,
+                            reserved_channel_ids=reserved_channel_ids,
+                            placements=placements):
+                        report.actions.append(action)
+                if not do_sheets:
+                    pass
+                elif sheet_location.in_group_file(puzzle):
                     report.actions.extend(await self._reconcile_group_file(
                         hunt, puzzle, group_tabs, report, apply=apply))
                 elif puzzle.id in filed:
@@ -1369,12 +1392,14 @@ class PuzzleService:
                 logger.exception("reconcile: failed for puzzle %s", puzzle.name)
                 report.add_failure(puzzle.name, error)
 
-        await self._apply_channel_placements(guild, placements, report)
-        await self._reconcile_group_file_folders(hunt, files_check, report, apply=apply)
-        self._report_overdue_sheet_moves(hunt, puzzles, report)
+        if do_discord:
+            await self._apply_channel_placements(guild, placements, report)
+        if do_sheets:
+            await self._reconcile_group_file_folders(hunt, files_check, report, apply=apply)
+            self._report_overdue_sheet_moves(hunt, puzzles, report)
 
         channel_ids = {p.channel_id for p in puzzles if p.channel_id}
-        for tag_group in rounds:
+        for tag_group in rounds if do_discord else ():
             # A group promoted in place (!convert_to_meta keeping its category)
             # holds its target's CHANNEL id here, by design: not a category,
             # and not broken.
@@ -1386,7 +1411,7 @@ class PuzzleService:
                            getattr(tag_group, "group_code", None) or str(tag_group.id),
                            f"category {tag_group.category_id} missing")
 
-        if apply:
+        if apply and do_sheets:
             # After the tabs are healed: re-render the roll-ups (the metas as
             # !rebuild does, plus minimeta tables, which !rebuild skips; this can
             # re-format an imported meta's tab), then stamp the Feeds
@@ -1424,9 +1449,11 @@ class PuzzleService:
                 report.add_failure(f"header links ({name})",
                                    RuntimeError("Feeds line write failed"))
 
-        self._collect_orphan_channels(
-            guild, hunt, puzzles, report, hunt_category_ids, rounds)
-        await self._collect_orphan_tabs(hunt, puzzles, report)
+        if do_discord:
+            self._collect_orphan_channels(
+                guild, hunt, puzzles, report, hunt_category_ids, rounds)
+        if do_sheets:
+            await self._collect_orphan_tabs(hunt, puzzles, report)
         return report
 
     @staticmethod
@@ -1559,14 +1586,18 @@ class PuzzleService:
                 continue
             report.add_orphan_tab(sheet_id, title or str(sheet_id))
 
-    async def delete_orphans(self, guild, hunt, report):
+    async def delete_orphans(self, guild, hunt, report, *, part=PART_ALL):
         """Delete the orphan channels/tabs recorded in `report`. Tolerant of
         already-missing items. Returns (deleted_count, failure_count).
         report.stray_files are never touched: a file in a hunt's Drive folder
-        that reconcile did not create is reported, never deleted."""
+        that reconcile did not create is reported, never deleted.
+        *part* is reconcile()'s: ``discord`` deletes channels only (no Google
+        call), ``sheets`` tabs only (*guild* is not read)."""
+        if part not in RECONCILE_PARTS:
+            raise ValueError(f"unknown reconcile part {part!r}")
         deleted = 0
         failures = 0
-        for channel_id, name in report.orphan_channels:
+        for channel_id, name in report.orphan_channels if part != PART_SHEETS else ():
             channel = guild.get_channel(channel_id)
             if channel is None:
                 continue
@@ -1577,7 +1608,7 @@ class PuzzleService:
                 logger.exception("reconcile: failed to delete orphan channel %s", channel_id)
                 failures += 1
 
-        gsheet_cog = self._gsheet_cog(hunt)
+        gsheet_cog = self._gsheet_cog(hunt) if part != PART_DISCORD else None
         if gsheet_cog is not None:
             spreadsheet = gsheet_cog.get_spreadsheet_id()
             for sheet_id, title in report.orphan_tabs:

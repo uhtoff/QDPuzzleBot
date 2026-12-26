@@ -51,6 +51,7 @@ from bot.core.answers import (
     normalize_answer, would_reopen_on_remove,
 )
 from bot.core.errors import ChannelNameClash, SheetRefreshError
+from bot.core.reconcile import PART_ALL, PART_SHEETS, RECONCILE_PARTS
 from bot.core.given import (
     MAX_GIVEN_PER_PASTE, GivenOnMini, GivenTooLong, TooManyGiven, duplicates, given_key,
     parse_given, without_duplicates,
@@ -3874,25 +3875,35 @@ async def reconcile(uid):
       apply-orphans — also delete orphan Discord channels/tabs (requires explicit
                       `confirmed_orphans` body field listing all orphan names).
 
-    Returns {ok, actions, orphan_channels, orphan_tabs, stray_files, deleted,
-    failures}. stray_files (files hunts) are reported only, never deleted.
+    Query param `part` (optional; default `all`, both halves):
+      discord      — channels and categories only; no Google Sheets or Drive call.
+      sheets       — tabs, files and the apply-step refreshes only; no Discord change.
+    It limits the orphan delete the same way.
+
+    Returns {ok, part, actions, orphan_channels, orphan_tabs, stray_files,
+    deleted, failures}. stray_files (files hunts) are reported only, never deleted.
     """
     ctx, hunt_obj, cog, guild, err = await _route_ctx(
         _visible_hunt_by_uid(uid), tier="organiser")
     if err:
         return err
     assert ctx is not None and hunt_obj is not None and cog is not None
-    if guild is None:
-        return jsonify({"error": "guild_unavailable"}), 503
 
     mode = request.args.get("mode", "report")
     if mode not in ("report", "apply", "apply-orphans"):
         return jsonify({"error": "invalid_mode", "valid": ["report", "apply", "apply-orphans"]}), 400
+    part = request.args.get("part", PART_ALL)
+    if part not in RECONCILE_PARTS:
+        return jsonify({"error": "invalid_part", "valid": list(RECONCILE_PARTS)}), 400
+    # A Sheets-only run never reads the guild (reconcile, delete_orphans), so
+    # it still works while the bot cannot see the server.
+    if guild is None and part != PART_SHEETS:
+        return jsonify({"error": "guild_unavailable"}), 503
 
     body = await request.get_json(silent=True) or {}
 
     apply = mode in ("apply", "apply-orphans")
-    report = await cog.service.reconcile(guild, hunt_obj, apply=apply)
+    report = await cog.service.reconcile(guild, hunt_obj, apply=apply, part=part)
 
     deleted = 0
     if mode == "apply-orphans":
@@ -3904,12 +3915,15 @@ async def reconcile(uid):
                 "error": "orphan_confirmation_mismatch",
                 "expected": sorted(report_orphan_names),
             }), 400
-        deleted_count, _ = await cog.service.delete_orphans(guild, hunt_obj, report)
+        deleted_count, _ = await cog.service.delete_orphans(
+            guild, hunt_obj, report, part=part)
         deleted = deleted_count
 
-    await _audit("reconcile", hunt_uid=uid, detail=f"mode={mode}")
+    await _audit("reconcile", hunt_uid=uid,
+                 detail=f"mode={mode}" + ("" if part == PART_ALL else f" part={part}"))
     return jsonify({
         "ok": True,
+        "part": part,
         "actions": [{"kind": a.kind, "target": a.target, "detail": a.detail}
                     for a in report.actions],
         "orphan_channels": [{"id": cid, "name": name}

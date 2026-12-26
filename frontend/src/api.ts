@@ -1361,14 +1361,30 @@ export interface ReconcileResult {
   stray_files: { id: string; name: string; url: string | null }[];
   failures: { target: string; error: string }[];
   deleted: number;
+  // The half that was run; the server echoes it.
+  part?: ReconcilePart;
+}
+
+/** Which half of a reconcile to run: both (the default), or only one. A
+ *  Discord-only run makes no Google Sheets call; a Sheets-only run changes
+ *  nothing in Discord. */
+export type ReconcilePart = "all" | "discord" | "sheets";
+
+/** The reconcile request path. `part` rides beside `mode`, and is left off for
+ *  both halves so that request is the one it always was. */
+export function reconcilePath(uid: string, mode: string, part: ReconcilePart): string {
+  const base = `/api/hunts/${uid}/reconcile?mode=${encodeURIComponent(mode)}`;
+  return part === "all" ? base : `${base}&part=${encodeURIComponent(part)}`;
 }
 
 export function useReconcile(uid: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ mode, confirmedOrphans }: { mode: string; confirmedOrphans?: string[] }) =>
+    mutationFn: ({ mode, part = "all", confirmedOrphans }: {
+      mode: string; part?: ReconcilePart; confirmedOrphans?: string[];
+    }) =>
       apiSend<ReconcileResult>(
-        `/api/hunts/${uid}/reconcile?mode=${encodeURIComponent(mode)}`,
+        reconcilePath(uid, mode, part),
         "POST",
         confirmedOrphans ? { confirmed_orphans: confirmedOrphans } : {}
       ),
