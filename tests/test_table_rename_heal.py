@@ -18,7 +18,7 @@ import pytest
 
 from bot.cogs.puzzles_gsheet import GoogleSheets
 from bot.core.sheet_tables import (
-    AmbiguousTables, EVIDENCE_TABLE_NAME, anchored_tables, contribution_table_name,
+    AmbiguousTables, EVIDENCE_TABLE_NAME, UnrecognisedTable, anchored_tables, contribution_table_name,
     header_matches,
 )
 from tests.conftest import make_hunt, make_puzzle
@@ -198,11 +198,39 @@ def test_only_the_table_right_in_both_position_and_headers_is_adopted():
     assert _names(cog) == ["My copy", OURS, "Guesses"]
 
 
-def test_a_solvers_table_in_the_bots_place_with_other_headers_is_not_adopted():
-    cog = _cog([_table("S", "Guesses", 3, 0, ["Name", "Guess", "Who", "When"])])
+def test_a_table_in_the_bots_place_with_other_headers_is_not_adopted_and_nothing_is_built_over_it():
+    # Changed 2026-12-26. This used to expect the bot to go on and add its own
+    # Table ("as before: no Table of ours"). On a real sheet that add lands on
+    # the Table already there and Sheets refuses it with an error about
+    # alternating background colours, which was then shown raw on the dashboard
+    # (hand-test TB6, the roll-up renamed AND "Source" changed to "From"). Still
+    # not adopted, still nothing renamed: now nothing is attempted either, and
+    # the error says what to do.
+    cog = _cog([_table("S", "Contributi", 3, 0, ["key", "From", "Type", "Content"])])
+    with pytest.raises(UnrecognisedTable) as caught:
+        asyncio.run(cog._ensure_contribution_table(_target(), "SS"))
+    assert _requests(cog) == [] and _names(cog) == ["Contributi"]
+    _built_nothing(cog)
+    # Plain words, naming the headings to put back; never the hidden key column.
+    assert "Source, Type, Content" in str(caught.value)
+    assert "key" not in str(caught.value) and "HttpError" not in str(caught.value)
+
+
+def test_a_minis_unrecognised_table_names_the_minis_own_headings():
+    cog = _cog([_table("S", "Mine", 4, 0, ["key", "Answer", "Size", "Notes"])])
+    with pytest.raises(UnrecognisedTable, match="Answer, Length, Notes"):
+        asyncio.run(cog._ensure_contribution_table(_mini(), "SS"))
+    assert _requests(cog) == []
+    _built_nothing(cog)
+
+
+def test_a_table_elsewhere_on_the_tab_does_not_stop_the_bots_own_being_made():
+    # Only a Table in the bot's own place stops it: a solver's table off to the
+    # side (column F) is no reason to refuse, and the bot's Table is made as before.
+    cog = _cog([_table("S", "Guesses", 3, 5, ["Name", "Guess"])])
     asyncio.run(cog._ensure_contribution_table(_target(), "SS"))
-    assert _requests(cog) == [] and _names(cog) == ["Guesses"]
-    cog._add_contribution_table.assert_awaited_once()    # as before: no Table of ours
+    assert _names(cog) == ["Guesses"]
+    cog._add_contribution_table.assert_awaited_once()
 
 
 @pytest.mark.parametrize("row,col", [(3, 5), (9, 0), (0, 0)])
@@ -271,13 +299,17 @@ def test_a_minis_table_with_solver_columns_after_notes_is_adopted():
 def test_each_kind_of_tab_adopts_only_its_own_kind_of_header():
     """Same place, the other kind's header: a mini's tab does not adopt a
     roll-up, and a target's tab does not adopt a given-answers Table."""
+    # Since 2026-12-26 a Table in the bot's place that is not recognised stops
+    # the render (UnrecognisedTable) where it used to go on and build over it.
+    # What this test is about is unchanged: neither is adopted or renamed.
     cog = _cog([_table("T", "Renamed", 4, 0, LEGACY)])
-    asyncio.run(cog._ensure_contribution_table(_mini(), "SS"))
-    assert not any("updateTable" in r for r in _requests(cog))
-    assert _names(cog) == ["Renamed"]
+    with pytest.raises(UnrecognisedTable):
+        asyncio.run(cog._ensure_contribution_table(_mini(), "SS"))
+    assert _requests(cog) == [] and _names(cog) == ["Renamed"]
 
     cog = _cog([_table("T", "Renamed", 3, 0, GIVEN)])
-    asyncio.run(cog._ensure_contribution_table(_target(), "SS"))
+    with pytest.raises(UnrecognisedTable):
+        asyncio.run(cog._ensure_contribution_table(_target(), "SS"))
     assert _requests(cog) == [] and _names(cog) == ["Renamed"]
 
 

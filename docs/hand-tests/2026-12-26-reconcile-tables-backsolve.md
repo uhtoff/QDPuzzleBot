@@ -41,7 +41,8 @@ answers and a mini with an answer placed on it, and at least one evidence item. 
 - [ ] **TB3** On the Evidence tab, rename the table, then add an evidence item: the table is named `Evidence` again and the new row is there.
 - [ ] **TB4** Rename a meta's roll-up, then convert that meta back to a plain puzzle: the bot's columns are removed and the header is back in column A.
 - [ ] **TB5** A table of your own is left alone: on a meta whose roll-up is intact, add a table of your own elsewhere on the tab, then solve a feeder. Your table is not renamed and nothing is written in it.
-- [ ] **TB6** On a throwaway meta: rename the roll-up AND change its "Source" heading to "From", then solve a feeder. It is NOT renamed back (the bot no longer recognises it). Note what the tab looks like afterwards; on a compact tab the old damage (four extra columns) is expected.
+- [ ] **TB6** RUN 2026-12-26 on a tab with minis: the table renamed ("Contributi") AND "Source" changed to "From", then a mini solved. Result: not renamed back, the solved mini's answer did not arrive, no extra columns and no second table, and the dashboard's warning showed Google's raw error ("You cannot add alternating background colors…"). That raw error is fixed in the commit after 78be8c6b; TB7 re-checks it.
+- [ ] **TB7** In the same state as TB6 (table renamed and a heading changed), solve or unsolve a mini: the warning icon on the puzzle's row now says in plain words that the bot can't recognise its table and names the headings to put back (Source, Type, Content). Then change "From" back to "Source" and solve or unsolve a mini again: the table is renamed back to `Contributions <number>`, the missing answer arrives, and the warning goes.
 
 ## Part BS: Backsolve and solve messages
 

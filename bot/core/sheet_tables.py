@@ -93,6 +93,12 @@ class AmbiguousTables(RuntimeError):
     adopted, and the tab is left as it is."""
 
 
+class UnrecognisedTable(RuntimeError):
+    """A Table sits where the bot's own belongs, under another name and with
+    other headings: it is not adopted, and nothing is built over it. The text
+    is shown to people (the roll-up's warning on the dashboard), so it is plain."""
+
+
 def anchored_tables(tables, header_rows):
     """The Tables among `tables` anchored where the bot puts its own: starting
     in column A, with their header on one of `header_rows` (0-based)."""

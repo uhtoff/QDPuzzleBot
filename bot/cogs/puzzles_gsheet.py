@@ -21,8 +21,8 @@ from bot.core.sheet_location import (Link, has_own_file, in_group_file, in_own_f
                                      new_sheets_get_own_file, spreadsheet_for)
 from bot.core.sheet_tables import (
     EVIDENCE_TABLE_NAME, MATCHING_FEEDERS_TABLE_NAME, MATCHING_METAS_TABLE_NAME,
-    AmbiguousTables, anchored_tables, contribution_table_name, header_matches,
-    page_table_renames, select_table,
+    AmbiguousTables, UnrecognisedTable, anchored_tables, contribution_table_name,
+    header_matches, page_table_renames, select_table,
 )
 from bot.utils.gsheets import get_sheet, get_drive, execute_with_retry, _is_retryable
 
@@ -3299,6 +3299,18 @@ class GoogleSheets(commands.Cog):
                 # that look like it raise (AmbiguousTables): nothing is built.
                 if await self._find_own_table(s, page_id, spreadsheet_id, puzzle):
                     return sheets
+                # A Table in the bot's place that is NOT recognised (renamed, and
+                # a heading changed too): stop here, with a message a person can
+                # act on. Going on used to add a Table over it, which Sheets
+                # refuses with an error about alternating colours (test server,
+                # 2026-12-26), or open four more columns on a compact tab.
+                if anchored_tables(s.get("tables"), self._own_table_rows()):
+                    wanted = ", ".join(self._own_table_header(puzzle)[1:])
+                    raise UnrecognisedTable(
+                        "The bot can't recognise its table on this tab: the table has been "
+                        "renamed and its first column headings have changed. Put the "
+                        f"headings back ({wanted}) and the bot will rename the table and "
+                        "carry on.")
                 break
         header_kw = self._own_table_kw(puzzle)
         tab_name = await self.get_page_name_by_id(page_id, spreadsheet_id)
