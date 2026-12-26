@@ -19,22 +19,36 @@ default_config = {
     "max_channels_per_category": 50,
 }
 
-def _lines_by_user(raw) -> "dict[int, list[str]]":
-    """{Discord user id: that person's lines} from the config value. Anything
-    malformed (a key that is not an id, a value that is not a list, a line that
-    is not text) is left out with a warning, never raised."""
+def _own_lines(value) -> "list[str]":
+    if not isinstance(value, list):
+        return []
+    return [line.strip() for line in value if isinstance(line, str) and line.strip()]
+
+
+def _lines_by_user(raw) -> "dict[int, dict[str, list[str]]]":
+    """{Discord user id: {"solve": [...], "backsolve": [...]}} from the config
+    value. A person's entry is either an object with those two keys (either
+    may be left out), so a backsolve can have lines of its own, or a plain
+    list, which is their lines for an ordinary solve only. Anything malformed
+    (a key that is not an id, an entry that is neither, a line that is not
+    text) is left out with a warning, never raised; a person with no lines at
+    all is left out."""
     if not isinstance(raw, dict):
         if raw:
-            logger.warning("solve_lines_by_user must be an object of user id -> list of lines")
+            logger.warning("solve_lines_by_user must be an object of user id -> lines")
         return {}
     result = {}
-    for key, lines in raw.items():
-        if not str(key).isdigit() or not isinstance(lines, list):
+    for key, value in raw.items():
+        if not str(key).isdigit() or not isinstance(value, (list, dict)):
             logger.warning("solve_lines_by_user: entry %r ignored", key)
             continue
-        kept = [line.strip() for line in lines if isinstance(line, str) and line.strip()]
-        if kept:
-            result[int(key)] = kept
+        if isinstance(value, list):
+            lines = {"solve": _own_lines(value), "backsolve": []}
+        else:
+            lines = {"solve": _own_lines(value.get("solve")),
+                     "backsolve": _own_lines(value.get("backsolve"))}
+        if lines["solve"] or lines["backsolve"]:
+            result[int(key)] = lines
     return result
 
 
@@ -134,8 +148,9 @@ class Config:
         self.development = self.config.get("development", default_config.get("development"))
         self.max_channels_per_category = int(self.config.get(
             "max_channels_per_category", default_config.get("max_channels_per_category")))
-        # Extra solve lines for particular people (bot/core/solve_lines.py):
-        # {"<Discord user id>": ["line", ...]}. Empty by default: nobody.
+        # Solve lines for particular people (bot/core/solve_lines.py):
+        # {"<Discord user id>": {"solve": ["line", ...], "backsolve": ["line", ...]}},
+        # or a plain list for ordinary solves only. Empty by default: nobody.
         self.solve_lines_by_user = _lines_by_user(self.config.get("solve_lines_by_user"))
 
     @property

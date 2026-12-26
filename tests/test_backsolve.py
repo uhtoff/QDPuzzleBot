@@ -93,9 +93,12 @@ async def test_solve_offers_the_solvers_own_lines():
     from bot.core import notifier
     puzzle = make_puzzle(id=1, tags=[], solved=False, solution=None)
     puzzle.answers = []
-    with patch.object(notifier.config, "solve_lines_by_user", {42: ["Invented for 42."]},
-                      create=True), \
-         patch("bot.core.solve_lines.random.choice", lambda lines: lines[-1]):
+    # The entry's shape and the forced roll are new (2026-12-26: a person's
+    # backsolve lines are their own list, chosen a quarter of the time).
+    with patch.object(notifier.config, "solve_lines_by_user",
+                      {42: {"solve": [], "backsolve": ["Invented for 42."]}}, create=True), \
+         patch("bot.core.solve_lines.random.choice", lambda lines: lines[-1]), \
+         patch("bot.core.solve_lines.random.random", lambda: 0.0):
         await _service_solve(puzzle, backsolved=True, solver_id=42)
     assert puzzle.solve_line == "Invented for 42."
 

@@ -46,14 +46,35 @@ def test_choose_line_picks_from_the_pool_for_the_kind():
     assert choose_line(True, picker=last) == BACKSOLVE_LINES[-1]
 
 
-def test_choose_line_offers_the_whole_pool_and_the_extra_lines():
+def test_a_person_with_lines_gets_one_of_theirs_a_quarter_of_the_time():
+    # Changed 2026-12-26 (user: "a 25/75 of personalised response if one
+    # exists"). This used to assert that a person's lines were offered beside
+    # the pool, which made each come up about one time in eleven. Now the share
+    # is fixed: below PERSONAL_SHARE the choice is among their lines only, at or
+    # above it among the pool only.
+    own = ["Invented line one.", "Invented line two."]
     offered = []
-    choose_line(False, extra=["Invented line one.", "Invented line two."],
-                picker=lambda pool: offered.extend(pool) or pool[0])
-    assert offered == list(SOLVE_LINES) + ["Invented line one.", "Invented line two."]
+    seen = lambda pool: offered.extend(pool) or pool[0]                 # noqa: E731
+    assert solve_lines.PERSONAL_SHARE == 0.25
+    assert choose_line(False, extra=own, picker=seen, roll=lambda: 0.2499) == "Invented line one."
+    assert offered == own
     offered.clear()
-    choose_line(True, picker=lambda pool: offered.extend(pool) or pool[0])
+    assert choose_line(False, extra=own, picker=seen, roll=lambda: 0.25) == SOLVE_LINES[0]
+    assert offered == list(SOLVE_LINES)
+    offered.clear()
+    # Nobody's lines: the pool, and the share is never rolled for.
+    def never():
+        raise AssertionError("rolled with no lines of their own")
+    choose_line(True, picker=seen, roll=never)
     assert offered == list(BACKSOLVE_LINES)
+
+
+def test_the_share_holds_over_many_solves():
+    rng = random.Random(3)
+    own = ["Invented line."]
+    picks = [choose_line(False, extra=own, picker=rng.choice, roll=rng.random) for _ in range(4000)]
+    share = picks.count("Invented line.") / len(picks)
+    assert 0.22 < share < 0.28
 
 
 def test_choose_line_with_a_seeded_random_is_repeatable():
@@ -74,9 +95,19 @@ def test_config_has_nobody_by_default(tmp_path):
 
 
 def test_config_reads_lines_by_discord_user_id(tmp_path):
+    # Was: {111: ["Invented line."]}. Since 2026-12-26 each person has two
+    # lists, so a backsolve can have lines of its own; a plain list is still
+    # read, as that person's lines for an ordinary solve only.
     cfg = _config(tmp_path, {"solve_lines_by_user": {
-        "111": ["Invented line.", "  ", 5], "222": "not a list", "abc": ["x"], "333": []}})
-    assert cfg.solve_lines_by_user == {111: ["Invented line."]}
+        "111": ["Invented line.", "  ", 5], "222": "not a list", "abc": ["x"], "333": [],
+        "444": {"solve": ["For a solve."], "backsolve": ["For a backsolve.", 7]},
+        "555": {"backsolve": ["Only backsolves."]},
+        "666": {"solve": [], "backsolve": "nope"}}})
+    assert cfg.solve_lines_by_user == {
+        111: {"solve": ["Invented line."], "backsolve": []},
+        444: {"solve": ["For a solve."], "backsolve": ["For a backsolve."]},
+        555: {"solve": [], "backsolve": ["Only backsolves."]},
+    }
 
 
 def test_the_template_configures_nobody():
@@ -95,14 +126,25 @@ def test_choose_solve_line_goes_by_the_puzzle_status_and_keeps_the_line():
     assert solve_line(back) == BACKSOLVE_LINES[-1]
 
 
-def test_choose_solve_line_adds_that_persons_lines_only():
+def test_choose_solve_line_uses_that_persons_lines_for_that_kind_of_solve():
+    # The picks are forced with roll=lambda: 0 (always inside the personal
+    # share) since 2026-12-26; before, the person's line was the last of one
+    # combined pool.
     p = make_puzzle(solved=True, status="solved")
-    with patch.object(notifier.config, "solve_lines_by_user", {42: ["Invented for 42."]},
-                      create=True):
-        assert choose_solve_line(p, solver_id=42, picker=last) == "Invented for 42."
-        assert choose_solve_line(p, solver_id="42", picker=last) == "Invented for 42."
-        assert choose_solve_line(p, solver_id=43, picker=last) == SOLVE_LINES[-1]
-        assert choose_solve_line(p, picker=last) == SOLVE_LINES[-1]
+    back = make_puzzle(solved=True, status="backsolved")
+    own = {42: {"solve": ["Invented for 42."], "backsolve": ["42 went backwards."]},
+           44: {"solve": ["Only solves for 44."], "backsolve": []}}
+    always = lambda: 0.0                                                # noqa: E731
+    with patch.object(notifier.config, "solve_lines_by_user", own, create=True):
+        assert choose_solve_line(p, solver_id=42, picker=last, roll=always) == "Invented for 42."
+        assert choose_solve_line(p, solver_id="42", picker=last, roll=always) == "Invented for 42."
+        assert choose_solve_line(back, solver_id=42, picker=last, roll=always) == "42 went backwards."
+        # No backsolve lines of their own: the backsolve pool, never their solve lines.
+        assert choose_solve_line(back, solver_id=44, picker=last, roll=always) == BACKSOLVE_LINES[-1]
+        assert choose_solve_line(p, solver_id=43, picker=last, roll=always) == SOLVE_LINES[-1]
+        assert choose_solve_line(p, picker=last, roll=always) == SOLVE_LINES[-1]
+        # Outside the share, the pool even for someone with lines.
+        assert choose_solve_line(p, solver_id=42, picker=last, roll=lambda: 0.9) == SOLVE_LINES[-1]
 
 
 def test_solve_line_chooses_one_when_none_was_kept():

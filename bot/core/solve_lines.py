@@ -43,11 +43,23 @@ BACKSOLVE_LINES = (
 )
 
 
+# How often a person who has lines of their own gets one of them, where the
+# kind of solve has any (user, 2026-12-26: "a 25/75 of personalised response if
+# one exists"). Offered beside the pool they came up about one time in eleven,
+# too rarely to notice.
+PERSONAL_SHARE = 0.25
+
+
 def choose_line(backsolved: bool, *, extra: Sequence[str] = (),
-                picker: "Callable[[Sequence[str]], str] | None" = None) -> str:
+                picker: "Callable[[Sequence[str]], str] | None" = None,
+                roll: "Callable[[], float] | None" = None) -> str:
     """One line for a full solve, or for a backsolve. `extra` is the solver's own
-    lines, offered beside the pool. `picker` chooses from the lines offered
-    (random.choice by default; a test passes its own, or a seeded
-    random.Random(n).choice)."""
-    pool = list(BACKSOLVE_LINES if backsolved else SOLVE_LINES) + list(extra)
-    return (picker or random.choice)(pool)
+    lines for this kind of solve: when there are any, one of them is chosen
+    PERSONAL_SHARE of the time and a line from the pool the rest. `picker`
+    chooses from the lines offered (random.choice by default) and `roll` gives
+    the number in [0, 1) the share is tested against (random.random by
+    default); a test passes its own."""
+    extra = list(extra)
+    if extra and (roll or random.random)() < PERSONAL_SHARE:
+        return (picker or random.choice)(extra)
+    return (picker or random.choice)(list(BACKSOLVE_LINES if backsolved else SOLVE_LINES))

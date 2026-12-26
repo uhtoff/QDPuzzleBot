@@ -604,16 +604,21 @@ def is_backsolve(puzzle) -> bool:
     return str(getattr(puzzle, "status", "") or "").lower() == BACKSOLVED_STATUS
 
 
-def choose_solve_line(puzzle, solver_id=None, picker=None) -> str:
+def choose_solve_line(puzzle, solver_id=None, picker=None, roll=None) -> str:
     """Choose the line this full solve (or backsolve) of `puzzle` is announced
     with, and keep it on the puzzle so the channel's embed and the dashboard's
-    toast show the same one. The pool follows the puzzle's status; `solver_id`
-    (a Discord user id) adds that person's own lines, if config.json lists any
-    (`solve_lines_by_user`). `picker` is for tests (solve_lines.choose_line)."""
+    toast show the same one. The pool follows the puzzle's status. `solver_id`
+    (a Discord user id) brings in that person's own lines for this kind of
+    solve, if config.json lists any (`solve_lines_by_user`: separate lists for
+    a solve and for a backsolve), chosen a fixed share of the time
+    (solve_lines.PERSONAL_SHARE). `picker` and `roll` are for tests
+    (solve_lines.choose_line)."""
+    backsolved = is_backsolve(puzzle)
     extra = ()
     if solver_id is not None and str(solver_id).isdigit():
-        extra = (getattr(config, "solve_lines_by_user", None) or {}).get(int(solver_id), ())
-    puzzle.solve_line = solve_lines.choose_line(is_backsolve(puzzle), extra=extra, picker=picker)
+        own = (getattr(config, "solve_lines_by_user", None) or {}).get(int(solver_id)) or {}
+        extra = own.get("backsolve" if backsolved else "solve") or ()
+    puzzle.solve_line = solve_lines.choose_line(backsolved, extra=extra, picker=picker, roll=roll)
     return puzzle.solve_line
 
 
