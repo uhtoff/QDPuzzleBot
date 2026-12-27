@@ -30,7 +30,7 @@ describe("buildPayload", () => {
       hunt_name: "Mystery Hunt",
       hunt_url: "https://hunt.test",
       send_invites: false,
-      sheet_mode: "files",
+      sheet_mode: "groups",
     });
   });
 
@@ -56,10 +56,10 @@ describe("buildPayload", () => {
     });
   });
 
-  it("defaults to files mode and drops the solved-sheet option with it", () => {
-    const files = buildPayload(filled({ createSolvedSheet: true }));
-    expect(files.sheet_mode).toBe("files");
-    expect(files).not.toHaveProperty("create_solved_sheet");
+  it("defaults to groups mode and drops the solved-sheet option with it", () => {
+    const byDefault = buildPayload(filled({ createSolvedSheet: true }));
+    expect(byDefault.sheet_mode).toBe("groups");
+    expect(byDefault).not.toHaveProperty("create_solved_sheet");
   });
 
   it("sends tabs explicitly (the server defaults to files) with the solved sheet", () => {

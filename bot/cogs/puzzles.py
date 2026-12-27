@@ -38,7 +38,7 @@ from bot.core import hub_channel, role_gate, setup_emoji, template_link, usage
 from bot.core.media_ingest import ingest_image_bytes
 from bot.core.media_store import MediaRejected
 from bot.core.media_tiling import schedule_tiling
-from bot.core.sheet_location import (SHEET_MODES, additional_sheet_location,
+from bot.core.sheet_location import (DEFAULT_SHEET_MODE, SHEET_MODES, additional_sheet_location,
                                       drive_folder_link,
                                       hunt_sheet_location, in_own_file, new_sheets_get_own_file,
                                       puzzle_location, spreadsheet_link)
@@ -182,6 +182,8 @@ _UNSTORED_SETTING_KEYS = {
                        "matching_feeders_table_id")},
         **{key: "The bot keeps the Evidence tab's ids itself."
            for key in ("evidence_sheet_page_id", "evidence_table_id")},
+        "leaving_role_ids": ("The bot keeps this itself while a role change is unfinished: "
+                             "run `!set_hunt_role` again to finish it."),
     },
     TagGroupData: {
         "expected_feeding_answers": "Use `!feeders N` (or `N?`, or `clear`).",
@@ -953,8 +955,8 @@ class Puzzles(commands.Cog):
         Usage: `!hunt hunt-name:hunt-url[, role-name][, tabs][, voice][, full]`
         Example: `!hunt mystery-2026:https://hunt.example.com`
         Add `, Team A` to gate the hunt behind a role. New hunts get one Google
-        spreadsheet per puzzle in a Drive folder; append `, tabs` for the older
-        single spreadsheet with a tab per puzzle. Append `, voice` to give
+        spreadsheet per group in a Drive folder; append `, files` for one per
+        puzzle, or `, tabs` for a single spreadsheet with a tab per puzzle. Append `, voice` to give
         every new puzzle its own voice channel. Append `, full` for the original
         labelled sheet header (new hunts get the compact one). Run in the bot channel.
         Admins/mods only. Alias: `!h`"""
@@ -962,12 +964,11 @@ class Puzzles(commands.Cog):
         if not (await self.check_is_bot_channel(ctx)):
             return
 
-        # Hunts default to one spreadsheet per puzzle; an optional trailing ", tabs"
-        # token selects the single tabbed spreadsheet (", files" is still accepted,
-        # and is the default anyway). Strip these first so the name:url[, role]
+        # Hunts default to one spreadsheet per group; an optional trailing ", files"
+        # or ", tabs" token picks another mode. Strip these first so the name:url[, role]
         # parsing below is unaffected. Likewise a trailing ", voice" turns on a
         # voice channel for every puzzle; without it the server default applies.
-        sheet_mode = "files"
+        sheet_mode = DEFAULT_SHEET_MODE
         voice_per_puzzle = None
         header_style = DEFAULT_HEADER_STYLE
         arg = arg.rstrip()
@@ -1010,7 +1011,7 @@ class Puzzles(commands.Cog):
         await ctx.send(f"Unable to parse hunt name {arg}, try using `!h hunt-name:hunt-url`")
 
     async def create_hunt(self, ctx, hunt_name: str, hunt_url: str, role_name: Optional[str] = None,
-                          sheet_mode: str = "files", voice_per_puzzle: Optional[bool] = None,
+                          sheet_mode: str = DEFAULT_SHEET_MODE, voice_per_puzzle: Optional[bool] = None,
                           header_style: str = DEFAULT_HEADER_STYLE):
         if await self.check_available_space(ctx, 5, 2) is False:
             await ctx.send(":x: There is not enough enough space on the server to create a new hunt, please inform the moderators.")
@@ -1061,10 +1062,11 @@ class Puzzles(commands.Cog):
     @commands.command()
     @is_admin()
     async def set_hunt_role(self, ctx, *, arg):
-        """*Gate an existing OPEN hunt behind a team role (web + Discord).*
+        """*Set or change a hunt's team role (web + Discord).*
 
         Usage: `!set_hunt_role hunt-name, role-name`. Admins/mods only; run in
-        the bot channel."""
+        the bot channel. On an open hunt a new role is made if none has that
+        name; a hunt that already has a role only moves to an existing one."""
         if not (await self.check_is_bot_channel(ctx)):
             return
         if ", " not in arg:
@@ -1075,6 +1077,12 @@ class Puzzles(commands.Cog):
         hunt = HuntJsonDb.get_by_name_for_guild(hunt_name, ctx.guild.id)
         if hunt is None:
             return await ctx.send(f":x: No hunt named **{hunt_name}** in this server.")
+
+        if hunt.archived:
+            return await ctx.send(f":x: **{hunt.name}** is archived. Unarchive it first.")
+
+        if hunt.role_id:
+            return await self._change_hunt_role(ctx, hunt, role_name)
 
         confirm_existing = False
         while True:
@@ -1093,6 +1101,8 @@ class Puzzles(commands.Cog):
                         return await ctx.send(":x: Cancelled.")
                     confirm_existing = True
                     continue
+                if s == "role_is_admin":
+                    return await ctx.send(self._admin_role_refusal(role_name))
                 if "role_not_applied" in s:
                     return await ctx.send(
                         f":x: Couldn't gate to **{role_name}** — the role couldn't "
@@ -1102,7 +1112,39 @@ class Puzzles(commands.Cog):
 
         msg = f":white_check_mark: Gated **{hunt.name}** behind **{role_name}**."
         if failed:
-            msg += f"\n:warning: These categories weren't updated: {', '.join(failed)}"
+            msg += f"\n:warning: These weren't updated: {', '.join(failed)}"
+        await ctx.send(msg)
+
+    @staticmethod
+    def _admin_role_refusal(role_name):
+        return (f":x: **{role_name}** is an admin role: everyone who clicks Join in the "
+                "lobby would become an admin.")
+
+    async def _change_hunt_role(self, ctx, hunt, role_name):
+        """!set_hunt_role on a hunt that has a role: an existing role only, so a
+        typo can't create one. Naming the current role repairs its channels."""
+        role = discord.utils.get(ctx.guild.roles, name=role_name)
+        if role is None:
+            return await ctx.send(
+                f":x: No role called **{role_name}**. To change a hunt's role, make "
+                f"the role first and give its exact name.")
+        try:
+            failed = await self.service.regate_hunt(
+                ctx.guild, hunt, role_id=role.id, actor=ctx.author)
+        except RuntimeError as exc:
+            reasons = {
+                "role_not_allowed": f"**{role_name}** can't be used as a team role.",
+                "role_empty": f"Nobody is in **{role_name}** and you couldn't be added to it.",
+            }
+            if str(exc) == "role_is_admin":
+                return await ctx.send(Puzzles._admin_role_refusal(role_name))
+            if str(exc) not in reasons:
+                raise
+            return await ctx.send(f":x: {reasons[str(exc)]}")
+        msg = f":white_check_mark: **{hunt.name}** is now gated to **{role_name}**."
+        if failed:
+            msg += (f"\n:warning: These weren't updated: {', '.join(failed)}. "
+                    "Run the same command again to finish the change.")
         await ctx.send(msg)
 
     @commands.hybrid_command(
@@ -7443,10 +7485,10 @@ class Puzzles(commands.Cog):
     async def setup_server(self, ctx, hub_id: int, roster_role_id: int, hunt_url: str, *, hunt_name: str):
         """*Set up a server freshly made from the team-server template (runs once).*
 
-        Usage: `!setup_server <hub server id> <hub role id> <hunt url> <hunt name>[, tabs][, multi-team]`
+        Usage: `!setup_server <hub server id> <hub role id> <hunt url> <hunt name>[, files|tabs][, multi-team]`
         Example: `!setup_server 123456789012345678 234567890123456789 https://hunt.example Big Hunt`
-        The hunt gets one Google spreadsheet per puzzle; add `, tabs` after the hunt
-        name for a single spreadsheet with a tab per puzzle.
+        The hunt gets one Google spreadsheet per group; add `, files` after the hunt
+        name for one per puzzle, or `, tabs` for a single spreadsheet with a tab per puzzle.
         Add `, multi-team` if several teams are fielding this hunt: it joins (or starts)
         the multi-team hunt of that name on the hub, with its no-spoiler and finishers channels.
         You must be this server's owner (or an admin here) and an admin on the hub.
@@ -7930,14 +7972,17 @@ class Puzzles(commands.Cog):
         self.set_tag_group(ctx, None)
 
     async def _confirm_destructive(self, ctx, description, *, sheets_deleted=True,
-                                   confirm_label="Confirm delete", title=None,
+                                   confirm_label=None, title=None,
                                    timeout_msg=None, cancel_label="Cancel"):
         """Send a Confirm/Cancel prompt and return True only if the invoker
         confirms. Returns False on cancel or timeout. ``sheets_deleted=False``
         switches the copy for archiving (which keeps the sheets). ``confirm_label``
-        overrides the confirm button text for non-delete reuses (e.g. consolidate).
+        overrides the confirm button text for other reuses (e.g. consolidate); by
+        default it says archive only on a prompt titled as one.
         ``title``/``timeout_msg`` override the copy outright, for a destructive
         action that touches neither sheets nor an archive (e.g. the media sweep)."""
+        if confirm_label is None:
+            confirm_label = "Confirm delete" if sheets_deleted or title else "Confirm archive"
         view = ConfirmView(ctx.author.id, confirm_label=confirm_label,
                            cancel_label=cancel_label)
         if sheets_deleted:
@@ -7976,7 +8021,8 @@ class Puzzles(commands.Cog):
     async def _confirm_reuse_role(self, ctx, role_name):
         """Confirm reusing an existing role for a hunt. Returns True only on an
         explicit confirm; False on cancel/timeout."""
-        view = ConfirmView(ctx.author.id)
+        view = ConfirmView(ctx.author.id, confirm_label="Use this role")
+        view.confirm.style = discord.ButtonStyle.primary      # nothing is deleted
         embed = discord.Embed(
             title="Role already exists",
             description=(

@@ -24,7 +24,7 @@ EXPECTED_PUSH_METHODS = {
     "convert_to_puzzle", "convert_to_type",
     "create_mini", "create_puzzle", "create_tag_group", "delete_hunt",
     "delete_puzzle", "delete_round", "edit_answer", "erase_note", "extract_target_to_category",
-    "log_clues", "make_group_target", "place_answer",
+    "log_clues", "make_group_target", "place_answer", "regate_hunt",
     "remove_hunt_sheet", "add_given_answers", "edit_given_answer", "remove_given_answer",
     "place_given_answer", "unplace_given_answer", "clear_given_placements",
     "set_given_feeds_nothing", "set_given_expected",

@@ -38,6 +38,10 @@ class HuntData:
     # The HUB role (made by hand on the hub) listing this team-server hunt's
     # players: slice 3's invite DM list. 0/None on hub-hosted hunts.
     roster_role_id: int = 0
+    # Former team roles some channel may still let in, after a role change Discord
+    # refused partway (migration 094): comma-separated ids, None = none. Written
+    # only by HuntJsonDb.set_leaving_role_ids / clear_leaving_role_ids.
+    leaving_role_ids: Optional[str] = None
     # The confirmed team name (migration 077): shown on the dashboard and in the
     # hunt pin, used for the archived channel's name. None = not set.
     team_name: Optional[str] = None

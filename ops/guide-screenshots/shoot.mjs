@@ -118,7 +118,7 @@ async function openPage(urlPath, { w = 1200, h = 780, scale = 2, loggedOut = fal
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: scale, locale: "en-GB", timezoneId: "Europe/London" });
   await ctx.addInitScript((entries) => {
     try { for (const [k, v] of Object.entries(entries)) localStorage.setItem(k, v); } catch { /* ignore */ }
-  }, storage);
+  }, { [`puzzbot.boardView.${HUNT_UID}`]: "board", ...storage });   // By group unless a shot picks a tab
   // What the Puzzle Chat content script (extension/src/dashboard.js) sets before the SPA mounts.
   // The CURRENT release (extension/manifest.json), so no "Puzzle Chat x.y.z is available"
   // banner sits on top of every picture and moves each time a version comes out.

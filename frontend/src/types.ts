@@ -594,3 +594,22 @@ export interface SetupResult {
   hunt_uid: string | null;
   invites: string | null;
 }
+
+/** A server role a hunt can be moved to; `members` counts people, not bots. */
+export interface RoleChoice {
+  id: string;
+  name: string;
+  members: number;
+}
+
+/** One hunt on root's Helping page: nothing about its puzzles but their number. */
+export interface HelpingHunt {
+  uid: string;
+  name: string;
+  server: string | null;
+  is_gated: boolean;
+  role_name: string | null;
+  puzzle_count: number;
+  archived: boolean;
+  is_team_hunt: boolean;
+}

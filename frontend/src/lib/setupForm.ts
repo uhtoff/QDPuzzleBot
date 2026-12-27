@@ -1,4 +1,4 @@
-import { canHaveSolvedSheet, type SheetMode } from "./sheetMode";
+import { canHaveSolvedSheet, DEFAULT_SHEET_MODE, type SheetMode } from "./sheetMode";
 import { localToTs, tsToLocal } from "../util";
 
 export interface SetupForm {
@@ -44,7 +44,7 @@ export const emptySetupForm = (offsetMinutes: number): SetupForm => ({
   username: "",
   password: "",
   createSolvedSheet: false,
-  sheetMode: "files",
+  sheetMode: DEFAULT_SHEET_MODE,
   sendInvites: false,
   multiTeam: false,
 });
@@ -58,7 +58,7 @@ export function buildPayload(form: SetupForm): SetupPayload {
     hunt_name: form.huntName.trim(),
     hunt_url: form.huntUrl.trim(),
     send_invites: form.sendInvites === true,
-    // Sent either way: the server defaults to files, so any other mode must say so.
+    // Sent either way: the server has its own default, so any other mode must say so.
     sheet_mode: form.sheetMode,
   };
   const ts = form.startLocal ? localToTs(form.startLocal, form.startOffsetMinutes) : null;

@@ -18,7 +18,7 @@ import discord
 from bot.core.constants import ADMIN_ROLES, ORGANISER_ROLE_NAMES
 from bot.core.discord_channels import clean_category_name
 from bot.core.team_name import clean_team_name
-from bot.core.sheet_location import SHEET_MODES
+from bot.core.sheet_location import DEFAULT_SHEET_MODE, SHEET_MODES
 from bot.core import hunt_archive, multi_team as multi_team_core, role_gate, role_panel
 from bot.core import setup_emoji
 from bot.store import GuildSettingsDb, HuntJsonDb, MultiTeamDb
@@ -160,8 +160,8 @@ def parse_setup_tail(text: str) -> tuple[str, str, bool]:
     """Split `<hunt name>[, tabs|files|groups][, multi-team]` (clauses in either order)
     into (hunt_name, sheet_mode, multi_team). Clauses are peeled off the end while
     they are exactly `tabs`, `files`, `groups` or `multi-team`; a name with an inner
-    comma stays whole. Files (one spreadsheet per puzzle) is the default."""
-    sheet_mode, multi_team = "files", False
+    comma stays whole. One spreadsheet per group is the default."""
+    sheet_mode, multi_team = DEFAULT_SHEET_MODE, False
     name = text.rstrip()
     while "," in name:
         head, _, tail = name.rpartition(",")
@@ -178,7 +178,7 @@ def parse_setup_tail(text: str) -> tuple[str, str, bool]:
 
 async def run_setup(service, guild, invoker, targets, settings, hub_row, hunt_name, hunt_url,
                     *, start_timestamp=0, username="", password="", create_solved_sheet=False,
-                    sheet_mode="files", hub=None, multi_team=False, team_name=None):
+                    sheet_mode=DEFAULT_SHEET_MODE, hub=None, multi_team=False, team_name=None):
     """Do the setup steps, then stamp the run-once lock. Never raises: a failure
     lands in report.error, with the lock unwritten so a re-run finishes the job.
     *team_name* blank means the hub role's name (the team is named after it)."""
@@ -274,7 +274,7 @@ def _refused(text):
 
 async def perform_setup(bot, service, guild, invoker, hub_id, roster_role_id, hunt_name, hunt_url,
                         *, start_timestamp=0, username="", password="", create_solved_sheet=False,
-                        sheet_mode="files", on_start=None, invites_by_dashboard=False, via_dashboard=False,
+                        sheet_mode=DEFAULT_SHEET_MODE, on_start=None, invites_by_dashboard=False, via_dashboard=False,
                         multi_team=False, requester=None, team_name=None, emoji_channel=None):
     """The whole !setup_server flow after argument parsing, shared with the
     dashboard. *invoker* is a Member of *guild*: it acts there (seeds the team

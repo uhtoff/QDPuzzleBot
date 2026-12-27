@@ -1,6 +1,6 @@
 import type { BoardGroup, GivenAnswer, MiniPuzzle, Puzzle, PuzzleAnswer, PuzzleTagGroup } from "../types";
 import { compareNames } from "./nameSort";
-import { answerState } from "./placements";
+import { answerState, isPlainGroup } from "./placements";
 
 // TypeScript mirror of bot/core/matching.py (the counting rule), adapted to the
 // board payload: placements are already effective, and a round carries its own
@@ -27,6 +27,15 @@ const metaFeedIds = (p: Puzzle, targeted?: ReadonlySet<number>) =>
 
 const targetedIds = (board?: BoardGroup[]): ReadonlySet<number> | undefined =>
   board ? new Set(board.filter((g) => (g.target_puzzle_id ?? 0) > 0).map((g) => g.tag_group_id)) : undefined;
+
+/** The plain groups the panel lists, in board order: no target puzzle, and a code to tag by.
+ *  A puzzle in a plain group is not unassigned (user, 2026-12-27; bot/core/placements.py
+ *  plain_group_ids). */
+export const plainGroups = (board: BoardGroup[]): BoardGroup[] => board.filter((g) => isPlainGroup(g) && g.group_code != null);
+
+/** How many puzzles are in a plain group. */
+export const memberCount = (g: BoardGroup, puzzles: Puzzle[]): number =>
+  puzzles.filter((p) => p.rounds.some((r) => r.id === g.tag_group_id)).length;
 
 /** Every puzzle on the board once (a puzzle appears in each group it belongs to). */
 export function panelPuzzles(board: BoardGroup[]): Puzzle[] {
@@ -203,13 +212,14 @@ export function expectEditAction(g: BoardGroup, puzzles: Puzzle[], text: string)
   return "save";
 }
 
-export function huntTotals(board: BoardGroup[], puzzles: Puzzle[]): { stillNeeded: number; unassigned: number } {
+/** `scope`: count only the rows the panel's Show control shows (absent: every row). */
+export function huntTotals(board: BoardGroup[], puzzles: Puzzle[], scope?: RowScope): { stillNeeded: number; unassigned: number } {
   let stillNeeded = 0;
   for (const g of listedMetas(board, puzzles)) {
     const need = groupCount(g, puzzles).need;
     if (need != null && need > 0) stillNeeded += need;
   }
-  const unassigned = allRows(puzzles, targetedIds(board)).filter((r) => r.state === "unassigned").length;
+  const unassigned = allRows(puzzles, board).filter((r) => r.state === "unassigned" && inScope(r, scope)).length;
   return { stillNeeded, unassigned };
 }
 
@@ -260,7 +270,8 @@ export type PendingOp =
   | { kind: "place"; puzzleId: number; answerId: number; groupId: number; groupCode: string; mode: "add" | "only" | "remove" }
   | { kind: "clearAnswer"; puzzleId: number; answerId: number }
   | { kind: "feedsNothing"; puzzleId: number; answerId: number | null; on: boolean }
-  | { kind: "retag"; puzzleId: number; groupId: number; groupCode: string; mode: "add" | "move" | "remove" };
+  /** `plain`: the group has no target, so this is membership only (a "none" edge). */
+  | { kind: "retag"; puzzleId: number; groupId: number; groupCode: string; mode: "add" | "move" | "remove"; plain?: boolean };
 
 function feedsRoundFor(board: BoardGroup[], groupId: number): PuzzleTagGroup | null {
   const g = board.find((b) => b.tag_group_id === groupId);
@@ -276,6 +287,23 @@ function ensureFeeds(p: Puzzle, board: BoardGroup[], groupId: number) {
   }
   const round = feedsRoundFor(board, groupId);
   if (round) p.rounds.push(round);
+}
+
+/** Membership of a plain group. In: tag_with_edge(..., "none"). A move sweeps the "none" edges
+ *  of other groups first (tag_edge_only). Out: the whole tag goes. Placements are untouched. */
+function joinPlain(p: Puzzle, board: BoardGroup[], groupId: number, mode: "add" | "move" | "remove") {
+  if (mode !== "add") {
+    p.rounds = p.rounds
+      .map((r) => (mode === "move" && r.id !== groupId ? { ...r, edges: r.edges.filter((e) => e !== "none") } : r))
+      .filter((r) => (mode === "remove" ? r.id !== groupId : r.edges.length > 0));
+  }
+  if (mode === "remove") return;
+  const existing = p.rounds.find((r) => r.id === groupId);
+  if (existing) existing.edges = ["none"];
+  else {
+    const round = feedsRoundFor(board, groupId);
+    if (round) p.rounds.push({ ...round, edges: ["none"] });
+  }
 }
 
 const hasTarget = (board: BoardGroup[], groupId: number) =>
@@ -376,6 +404,10 @@ export function applyPending(puzzles: Puzzle[], board: BoardGroup[], ops: Pendin
         break;
       }
       case "retag": {
+        if (op.plain) {
+          joinPlain(p, board, op.groupId, op.mode);
+          break;
+        }
         if (op.mode === "remove") {
           // untag_from(edge="feeds") -- the panel only ever removes feeds (retagParams):
           // unplace_all and drop that edge; an informs edge (and so the tag) stays.
@@ -394,12 +426,16 @@ export function applyPending(puzzles: Puzzle[], board: BoardGroup[], ops: Pendin
   return out;
 }
 
-/** The retag request a panel op sends. The panel deals only in feeds: an add tags with feeds
- *  and a remove takes ONLY the feeds edge (without one the server deletes the whole tag,
- *  informs included). A move keeps the group's default edge (tag_edge_only). */
+/** The retag request a panel op sends. On a meta the panel deals only in feeds: an add tags
+ *  with feeds and a remove takes ONLY the feeds edge (without one the server deletes the whole
+ *  tag, informs included). A move keeps the group's default edge (tag_edge_only). On a plain
+ *  group an add tags with "none" and a remove takes the whole tag. */
 export function retagParams(op: Extract<PendingOp, { kind: "retag" }>): {
-  puzzleId: number; metaCode: string; mode: "add" | "move" | "remove"; edge?: "feeds";
+  puzzleId: number; metaCode: string; mode: "add" | "move" | "remove"; edge?: "feeds" | "none";
 } {
+  if (op.plain) {
+    return { puzzleId: op.puzzleId, metaCode: op.groupCode, mode: op.mode, ...(op.mode === "add" ? { edge: "none" as const } : {}) };
+  }
   return {
     puzzleId: op.puzzleId, metaCode: op.groupCode, mode: op.mode,
     ...(op.mode === "move" ? {} : { edge: "feeds" as const }),
@@ -421,8 +457,11 @@ export interface MatchRow {
   puzzleName: string;
   answer: string | null;
   length: number | null;
+  /** "assigned": on a meta, or (feeding none) in a plain group. */
   state: "assigned" | "excluded" | "unassigned";
   metaIds: number[];
+  /** The plain groups its puzzle is in. */
+  groupIds: number[];
   solved: boolean;
   /** A target puzzle's row. It is listed and counted by the same rules as any puzzle's
    *  (user, 2026-12-11); the flag only drives the Show control and the row's tag. */
@@ -434,7 +473,14 @@ export interface MatchRow {
 /** The Show control: every row, a target puzzle's rows only, or the others only. */
 export type RowScope = "all" | "targets" | "others";
 
-function rowsFor(p: Puzzle, targeted?: ReadonlySet<number>): MatchRow[] {
+const inScope = (r: MatchRow, scope?: RowScope): boolean =>
+  scope === undefined || scope === "all" || (scope === "targets") === r.isMeta;
+
+interface RowGroups { targeted?: ReadonlySet<number>; plain: ReadonlySet<number> }
+
+function rowsFor(p: Puzzle, { targeted, plain }: RowGroups): MatchRow[] {
+  const groupIds = p.rounds.filter((r) => plain.has(r.id)).map((r) => r.id);
+  const grouped = (state: MatchRow["state"]) => (state === "unassigned" && groupIds.length > 0 ? "assigned" : state);
   const isMeta = isTarget(p);
   const targetOf = p.rounds.find((r) => r.is_target_of)?.name ?? null;
   if (p.answers.length > 0) {
@@ -447,8 +493,9 @@ function rowsFor(p: Puzzle, targeted?: ReadonlySet<number>): MatchRow[] {
         puzzleName: p.name,
         answer: a.answer,
         length: a.answer.replace(/\s/g, "").length,
-        state: answerState(a),
+        state: grouped(answerState(a)),
         metaIds: [...a.placements],
+        groupIds,
         solved: p.solved,
         isMeta,
         targetOf,
@@ -459,12 +506,13 @@ function rowsFor(p: Puzzle, targeted?: ReadonlySet<number>): MatchRow[] {
   const state = p.feeds_nothing ? "excluded" : metaIds.length > 0 ? "assigned" : "unassigned";
   return [{
     key: `p:${p.id}`, puzzleId: p.id, answerId: null, puzzleName: p.name, answer: null, length: null,
-    state, metaIds, solved: p.solved, isMeta, targetOf,
+    state: grouped(state), metaIds, groupIds, solved: p.solved, isMeta, targetOf,
   }];
 }
 
-function allRows(puzzles: Puzzle[], targeted?: ReadonlySet<number>): MatchRow[] {
-  return puzzles.flatMap((p) => rowsFor(p, targeted));
+function allRows(puzzles: Puzzle[], board?: BoardGroup[]): MatchRow[] {
+  const groups = { targeted: targetedIds(board), plain: new Set((board ?? []).filter(isPlainGroup).map((g) => g.tag_group_id)) };
+  return puzzles.flatMap((p) => rowsFor(p, groups));
 }
 
 function matchesFilter(r: MatchRow, f: RowFilter): boolean {
@@ -472,7 +520,7 @@ function matchesFilter(r: MatchRow, f: RowFilter): boolean {
     case "all": return true;
     case "unassigned": return r.state === "unassigned";
     case "feedsNothing": return r.state === "excluded";
-    case "meta": return r.metaIds.includes(f.groupId) && (r.answerId !== null || !r.solved);
+    case "meta": return isOnMeta(r, f.groupId) && (r.answerId !== null || !r.solved);
   }
 }
 
@@ -487,10 +535,10 @@ export function buildRows(
   },
 ): { answers: MatchRow[]; unsolved: MatchRow[] } {
   const needle = opts.find.trim().toLowerCase();
-  const rows = allRows(puzzles, targetedIds(opts.board)).filter(
+  const rows = allRows(puzzles, opts.board).filter(
     (r) =>
       matchesFilter(r, opts.filter) &&
-      (opts.scope === undefined || opts.scope === "all" || (opts.scope === "targets") === r.isMeta) &&
+      inScope(r, opts.scope) &&
       (!needle || r.puzzleName.toLowerCase().includes(needle) || (r.answer ?? "").toLowerCase().includes(needle)),
   );
   const sign = opts.sort.dir === "asc" ? 1 : -1;
@@ -514,19 +562,28 @@ export function buildRows(
 
 export type OpTarget =
   | { kind: "meta"; groupId: number; groupCode: string }
+  | { kind: "group"; groupId: number; groupCode: string }
   | { kind: "feedsNothing" }
   | { kind: "unassign" };
 
 /** What a tap does: the spec's table, row for row. */
 export function opFor(row: MatchRow, target: OpTarget, puzzles: Puzzle[]): PendingOp[] {
   const { puzzleId, answerId } = row;
+  if (target.kind === "group") {
+    // The whole puzzle, whichever of its answers was tapped; metas keep what they have.
+    if (row.groupIds.includes(target.groupId)) return [];
+    return [{
+      kind: "retag", puzzleId, groupId: target.groupId, groupCode: target.groupCode,
+      mode: row.groupIds.length > 0 ? "move" : "add", plain: true,
+    }];
+  }
   // Already effectively there (answer placed / unsolved puzzle tagged feeds): nothing to do.
   if (target.kind === "meta" && row.metaIds.includes(target.groupId)) return [];
   if (answerId !== null) {
     if (target.kind === "meta") {
       return [{
         kind: "place", puzzleId, answerId, groupId: target.groupId, groupCode: target.groupCode,
-        mode: row.state === "assigned" ? "only" : "add",
+        mode: row.metaIds.length > 0 ? "only" : "add",
       }];
     }
     if (target.kind === "feedsNothing") return [{ kind: "feedsNothing", puzzleId, answerId, on: true }];
@@ -561,13 +618,22 @@ export function selectionHint(row: MatchRow, label: string): string {
     : `Now tap a meta to put ${label} on it`;
 }
 
-/** Is `row` already on meta `groupId`? A tap there removes it (shown red, asked first). */
-export const isOnMeta = (row: MatchRow, groupId: number): boolean => row.metaIds.includes(groupId);
+/** Is `row` already on meta (or in plain group) `groupId`? A tap there removes it (shown red,
+ *  asked first). */
+export const isOnMeta = (row: MatchRow, groupId: number): boolean =>
+  row.metaIds.includes(groupId) || row.groupIds.includes(groupId);
+
+/** "Back to unassigned" takes meta placements and "feeds nothing" away, so a row that is only
+ *  in a plain group has nothing for it to do. */
+export const canUnassign = (row: MatchRow): boolean => row.metaIds.length > 0 || row.state === "excluded";
 
 /** The ops that take `row` off meta `groupId` (user, 2026-12-09): an answer is unplaced from
  *  it (unplace_answer), an unsolved puzzle loses its feeds tag there (untag_from, feeds). */
 export function removeOps(row: MatchRow, groupId: number, groupCode: string): PendingOp[] {
   if (!isOnMeta(row, groupId)) return [];
+  if (row.groupIds.includes(groupId)) {
+    return [{ kind: "retag", puzzleId: row.puzzleId, groupId, groupCode, mode: "remove", plain: true }];
+  }
   return row.answerId !== null
     ? [{ kind: "place", puzzleId: row.puzzleId, answerId: row.answerId, groupId, groupCode, mode: "remove" }]
     : [{ kind: "retag", puzzleId: row.puzzleId, groupId, groupCode, mode: "remove" }];
@@ -580,7 +646,7 @@ export function removeOps(row: MatchRow, groupId: number, groupCode: string): Pe
  *  null = no Undo offered (previous state was not unassigned or a single meta). */
 export function inverseOps(row: MatchRow, before: Puzzle[], after: Puzzle[], board: BoardGroup[]): PendingOp[] | null {
   const { puzzleId, answerId } = row;
-  if (row.state === "unassigned") {
+  if (row.metaIds.length === 0 && row.state !== "excluded") {
     if (answerId !== null) {
       const ops: PendingOp[] = [{ kind: "clearAnswer", puzzleId, answerId }];
       const pb = before.find((x) => x.id === puzzleId);
@@ -602,7 +668,7 @@ export function inverseOps(row: MatchRow, before: Puzzle[], after: Puzzle[], boa
       .map((r): PendingOp => ({ kind: "retag", puzzleId, groupId: r.id, groupCode: r.group_code as string, mode: "remove" }));
     return ops.length > 0 ? ops : null;
   }
-  if (row.state === "assigned" && row.metaIds.length === 1) {
+  if (row.metaIds.length === 1) {
     const groupId = row.metaIds[0];
     const groupCode = board.find((g) => g.tag_group_id === groupId)?.group_code;
     if (!groupCode) return null;
@@ -612,6 +678,17 @@ export function inverseOps(row: MatchRow, before: Puzzle[], after: Puzzle[], boa
   return null;
 }
 
+/** The ops that undo putting `row`'s puzzle in plain group `groupId`: out again, or back to the
+ *  one group it was in. null = no Undo (it was in several). */
+export function inverseGroupOps(row: MatchRow, groupId: number, groupCode: string, board: BoardGroup[]): PendingOp[] | null {
+  const op = (id: number, code: string, mode: "move" | "remove"): PendingOp[] =>
+    [{ kind: "retag", puzzleId: row.puzzleId, groupId: id, groupCode: code, mode, plain: true }];
+  if (row.groupIds.length === 0) return op(groupId, groupCode, "remove");
+  if (row.groupIds.length > 1) return null;
+  const code = board.find((g) => g.tag_group_id === row.groupIds[0])?.group_code;
+  return code ? op(row.groupIds[0], code, "move") : null;
+}
+
 // ---- selection (the tap flow) ----
 
 export type Selection = { kind: "none" } | { kind: "row"; key: string } | { kind: "fill"; groupId: number };
@@ -619,7 +696,7 @@ export type Selection = { kind: "none" } | { kind: "row"; key: string } | { kind
 export type Tap =
   | { kind: "row"; row: MatchRow }
   | { kind: "target"; target: OpTarget }
-  | { kind: "meta"; groupId: number; groupCode: string }
+  | { kind: "meta" | "group"; groupId: number; groupCode: string }
   | { kind: "escape" };
 
 const NONE: Selection = { kind: "none" };
@@ -642,15 +719,17 @@ export function tapResult(
 
   if (tap.kind === "row") {
     if (sel.kind === "fill") {
-      const groupCode = groupCodeOf(puzzles, sel.groupId);
+      // A plain group may be empty, so its code is read from the board, not from a member.
+      const plain = plainGroups(board ?? []).find((g) => g.tag_group_id === sel.groupId);
+      const groupCode = plain ? plain.group_code : groupCodeOf(puzzles, sel.groupId);
       if (!groupCode) return stay(sel);
-      return { sel, ops: opFor(tap.row, { kind: "meta", groupId: sel.groupId, groupCode }, puzzles) };
+      return { sel, ops: opFor(tap.row, { kind: plain ? "group" : "meta", groupId: sel.groupId, groupCode }, puzzles) };
     }
     if (sel.kind === "row" && sel.key === tap.row.key) return stay(NONE);
     return stay({ kind: "row", key: tap.row.key });
   }
 
-  if (tap.kind === "meta") {
+  if (tap.kind !== "target") {  // a meta or a plain group
     if (sel.kind === "row") return tapResult(sel, { kind: "target", target: tap }, puzzles, board);
     if (sel.kind === "fill" && sel.groupId === tap.groupId) return stay(NONE);
     return stay({ kind: "fill", groupId: tap.groupId });
@@ -658,7 +737,7 @@ export function tapResult(
 
   // target
   if (sel.kind !== "row") return stay(sel);
-  const row = allRows(puzzles, targetedIds(board)).find((r) => r.key === sel.key);
+  const row = allRows(puzzles, board).find((r) => r.key === sel.key);
   if (!row) return stay(NONE);
   return { sel: NONE, ops: opFor(row, tap.target, puzzles) };
 }
@@ -672,5 +751,5 @@ export function reconcileSelection(sel: Selection, rowKeys: Set<string>, metaIds
 
 /** Every row the panel could show, for selection lookups. */
 export function allMatchRows(puzzles: Puzzle[], board?: BoardGroup[]): MatchRow[] {
-  return allRows(puzzles, targetedIds(board));
+  return allRows(puzzles, board);
 }

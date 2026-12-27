@@ -661,6 +661,52 @@ async def test_a_group_file_in_the_wrong_folder_is_moved_only_on_apply(apply):
             w.cog.move_file.assert_not_awaited()
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("apply", [False, True])
+@pytest.mark.parametrize("recorded,folder,both_solved,moves_to", [
+    (0, "FOLDER", True, "SOLVEDFOLDER"),        # Drive refused the move: the record still says live
+    (0, "SOLVEDFOLDER", True, None),            # moved, but saving that failed: leave it there
+    (1, "SOLVEDFOLDER", False, "FOLDER"),       # one target of the two is not solved
+])
+async def test_reconcile_files_a_group_file_by_its_targets_not_by_the_record(
+        recorded, folder, both_solved, moves_to, apply):
+    from bot.core.reconcile import ReconcileReport
+    second = _in_plum(200, "Big Top Meta", 200, is_target=True)
+    with _World(puzzles=[*_plum_puzzles(), second]) as w:
+        w.gdb.groups_of_file.return_value = [
+            make_round(id=7, target_puzzle_id=100), make_round(id=8, target_puzzle_id=200)]
+        w.by_id(100).solved, second.solved = True, both_solved
+        w.files.group_files.return_value = [{"spreadsheet_id": PLUM, "in_solved_folder": recorded}]
+        report = ReconcileReport()
+        await w.svc._reconcile_group_file_folders(
+            w.hunt, {"found": {PLUM: ("Plum Meta", folder)}}, report, apply=apply)
+
+        assert [a.kind for a in report.actions] == (["file_move"] if moves_to else [])
+        if apply and moves_to:
+            w.cog.move_file.assert_awaited_once_with(PLUM, moves_to, folder)
+        else:
+            w.cog.move_file.assert_not_awaited()
+        if apply:       # the record is put right as well
+            w.files.set_in_solved_folder.assert_called_once_with(10, PLUM, both_solved)
+        else:
+            w.files.set_in_solved_folder.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_reconcile_does_not_record_a_folder_move_that_failed():
+    from bot.core.reconcile import ReconcileReport
+    with _World() as w:
+        w.gdb.groups_of_file.return_value = [make_round(id=7, target_puzzle_id=100)]
+        w.by_id(100).solved = True
+        w.files.group_files.return_value = [{"spreadsheet_id": PLUM, "in_solved_folder": 0}]
+        w.cog.move_file.side_effect = RuntimeError("Drive 500")
+        report = ReconcileReport()
+        await w.svc._reconcile_group_file_folders(
+            w.hunt, {"found": {PLUM: ("Plum Meta", "FOLDER")}}, report, apply=True)
+        assert len(report.failures) == 1
+        w.files.set_in_solved_folder.assert_not_called()
+
+
 # --- what the dashboard is told -------------------------------------------------
 
 def test_the_drawer_line_says_which_kind_of_file_and_every_group_sharing_it():

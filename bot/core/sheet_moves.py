@@ -68,15 +68,30 @@ def old_pages(row) -> list:
     spreadsheet, as strings; [] once the old place is clear (and for a row
     written before migration 089). Stored as a JSON list; a list is taken as it
     is, and anything unreadable counts as nothing to remove."""
+    return list(old_prints(row))
+
+
+def page_entries(prints: dict) -> list:
+    """What a stub row stores in old_pages: {tab id: fingerprint of the tab from
+    before it was copied} as a list old_prints reads back."""
+    return [{"page": str(page), "was": was} for page, was in prints.items()]
+
+
+def old_prints(row) -> dict:
+    """{tab id: its fingerprint from before the copy} for the tabs old_pages
+    names, in order. None where the row has no fingerprint (one written before
+    2026-12-27 is a plain list of ids)."""
     raw = row.get("old_pages")
     if isinstance(raw, (str, bytes)):
         try:
             raw = json.loads(raw)
         except ValueError:
-            return []
+            return {}
     if not isinstance(raw, (list, tuple)):
-        return []
-    return [str(page) for page in raw if str(page)]
+        return {}
+    pairs = [(entry.get("page"), entry.get("was")) if isinstance(entry, dict) else (entry, None)
+             for entry in raw]
+    return {str(page): was for page, was in pairs if str(page or "")}
 
 
 def _naive_utc(at: datetime.datetime) -> datetime.datetime:

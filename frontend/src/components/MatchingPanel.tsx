@@ -9,7 +9,7 @@ import { PendingQueue, refetchFresh, watchFreshData } from "../lib/pendingQueue"
 import {
   allMatchRows, applyPending, buildRows, checkExpectedInput, expectEditAction, formatExpected, formatNeed, groupCount, huntTotals, inverseOps,
   isOnMeta, isOverfill, listedMetas, metaKind, opFor, overfillPrompt, panelPuzzles, reconcileSelection, removeOps, retagParams,
-  canAlsoFeed, selectionHint, tapResult,
+  canAlsoFeed, canUnassign, inverseGroupOps, memberCount, plainGroups, selectionHint, tapResult,
   type MatchRow, type OpTarget, type PendingOp, type RowFilter, type RowScope, type Selection, type Tap,
 } from "../lib/matching";
 import type { BoardGroup, HuntDetail } from "../types";
@@ -38,7 +38,7 @@ function describeOp(op: PendingOp): string {
     case "place": return "place the answer";
     case "clearAnswer": return "unassign the answer";
     case "feedsNothing": return op.on ? "mark as feeding nothing" : "clear feeding nothing";
-    case "retag": return "update the puzzle's meta";
+    case "retag": return op.plain ? "update the puzzle's group" : "update the puzzle's meta";
   }
 }
 
@@ -146,7 +146,9 @@ function MatchingPanelInner({ detail, uid, layout }: {
   const serverPuzzles = useMemo(() => panelPuzzles(board), [board]);
   const display = useMemo(() => applyPending(serverPuzzles, board, ops), [serverPuzzles, board, ops]);
   const metas = useMemo(() => listedMetas(board, display), [board, display]);
-  const totals = useMemo(() => huntTotals(board, display), [board, display]);
+  const groups = useMemo(() => plainGroups(board), [board]);
+  // The Unassigned number follows Show, so metas can be left out of it (user, 2026-12-27).
+  const totals = useMemo(() => huntTotals(board, display, scope), [board, display, scope]);
   const allRows = useMemo(() => allMatchRows(display, board), [display, board]);
   const { answers, unsolved } = useMemo(
     () => buildRows(display, { filter, find, sort, board, scope }),
@@ -157,9 +159,9 @@ function MatchingPanelInner({ detail, uid, layout }: {
   // Another user's change arrived and the selected row / filled meta is gone.
   useEffect(() => {
     const keys = new Set(allRows.map((r) => r.key));
-    const ids = new Set(metas.map((g) => g.tag_group_id));
+    const ids = new Set([...metas, ...groups].map((g) => g.tag_group_id));
     setSel((prev) => reconcileSelection(prev, keys, ids));
-  }, [allRows, metas]);
+  }, [allRows, metas, groups]);
 
   const apply = (tap: Tap): { sel: Selection; ops: PendingOp[] } => {
     const result = tapResult(sel, tap, display, board);
@@ -177,16 +179,19 @@ function MatchingPanelInner({ detail, uid, layout }: {
   }, [sel]);
 
   const selectedRow = sel.kind === "row" ? allRows.find((r) => r.key === sel.key) ?? null : null;
-  const fillMeta = sel.kind === "fill" ? metas.find((g) => g.tag_group_id === sel.groupId) ?? null : null;
+  const metaById = (id: number) => [...metas, ...groups].find((g) => g.tag_group_id === id) ?? null;
+  const isPlain = (g: BoardGroup) => groups.includes(g);
+  const fillMeta = sel.kind === "fill" ? metaById(sel.groupId) : null;
 
   const labelOf = (row: MatchRow) => row.answer ?? row.puzzleName;
 
-  function showUndo(row: MatchRow, newOps: PendingOp[], targetName: string, movedOnMeta: boolean) {
-    const after = applyPending(display, board, newOps);
-    const inverse = inverseOps(row, display, after, board);
+  function showUndo(row: MatchRow, newOps: PendingOp[], targetName: string, movedOnMeta: boolean,
+                    groupInverse?: PendingOp[] | null) {
+    const inverse = groupInverse !== undefined ? groupInverse
+      : inverseOps(row, display, applyPending(display, board, newOps), board);
     const puzzle = display.find((p) => p.id === row.puzzleId);
     const channelStays =
-      movedOnMeta && row.answerId !== null && row.state === "assigned" && !!puzzle &&
+      movedOnMeta && row.answerId !== null && row.metaIds.length > 0 && !!puzzle &&
       puzzle.solved && puzzle.answers.length >= puzzle.expected_answers;
     const id = `matching-undo-${Date.now()}-${Math.random()}`;
     let undone = false;
@@ -245,16 +250,23 @@ function MatchingPanelInner({ detail, uid, layout }: {
     run();
   }
 
-  const metaById = (id: number) => metas.find((g) => g.tag_group_id === id) ?? null;
+  /** Enqueue a tap that puts the row's whole puzzle in a plain group: no count to over-fill,
+   *  and every answer of the puzzle comes too, so the toast names the puzzle. */
+  function commitGroup(row: MatchRow, newOps: PendingOp[], g: BoardGroup) {
+    if (newOps.length === 0) return;
+    newOps.forEach((o) => queue.enqueue(o));
+    showUndo({ ...row, answer: null, answerId: null }, newOps, g.name, false,
+      inverseGroupOps(row, g.tag_group_id, g.group_code ?? "", board));
+  }
 
   /** A tap on a meta the row is already on: ask, then take it off (an answer is unplaced, an
    *  unsolved puzzle untagged; the puzzle leaves once none of its answers is there). */
   function askRemove(row: MatchRow, g: BoardGroup) {
     const newOps = removeOps(row, g.tag_group_id, g.group_code ?? "");
     if (newOps.length === 0) return;
-    const label = labelOf(row);
+    const label = isPlain(g) ? row.puzzleName : labelOf(row);
     setConfirm({
-      title: "Remove from meta?",
+      title: isPlain(g) ? "Remove from group?" : "Remove from meta?",
       message: `Remove ${label} from ${g.name}?`,
       confirmLabel: "Remove",
       confirmColor: "red",
@@ -275,7 +287,8 @@ function MatchingPanelInner({ detail, uid, layout }: {
       return;
     }
     const { ops: newOps, sel: next } = apply({ kind: "row", row });
-    if (sel.kind === "fill") commit(row, newOps, fillMeta, fillMeta?.name ?? "");
+    if (fillMeta && isPlain(fillMeta)) commitGroup(row, newOps, fillMeta);
+    else if (sel.kind === "fill") commit(row, newOps, fillMeta, fillMeta?.name ?? "");
     else if (phone && next.kind === "row") setSheetOpen(true);
   }
 
@@ -287,8 +300,11 @@ function MatchingPanelInner({ detail, uid, layout }: {
       askRemove(row, g);
       return;
     }
-    const { ops: newOps, sel: next } = apply({ kind: "meta", groupId: g.tag_group_id, groupCode: g.group_code ?? "" });
-    if (row) commit(row, newOps, g, g.name);
+    const { ops: newOps, sel: next } = apply({
+      kind: isPlain(g) ? "group" : "meta", groupId: g.tag_group_id, groupCode: g.group_code ?? "",
+    });
+    if (row && isPlain(g)) commitGroup(row, newOps, g);
+    else if (row) commit(row, newOps, g, g.name);
     setSheetOpen(false);
     if (phone && !row && next.kind === "fill") setTab("answers");
   }
@@ -317,7 +333,7 @@ function MatchingPanelInner({ detail, uid, layout }: {
   function alsoFeeds(row: MatchRow, g: BoardGroup) {
     const target: OpTarget = { kind: "meta", groupId: g.tag_group_id, groupCode: g.group_code ?? "" };
     const newOps = row.answerId !== null
-      ? opFor({ ...row, state: "unassigned" }, target, display) // always "add"
+      ? opFor({ ...row, metaIds: [] }, target, display) // always "add"
       : [{ kind: "retag", puzzleId: row.puzzleId, groupId: g.tag_group_id, groupCode: g.group_code ?? "", mode: "add" } as PendingOp];
     commit(row, newOps, g, g.name);
   }
@@ -344,8 +360,10 @@ function MatchingPanelInner({ detail, uid, layout }: {
 
   const renderRow = (r: MatchRow) => {
     const isSel = sel.kind === "row" && sel.key === r.key;
-    const where = showsWhere && r.metaIds.length > 0
-      ? r.metaIds.map((id) => board.find((g) => g.tag_group_id === id)?.name ?? "").filter(Boolean).join(", ")
+    // The metas it feeds, or failing those the plain groups it is in.
+    const whereIds = r.metaIds.length > 0 ? r.metaIds : r.groupIds;
+    const where = showsWhere && whereIds.length > 0
+      ? whereIds.map((id) => board.find((g) => g.tag_group_id === id)?.name ?? "").filter(Boolean).join(", ")
       : null;
     const unsolvedRow = r.answerId === null;
     return (
@@ -399,7 +417,7 @@ function MatchingPanelInner({ detail, uid, layout }: {
   const targeting = selectedRow !== null;
   const hint = selectedRow
     ? selectionHint(selectedRow, labelOf(selectedRow))
-    : fillMeta ? "" : "Tap an answer, then a meta";
+    : fillMeta ? "" : groups.length > 0 ? "Tap an answer, then a meta or group" : "Tap an answer, then a meta";
 
   const filterChips = (
     <Group gap={6}>
@@ -535,6 +553,39 @@ function MatchingPanelInner({ detail, uid, layout }: {
                 </Table.Tr>
               );
             })}
+            {groups.length > 0 && (
+              <Table.Tr>
+                <Table.Td><Text size="xs" c="dimmed">Groups with no meta</Text></Table.Td>
+                <Table.Td ta="right"><Text size="xs" c="dimmed">Puzzles</Text></Table.Td>
+                <Table.Td /><Table.Td />
+              </Table.Tr>
+            )}
+            {groups.map((g) => (
+              <Table.Tr
+                key={g.tag_group_id}
+                style={{ cursor: "pointer", background: rowBg(metaTone(g)) }}
+                onClick={() => tapMeta(g)}
+                {...rowActivate(() => tapMeta(g))}
+              >
+                <Table.Td style={{ whiteSpace: "normal", borderLeft: `5px solid ${DIVIDER}` }}>
+                  <Text size="sm">{g.name}</Text>
+                </Table.Td>
+                <Table.Td ta="right">
+                  <UnstyledButton
+                    title="Show these"
+                    onClick={(e) => {
+                      if (sel.kind !== "none") return;
+                      e.stopPropagation();
+                      setFilter({ kind: "meta", groupId: g.tag_group_id });
+                    }}
+                    style={{ textDecoration: "underline dotted" }}
+                  >
+                    {memberCount(g, display)}
+                  </UnstyledButton>
+                </Table.Td>
+                <Table.Td /><Table.Td />
+              </Table.Tr>
+            ))}
             <Table.Tr style={{ cursor: "pointer", background: targeting ? rowBg("target") : undefined }} onClick={() => tapSpecial({ kind: "feedsNothing" })}
                       {...rowActivate(() => tapSpecial({ kind: "feedsNothing" }))}>
               <Table.Td style={{ whiteSpace: "normal" }}><Text size="sm" fs="italic">Feeds nothing</Text></Table.Td>
@@ -553,7 +604,7 @@ function MatchingPanelInner({ detail, uid, layout }: {
               </Table.Td>
               <Table.Td /><Table.Td />
             </Table.Tr>
-            {selectedRow && selectedRow.state !== "unassigned" && (
+            {selectedRow && canUnassign(selectedRow) && (
               <Table.Tr style={{ cursor: "pointer", background: rowBg("target") }} onClick={() => tapSpecial({ kind: "unassign" })}
                         {...rowActivate(() => tapSpecial({ kind: "unassign" }))}>
                 <Table.Td colSpan={4}><Text size="sm" fs="italic">Back to unassigned</Text></Table.Td>
@@ -580,7 +631,7 @@ function MatchingPanelInner({ detail, uid, layout }: {
       {fillMeta && (
         <Group px="sm" py={6} bg={FILL_BANNER_BG} justify="space-between" style={{ borderBottom: `1px solid ${FILL_BANNER_BORDER}` }}>
           <Text size="sm">
-            Filling <Text span fw={700}>{fillMeta.name}</Text> — tap each answer that belongs to it
+            Filling <Text span fw={700}>{fillMeta.name}</Text> — tap each {isPlain(fillMeta) ? "puzzle" : "answer"} that belongs to it
           </Text>
           <Button size="compact-xs" variant="default" onClick={() => setSel(NONE)}>Done</Button>
         </Group>
@@ -618,10 +669,18 @@ function MatchingPanelInner({ detail, uid, layout }: {
                   </UnstyledButton>
                 );
               })}
+              {groups.map((g) => (
+                <UnstyledButton key={g.tag_group_id} onClick={() => tapMeta(g)} py={8} px="xs" style={{ borderBottom: `1px solid ${ROW_LINE}` }}>
+                  <Group justify="space-between" wrap="nowrap">
+                    <Text size="sm">{g.name}</Text>
+                    <Text size="xs" c="dimmed">group</Text>
+                  </Group>
+                </UnstyledButton>
+              ))}
               <UnstyledButton onClick={() => tapSpecial({ kind: "feedsNothing" })} py={8} px="xs">
                 <Text size="sm" fs="italic">Feeds nothing</Text>
               </UnstyledButton>
-              {selectedRow && selectedRow.state !== "unassigned" && (
+              {selectedRow && canUnassign(selectedRow) && (
                 <UnstyledButton onClick={() => tapSpecial({ kind: "unassign" })} py={8} px="xs">
                   <Text size="sm" fs="italic">Back to unassigned</Text>
                 </UnstyledButton>

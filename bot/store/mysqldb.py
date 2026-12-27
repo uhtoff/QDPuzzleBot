@@ -248,7 +248,7 @@ class MySQLHuntJsonDb(_MySQLBaseDb):
     # awaited Sheets calls, when a stale commit from the other tab's refresh (or
     # any command) is most likely to land on top (review 2026-11-29, M3).
     SPECIAL_ATTR = ['voice_channel_id', 'voice_per_puzzle', 'header_style', 'canvas_enabled',
-                    'shared_unassigned_sheet',
+                    'shared_unassigned_sheet', 'leaving_role_ids',
                     'matching_sheet_page_id', 'matching_metas_table_id',
                     'matching_feeders_table_id', 'evidence_sheet_page_id', 'evidence_table_id']
     def get_by_attr(self,**kwargs):
@@ -454,6 +454,19 @@ class MySQLHuntJsonDb(_MySQLBaseDb):
         Its own UPDATE (see above)."""
         self._exec("UPDATE `hunts` SET `shared_unassigned_sheet` = %s WHERE `id` = %s",
                    (1 if shared else 0, hunt_id))
+
+    def set_leaving_role_ids(self, hunt_id, role_ids):
+        """Remember the former team roles (comma-separated ids, None = none) still
+        to be shut out of the hunt's channels. Its own UPDATE (see above)."""
+        self._exec("UPDATE `hunts` SET `leaving_role_ids` = %s WHERE `id` = %s",
+                   (role_ids, hunt_id))
+
+    def clear_leaving_role_ids(self, hunt_id, role_id, role_ids):
+        """Forget them once the change to *role_id* reached every channel, unless
+        another change has been saved since."""
+        self._exec("UPDATE `hunts` SET `leaving_role_ids` = NULL "
+                   "WHERE `id` = %s AND `role_id` = %s AND `leaving_role_ids` = %s",
+                   (hunt_id, role_id, role_ids))
 
     def set_header_style(self, hunt_id, style):
         """Set the hunt's puzzle-sheet header style. Its own UPDATE (see above)."""
@@ -1934,12 +1947,13 @@ class MySQLSheetMoveDb(_MySQLBaseDb):
         cancelled first, so a puzzle never has two; *replace* False keeps it (a
         puzzle moved twice inside the hour has two stubs). *from_kind* is the
         sheet_files kind of the spreadsheet named. A stub names the original
-        tabs still to remove from its spreadsheet (*old_pages*) and when to
+        tabs still to remove from its spreadsheet (*old_pages*: ids, or
+        sheet_moves.page_entries with their fingerprints) and when to
         try (*clear_at*). Returns the new row's id."""
         due_at = self._utc(due_at)
         if replace:
             self.cancel_pending(puzzle_id, kind, due_at)
-        pages = [str(p) for p in old_pages or []]
+        pages = [p if isinstance(p, dict) else str(p) for p in old_pages or []]
         move_id, _ = self._run(
             "INSERT INTO sheet_moves (hunt_id, puzzle_id, kind, from_sheet_id, from_page_id, "
             "from_kind, old_pages, due_at, clear_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
@@ -2020,6 +2034,12 @@ class MySQLSheetMoveDb(_MySQLBaseDb):
         """Save a stub's tab id, known only once the tab has been written."""
         self._run("UPDATE sheet_moves SET from_page_id = %s WHERE id = %s",
                   (str(page_id or ""), move_id))
+
+    def set_old_pages(self, move_id, entries) -> None:
+        """Save the tabs a stub still has to remove again, with new
+        fingerprints (sheet_moves.page_entries)."""
+        self._run("UPDATE sheet_moves SET old_pages = %s WHERE id = %s",
+                  (json.dumps(entries), move_id))
 
     def cancel_pending(self, puzzle_id, kind, at) -> int:
         """Cancel *puzzle_id*'s pending moves of *kind*. Returns how many."""

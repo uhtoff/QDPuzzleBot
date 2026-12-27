@@ -599,16 +599,22 @@ async def find_moved_sheet(spreadsheet_id, gid):
     return {**found, "moved_to": now.url}
 
 
-def _eligible_group_ids(puz, group_info=None):
-    """Group ids the puzzle dict can place an answer on
-    (`bot.core.placements.eligible_group_ids`). A group's target comes from the
-    round entry, else `group_info` when given."""
+def _memberships(puz, group_info=None):
+    """The puzzle dict's groups as (id, edges, target puzzle id), the shape the
+    `bot.core.placements` rules take. A group's target comes from the round
+    entry, else `group_info` when given."""
     info = group_info or {}
-    return set(pl.eligible_group_ids(
+    return [
         (r["id"], r["edges"],
          r.get("target_puzzle_id") or info.get(r["id"], {}).get("target_puzzle_id") or 0)
         for r in puz["rounds"]
-    ))
+    ]
+
+
+def _eligible_group_ids(puz, group_info=None):
+    """Group ids the puzzle dict can place an answer on
+    (`bot.core.placements.eligible_group_ids`)."""
+    return set(pl.eligible_group_ids(_memberships(puz, group_info)))
 
 
 def _is_unassigned_payload(puz, group_info):
@@ -620,6 +626,7 @@ def _is_unassigned_payload(puz, group_info):
         expected_answers=puz.get("expected_answers", 1),
         feeds_nothing=puz.get("feeds_nothing", False),
         eligible=_eligible_group_ids(puz, group_info),
+        in_plain_group=bool(pl.plain_group_ids(_memberships(puz, group_info))),
     )
 
 
@@ -1209,8 +1216,9 @@ def build_board(puzzles, rollups_by_tag_group=None, all_groups=None):
                     grp["num_solved_feeders"] += 1
         # Unassigned Feeders bucket: a non-meta puzzle with an answer that is
         # neither placed on a feeds-target meta nor marked no-meta (see
-        # _is_unassigned_payload). It still appears under any group it informs or
-        # is a grab-bag ('none') member of, but also surfaces here.
+        # _is_unassigned_payload). It still appears under any group it informs, or
+        # with a target that it is a grab-bag ('none') member of, but also surfaces
+        # here. A puzzle in a plain group (no target) does not (user, 2026-12-27).
         # Target puzzles are excluded from these two card groups only: one is
         # unassigned by the same rule as any puzzle (the Matching panel and sheet
         # list it), but it keeps the single card under its own group (user,

@@ -19,6 +19,12 @@ def eligible_group_ids(memberships: Iterable[tuple[int, Collection[str], int]]) 
     return [gid for gid, edges, target in memberships if "feeds" in edges and target > 0]
 
 
+def plain_group_ids(memberships: Iterable[tuple[int, Collection[str], int]]) -> list[int]:
+    """The plain groups (no target puzzle) among the same memberships. Being in one
+    is enough not to be unassigned (user, 2026-12-27), whatever the edge."""
+    return [gid for gid, _edges, target in memberships if target <= 0]
+
+
 def eligible_targets(puzzle: PuzzleData, target_of: Callable[[int], int]) -> list[int]:
     """Feeds-edge group ids with a target puzzle, in puzzle.tags order."""
     return eligible_group_ids(
@@ -43,6 +49,7 @@ def answer_state(answer: AnswerData, eligible: Collection[int]) -> AnswerState:
 def is_unassigned(
     *, excluded: bool, answers: Sequence[tuple[Collection[int], bool]],
     expected_answers: int, feeds_nothing: bool, eligible: Collection[int],
+    in_plain_group: bool = False,
 ) -> bool:
     """THE "unassigned" rule (the Unassigned Feeders bucket and count), on plain
     values. *excluded*: never unassigned -- a child puzzle (its answers belong to
@@ -51,8 +58,10 @@ def is_unassigned(
     (stored placements, feeds_nothing) per answer. No answers yet: unassigned unless
     it expects none, is flagged feeds-nothing, or has an eligible group to feed.
     Otherwise: any answer neither placed on an eligible group nor excluded.
+    *in_plain_group*: a puzzle in a group with no target (`plain_group_ids`) is
+    never unassigned (user, 2026-12-27).
     bot/web/data.py applies it to the board payload."""
-    if excluded:
+    if excluded or in_plain_group:
         return False
     if not answers:
         if expected_answers == 0:
@@ -64,13 +73,15 @@ def is_unassigned(
     )
 
 
-def is_unassigned_puzzle(puzzle: PuzzleData, eligible: Collection[int]) -> bool:
+def is_unassigned_puzzle(puzzle: PuzzleData, eligible: Collection[int],
+                         in_plain_group: bool = False) -> bool:
     return is_unassigned(
         excluded=bool(puzzle.mini_of),
         answers=[(a.placements, a.feeds_nothing) for a in puzzle.answers or []],
         expected_answers=puzzle.expected_answers,
         feeds_nothing=puzzle.feeds_nothing,
         eligible=eligible,
+        in_plain_group=in_plain_group,
     )
 
 
@@ -98,6 +109,24 @@ def auto_place(puzzle: PuzzleData, answer: AnswerData, eligible: Sequence[int]) 
 def is_multi_answer(puzzle: PuzzleData) -> bool:
     """Two or more answers, given or expected (the roll-up's "k of n" total)."""
     return max(len(puzzle.answers or []), puzzle.expected_answers or 0) >= 2
+
+
+def every_answer_has_a_meta(puzzle: PuzzleData, eligible: Collection[int]) -> bool:
+    """Whether every answer *puzzle* is expected to give has a meta to go to
+    (user, 2026-12-27). An answer already in must be placed on one, or be marked
+    "feeds nothing". An answer still to come has no placement to read, so it
+    needs a meta of its own: one the puzzle feeds that holds none of its answers.
+    Three answers expected and one meta fed: False, the others could go anywhere.
+    A child puzzle's answers all go to its parent: always True.
+    *eligible*: the puzzle's eligible groups (see effective_placements)."""
+    if puzzle.mini_of:
+        return True
+    answers = puzzle.answers or []
+    if any(answer_state(a, eligible) == "unassigned" for a in answers):
+        return False
+    used = {gid for a in answers for gid in effective_placements(a, eligible)}
+    to_come = max((puzzle.expected_answers or 1) - len(answers), 0)
+    return to_come <= len(set(eligible) - used)
 
 
 def place_on_join(puzzle: PuzzleData, gid: int, eligible: Collection[int]) -> bool:

@@ -330,3 +330,16 @@ def test_a_deleted_puzzles_stub_is_due_at_once_but_not_a_retired_files(puzzles):
                 if r["id"] in (own, retired)] == [own]
     finally:
         _exec("DELETE FROM sheet_moves WHERE id IN (%s, %s)", (own, retired))
+
+
+def test_fingerprints_are_kept_with_the_old_tabs_and_can_be_saved_again(puzzles):
+    from bot.core import sheet_moves
+    hunt_id, pid, _ = puzzles
+    move = SheetMovesDb.schedule(hunt_id, pid, "stub", "OLD", "", T0 + HOUR, replace=False,
+                                 from_kind="hunt", clear_at=T0,
+                                 old_pages=sheet_moves.page_entries({"11": "a", "12": "b"}))
+    row = SheetMovesDb.get(move)
+    assert sheet_moves.old_pages(row) == ["11", "12"]
+    assert sheet_moves.old_prints(row) == {"11": "a", "12": "b"}
+    SheetMovesDb.set_old_pages(move, sheet_moves.page_entries({"11": "a", "12": "c"}))
+    assert sheet_moves.old_prints(SheetMovesDb.get(move)) == {"11": "a", "12": "c"}

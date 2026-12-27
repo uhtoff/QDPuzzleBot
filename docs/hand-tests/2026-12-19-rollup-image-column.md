@@ -1,6 +1,6 @@
 # Hand-test: roll-up Image column (evidence jigsaw)
 
-**Status: not yet run.** This script was written from the spec and the code, and the
+**Status: run on test and passed, 2026-12-20 (user).** This script was written from the spec and the code, and the
 setup has never been executed. If a step misbehaves, suspect the script first.
 
 Spec: `docs/superpowers/specs/2026-12-19-evidence-jigsaw-design.md`, section 4

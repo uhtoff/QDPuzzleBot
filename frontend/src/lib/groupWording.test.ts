@@ -45,9 +45,9 @@ describe("dashboard group wording never says round", () => {
       ["Metapuzzle", "Group", "Capstone", "Runaround", "Round (Metapuzzle, meta named \"X - meta\")"]);
   });
 
-  // Guard (user, 2026-12-03): the dialog starts on a plain Group, the safe way
-  // to file a round whose shape is not known yet (the user guide says so).
-  it("the New group dialog starts on Group", () => {
-    expect(DEFAULT_CREATE_TYPE).toBe("Group");
+  // Guard (user, 2026-12-26): the dialog starts on Metapuzzle (the user guide
+  // says so).
+  it("the New group dialog starts on Metapuzzle", () => {
+    expect(DEFAULT_CREATE_TYPE).toBe("Metapuzzle");
   });
 });

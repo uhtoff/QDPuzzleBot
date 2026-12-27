@@ -368,25 +368,36 @@ async def test_resolve_gating_role_no_actor_raises():
         await svc._resolve_gating_role(MagicMock(), "Team A", None, False)
 
 
-@pytest.mark.asyncio
-async def test_apply_gating_overwrites_edits_main_and_round_categories():
+def _gating_category(cid, name, fails=False):
+    c = MagicMock()
+    c.id, c.name, c.channels, c.overwrites = cid, name, [], {}
+    c.edit = AsyncMock(side_effect=discord.HTTPException(MagicMock(), "nope") if fails else None)
+    return c
+
+
+async def _apply_gating(cats, groups):
+    """Run the real category walk: main category 111 plus each group's."""
     svc = _create_service()
     guild = MagicMock()
     guild.default_role = MagicMock(); guild.me = MagicMock()
-    main = MagicMock(name="main"); main.edit = AsyncMock()
-    round_cat = MagicMock(name="round"); round_cat.edit = AsyncMock()
-    guild.get_channel = MagicMock(return_value=main)
+    guild.categories = cats
     hunt = MagicMock(); hunt.category_id = 111; hunt.id = 5; hunt.name = "H"
     role = MagicMock()
-    ov = svc._gating_overwrites(guild, role)
-
     with patch("bot.core.puzzle_service.SOLVE_CATEGORY", False), \
-         patch("bot.core.puzzle_service.TagGroupJsonDb") as tg, \
-         patch("bot.core.puzzle_service.category_layout") as cl:
-        tg.get_all.return_value = [MagicMock()]
-        cl.primary_category.return_value = round_cat
-        failed = await svc._apply_gating_overwrites(guild, hunt, ov)
+         patch("bot.core.puzzle_service.HuntCategoryDb") as hc, \
+         patch("bot.core.puzzle_service.TagGroupCategoryDb") as gc, \
+         patch("bot.core.puzzle_service.TagGroupJsonDb") as tg:
+        hc.get_for_group.return_value = []
+        gc.get_for_group.return_value = []
+        tg.get_all.return_value = groups
+        failed = await svc._apply_gating_overwrites(guild, hunt, role)
+    return failed, svc._gating_overwrites(guild, role)
 
+
+@pytest.mark.asyncio
+async def test_apply_gating_overwrites_edits_main_and_round_categories():
+    main, round_cat = _gating_category(111, "H"), _gating_category(222, "Round")
+    failed, ov = await _apply_gating([main, round_cat], [MagicMock(category_id=222)])
     assert failed == []
     main.edit.assert_awaited_once_with(overwrites=ov)
     round_cat.edit.assert_awaited_once_with(overwrites=ov)
@@ -394,20 +405,7 @@ async def test_apply_gating_overwrites_edits_main_and_round_categories():
 
 @pytest.mark.asyncio
 async def test_apply_gating_overwrites_collects_failures():
-    svc = _create_service()
-    guild = MagicMock()
-    guild.default_role = MagicMock(); guild.me = MagicMock()
-    main = MagicMock(name="main"); main.id = 111; main.name = "H"
-    main.edit = AsyncMock(side_effect=discord.HTTPException(MagicMock(), "nope"))
-    guild.get_channel = MagicMock(return_value=main)
-    hunt = MagicMock(); hunt.category_id = 111; hunt.id = 5; hunt.name = "H"
-    ov = svc._gating_overwrites(guild, MagicMock())
-
-    with patch("bot.core.puzzle_service.SOLVE_CATEGORY", False), \
-         patch("bot.core.puzzle_service.TagGroupJsonDb") as tg:
-        tg.get_all.return_value = []
-        failed = await svc._apply_gating_overwrites(guild, hunt, ov)
-
+    failed, _ = await _apply_gating([_gating_category(111, "H", fails=True)], [])
     assert failed == ["H"]
 
 
@@ -420,13 +418,17 @@ async def test_set_hunt_role_gates_open_hunt():
     role = MagicMock(); role.id = 777; role.members = []
     guild.create_role = AsyncMock(return_value=role)
     main = MagicMock(); main.edit = AsyncMock()
+    main.id, main.name, main.channels, main.overwrites = 111, "H", [], {}
+    guild.categories = [main]
     guild.get_channel = MagicMock(return_value=main)
     requester = _member_with_add(role)
     hunt = MagicMock(); hunt.role_id = 0; hunt.category_id = 111; hunt.id = 5; hunt.name = "H"
 
     with patch("bot.core.puzzle_service.HuntJsonDb") as hdb, \
          patch("bot.core.puzzle_service.SOLVE_CATEGORY", False), \
+         patch("bot.core.puzzle_service.HuntCategoryDb") as hc, \
          patch("bot.core.puzzle_service.TagGroupJsonDb") as tg:
+        hc.get_for_group.return_value = []
         tg.get_all.return_value = []
         failed = await svc.set_hunt_role(
             guild, hunt, role_name="Team A", requester=requester,
@@ -456,7 +458,7 @@ async def test_set_hunt_role_existing_role_needs_confirm():
     guild = MagicMock()
     existing = MagicMock(); existing.name = "Team A"; existing.members = [MagicMock()]
     guild.roles = [existing]
-    hunt = MagicMock(); hunt.role_id = 0
+    hunt = MagicMock(); hunt.role_id = 0; hunt.roster_role_id = 0
     with pytest.raises(RuntimeError, match="existing_role_confirm"):
         await svc.set_hunt_role(
             guild, hunt, role_name="Team A", requester=MagicMock(),
@@ -573,7 +575,7 @@ async def test_create_hunt_tabs_mode_makes_exactly_todays_calls():
 
 
 @pytest.mark.asyncio
-async def test_create_hunt_defaults_to_files_mode():
+async def test_create_hunt_defaults_to_groups_mode():
     svc, guild = _create_service(), _create_guild()
     gsheet = _file_cog()
     with patch("bot.core.puzzle_service.HuntJsonDb") as hdb, \
@@ -581,7 +583,7 @@ async def test_create_hunt_defaults_to_files_mode():
         hdb.check_duplicates.return_value = False
         await svc.create_hunt(guild, name="H", url="https://h/", start_timestamp=0)
     hunt = _committed_hunt(hdb.commit)
-    assert hunt.sheet_mode == "files"
+    assert hunt.sheet_mode == "groups"
     assert hunt.drive_folder_id != ""
     gsheet.create_hunt_spreadsheet.assert_not_called()
 

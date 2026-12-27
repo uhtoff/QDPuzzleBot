@@ -17,7 +17,7 @@ export function answerState(a: Pick<PuzzleAnswer, "placements" | "feeds_nothing"
  *  other columns. */
 export function chipsFor(
   p: { answers: PuzzleAnswer[]; expected_answers?: number; rounds?: { id: number; is_target_of: boolean }[] },
-  g: { tag_group_id: number; bucket?: BoardBucket },
+  g: Parameters<typeof isPlainGroup>[0],
 ): PuzzleAnswer[] {
   if (p.answers.length < 2 && (p.expected_answers ?? 1) < 2) return [];
   // A meta's card in its own group shows all its answers wherever they are placed: a meta
@@ -66,12 +66,22 @@ export function isRealGroup(g: { tag_group_id: number; bucket?: BoardBucket }): 
   return g.tag_group_id > 0;
 }
 
+/** A real group with no target puzzle: being in one is enough not to be unassigned (user,
+ *  2026-12-27). The board sends 0 for "no target". */
+export function isPlainGroup(
+  g: { tag_group_id: number; bucket?: BoardBucket; target_puzzle_id?: number | null },
+): boolean {
+  return isRealGroup(g) && g.target_puzzle_id != null && g.target_puzzle_id <= 0;
+}
+
 /** Whether an answer "belongs" in this board group: placed on it, (in the
- *  Unassigned bucket) unassigned, or (in Feeds Nothing) excluded. */
+ *  Unassigned bucket) unassigned, (in Feeds Nothing) excluded, or (in a plain
+ *  group, whose puzzles are not in Unassigned) placed nowhere. */
 export function answerIsHome(
   a: Pick<PuzzleAnswer, "placements" | "feeds_nothing">,
-  g: { tag_group_id: number; bucket?: BoardBucket },
+  g: Parameters<typeof isPlainGroup>[0],
 ): boolean {
+  if (isPlainGroup(g)) return answerState(a) === "unassigned";
   if (g.bucket === "feeds_nothing" || g.tag_group_id === -1) return answerState(a) === "excluded";
   if (g.bucket === "unassigned" || g.tag_group_id === 0) return answerState(a) === "unassigned";
   return a.placements.includes(g.tag_group_id);
@@ -80,7 +90,7 @@ export function answerIsHome(
 /** Ids of the answers to grey out when a multi-answer puzzle is listed in `g`. */
 export function greyedAnswerIds(
   answers: Pick<PuzzleAnswer, "id" | "placements" | "feeds_nothing">[],
-  g: { tag_group_id: number; bucket?: BoardBucket },
+  g: Parameters<typeof isPlainGroup>[0],
 ): Set<number> {
   if (answers.length < 2) return new Set();
   return new Set(answers.filter((a) => !answerIsHome(a, g)).map((a) => a.id));

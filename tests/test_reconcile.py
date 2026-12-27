@@ -1920,6 +1920,7 @@ def _run_engine(part, *, apply):
     with patch.object(ps.PuzzleJsonDb, "get_all_from_hunt", return_value=[nofile, hall]), \
          patch.object(ps.PuzzleJsonDb, "commit"), \
          patch.object(ps.TagGroupJsonDb, "get_all", return_value=[]), \
+         patch.object(ps.TagGroupJsonDb, "groups_of_file", return_value=[]), \
          patch.object(ps.SheetsJsonDb, "get_by_hunt", return_value=[]), \
          patch.object(ps, "SheetMovesDb") as moves, \
          patch.object(ps, "SheetFilesDb") as files, \

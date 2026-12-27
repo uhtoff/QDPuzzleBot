@@ -32,8 +32,10 @@ Use these terms; this is the agreed model. (The `tag_group` *table* is not the s
   (`tag_group.target_puzzle_id`).
   A **TagGroup is solved when its target puzzle is solved** — that derived status is the
   only thing that happens automatically; the target itself is an ordinary puzzle a human
-  solves like any other. A TagGroup with **no target** is a view / holding-pen; its
-  members are *unassigned* (they contribute to nothing).
+  solves like any other. A TagGroup with **no target** (a *plain group*) is a view /
+  holding-pen: its members contribute to nothing, but being in one is enough not to be
+  *unassigned* anywhere (board bucket, Matching panel, Meta Matching sheet; user,
+  2026-12-27; `placements.plain_group_ids`, `isPlainGroup`).
 - **Two edge types** — how a member contributes to its TagGroup's target (carried on
   `tags.edge_type`):
   - **`feeds`** — the member contributes *its own answer*; available only once that
@@ -157,6 +159,7 @@ test_given_placements_store.py           test_google_link_store.py
 test_header_style_store.py               test_hunt_category_cascade.py
 test_hunt_guild_scoping.py               test_hunt_tab_ids_store.py
 test_is_target_derivation.py             test_media_caption_live_db.py
+test_leaving_roles_live_db.py
 test_media_gc.py                         test_message_delete_cascade.py
 test_mini_of_hydration_live_db.py        test_minis_follow_parent_live_db.py
 test_missing_row_update_logs.py          test_multi_team_category_live_db.py
@@ -331,7 +334,9 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
 - **Moving a tab** (sheet engine stage 3, migrations 088 and 089). `PuzzleService.move_block(hunt, puzzle, to_kind,
   to_sheet_id)` moves a puzzle's tab with its block (extras, subpuzzles' tabs, and every other tab when leaving
   a file of its own) to the hunt's spreadsheet, a file of its own, or (stage 4) a group's file. The order is the
-  point: copy every tab (`PuzzlesGsheet.copy_tab`), save the new ids, record, then stub and delete the originals;
+  point: copy every tab (`PuzzlesGsheet.copy_tab`), save the `stub` row (if that fails the move
+  is refused), save the new ids, record, then stub and delete the originals. An original typed in since the copy
+  began is copied across again as "<tab> (edited during move)" before it goes (user, 2026-12-27);
   a copy or a save that fails removes the copies and changes nothing. **Clearing the old place is a job the
   worker finishes** (user, 2026-12-24): the `stub` row lists the original tabs still to remove (`old_pages`,
   with `clear_at` for when to try), `_clear_old_place` is the one routine that writes the stub and deletes
@@ -740,3 +745,10 @@ Only create a fresh worktree for genuinely parallel work. Full setup gotchas and
 from-scratch steps are in **`docs/WORKTREES.md`** (branch from local `main` not stale
 `origin`; per-worktree pipenv venv; copy the gitignored `config.json` + `google_secrets.json`;
 run tests with `pipenv run python -m pytest`).
+
+## Team-role gating writes every channel
+
+A category edit is not enough to gate a hunt: a role change updated the categories and left `#general`
+visible to the whole server (test server, 2026-12-27). `_apply_gating_overwrites` writes each channel
+itself, over `_hunt_categories` (overflow and voice included). Keep any new gating path on that seam.
+Mock tests cannot show what Discord does, so a change here needs a look at a channel's permissions on test.

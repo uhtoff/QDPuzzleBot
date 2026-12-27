@@ -67,6 +67,7 @@ def web():
     cog.service = MagicMock()
     cog.service.update_hunt_settings = AsyncMock()
     cog.service.set_hunt_role = AsyncMock(return_value=[])
+    cog.service.regate_hunt = AsyncMock(return_value=[])
     cog.service.reconcile = AsyncMock(return_value=SimpleNamespace(
         actions=[], orphan_channels=[], orphan_tabs=[], stray_files=[], failures=[]))
     cog.service.delete_orphans = AsyncMock(return_value=(0, []))
@@ -161,6 +162,9 @@ GATED = [
     _spec("set_hunt_role", "admin", "POST", "/api/hunts/U1/role",
           {"role_name": "Team Alpha"},
           lambda w: [w.cog.service.set_hunt_role]),
+    _spec("change_hunt_role", "admin", "POST", "/api/hunts/U1/role",
+          {"role_id": "2000"},
+          lambda w: [w.cog.service.regate_hunt]),
     _spec("post_hunt_archive", "admin", "POST", "/api/hunts/U1/archive",
           {"archived": True},
           lambda w: [w.hdb.commit]),

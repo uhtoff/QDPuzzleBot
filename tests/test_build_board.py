@@ -510,6 +510,18 @@ def test_build_board_unassigned_answer_level():
                               completed, untagged, only_informs, meta])
     assert got == {1, 6, 7}
 
+    # A plain group (no target) takes a puzzle out of the bucket (user, 2026-12-27);
+    # being pooled in a group that has a target does not.
+    plain = make_round_ref(id=9, name="Round 3", edges=("none",), target_puzzle_id=0)
+    pooled = make_round_ref(id=5, name="R5", edges=("none",), target_puzzle_id=90)
+    in_plain = pz(10, [_bb_ans(10)], rounds=(plain,))
+    part_placed = pz(11, [_bb_ans(11, [5]), _bb_ans(12)], rounds=(feeds5, plain))
+    in_pool = pz(12, [_bb_ans(13)], rounds=(pooled,))
+    board = build_board([in_plain, part_placed, in_pool, untagged])
+    buckets = {g["name"]: {p["id"] for p in g["puzzles"]} for g in board}
+    assert buckets["Unassigned Feeders"] == {12, 6}
+    assert buckets["Round 3"] == {10, 11}
+
 
 class TestBuildBoardFeedsNothingBucket:
     def test_flagged_puzzle_lands_in_feeds_nothing_bucket_not_unassigned(self):

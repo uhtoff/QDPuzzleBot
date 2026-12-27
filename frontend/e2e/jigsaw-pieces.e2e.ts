@@ -192,6 +192,44 @@ test("a corner resizes and the rotate handle turns; Escape lets go of the piece,
   await expectOpen(page, editor(page), page.getByRole("button", { name: "Add pieces" }));
 });
 
+test("the Lock bar keeps clear of the rotate handle, below an upside-down piece and above one low in the view", async ({ page, api }) => {
+  seed(api);
+  await openEditor(page);
+  const [a, b] = await addBoth(page, api);
+  await page.getByRole("button", { name: "Move", exact: true }).click();
+  const dot = editor(page).locator("[data-handle=rotate]");
+  const lock = editor(page).getByRole("button", { name: "Lock", exact: true });
+  /** Whether the bar's row reaches the rotate handle. The bar is centred on the piece, so the
+   *  row is enough: the handle is always within its width here. */
+  const covered = async () => {
+    const r = (await dot.boundingBox())!, l = (await lock.boundingBox())!;
+    return r.y < l.y + l.height + 5 && r.y + r.height > l.y - 5;
+  };
+  // Upside down, as the user had it: the handle points down, at the bar.
+  await api.changeMarkFromOutside(BOARD, b.id, (m) => { m.shape.rot = 178; });
+  await expect(pieceEl(page, b.id)).toHaveAttribute("style", /rotate\(178deg\)/);
+  const c = await centreOf(pieceEl(page, b.id));
+  await page.mouse.click(c.x, c.y);
+  await expect(lock).toBeVisible();
+  expect((await dot.boundingBox())!.y).toBeGreaterThan(c.y);
+  expect(await covered()).toBe(false);
+  // And it still turns the piece: from below the centre to its right, a quarter turn back.
+  const h = await centreOf(dot);
+  await drag(page, h, c.x + (h.y - c.y) - h.x, c.y - h.y);
+  await expect.poll(() => api.marksOn(BOARD).find((m) => m.id === b.id)!.shape.rot).toBeCloseTo(90, 0);
+
+  // Upright and panned to the bottom of the view: the bar goes above, where the handle is.
+  const frame = pieceEl(page, a.id).locator('xpath=ancestor::div[contains(@style,"touch-action")]').first();
+  const f = (await frame.boundingBox())!, p = (await pieceEl(page, a.id).boundingBox())!;
+  await page.keyboard.down("Control");
+  await drag(page, await centreOf(pieceEl(page, a.id)), 0, f.y + f.height - 20 - (p.y + p.height));
+  await page.keyboard.up("Control");
+  const low = await centreOf(pieceEl(page, a.id));
+  await page.mouse.click(low.x, low.y);
+  await expect.poll(async () => (await lock.boundingBox())!.y).toBeLessThan(low.y - p.height / 2);
+  expect(await covered()).toBe(false);
+});
+
 test("the cursor is grab again on release, while the save is still in flight and the piece stays put", async ({ page, api }) => {
   seed(api);
   await openEditor(page);

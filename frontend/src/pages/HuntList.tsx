@@ -36,7 +36,7 @@ import { huntCardWhen } from "../lib/huntClock";
 import "../components/PuzzleTable.css";
 import { UTC_OFFSET_OPTIONS, browserOffsetMinutes, localToTs } from "../util";
 import { SheetModeSelect } from "../components/SheetModeSelect";
-import { canHaveSolvedSheet, type SheetMode } from "../lib/sheetMode";
+import { canHaveSolvedSheet, DEFAULT_SHEET_MODE, type SheetMode } from "../lib/sheetMode";
 
 // A card answers "which hunt, how far along, and when". The server's name is the heading
 // of the section the card sits in, so it is not repeated here, and nor is "Archived" under
@@ -158,7 +158,7 @@ function NewHuntModal({ opened, onClose }: { opened: boolean; onClose: () => voi
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [createSolvedSheet, setCreateSolvedSheet] = useState(false);
-  const [sheetMode, setSheetMode] = useState<SheetMode>("files");
+  const [sheetMode, setSheetMode] = useState<SheetMode>(DEFAULT_SHEET_MODE);
   const [voicePerPuzzle, setVoicePerPuzzle] = useState(false);
   // A groups hunt only: ungrouped puzzles share the Reference spreadsheet (the default).
   const [sharedUnassigned, setSharedUnassigned] = useState(true);
@@ -238,7 +238,7 @@ function NewHuntModal({ opened, onClose }: { opened: boolean; onClose: () => voi
     if (teamName.trim()) payload.team_name = teamName.trim();
     if (username.trim()) payload.username = username.trim();
     if (password.trim()) payload.password = password.trim();
-    // Sent either way: the server defaults to files, so any other mode must say so.
+    // Sent either way: the server has its own default, so any other mode must say so.
     // Only a tabs hunt has a solved spreadsheet, so the two are never sent together otherwise.
     payload.sheet_mode = sheetMode;
     if (canHaveSolvedSheet(sheetMode) && createSolvedSheet) payload.create_solved_sheet = true;

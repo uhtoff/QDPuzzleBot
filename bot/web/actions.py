@@ -37,7 +37,7 @@ from bot.core import multi_team, role_gate, setup_emoji, template_link, usage, v
 from bot.core.constants import HEADER_STYLES
 from bot.core.team_name import TeamNameTooLong, clean_team_name
 from bot.core.refusals import MINI_REFUSALS, below_minis_message, evidence_target_refusal
-from bot.core.sheet_location import (SHEET_MODES, additional_sheet_location,
+from bot.core.sheet_location import (DEFAULT_SHEET_MODE, SHEET_MODES, additional_sheet_location,
                                      hunt_sheet_location, mode_uses_folder, spreadsheet_link)
 from bot.store import GuildSettingsDb, HuntJsonDb, HuntInviteDb, HuntAccessLogDb, MultiTeamDb
 from bot.web import team_access
@@ -1918,8 +1918,9 @@ async def set_hunt_role(uid):
         return perm
 
     body = await request.get_json(silent=True) or {}
+    role_id = str(body.get("role_id") or "")
     role_name = (body.get("role_name") or "").strip()
-    if not role_name:
+    if not role_name and not role_id:
         return jsonify({"error": "missing_role_name"}), 400
     confirm_existing = bool(body.get("confirm_existing_role"))
 
@@ -1943,6 +1944,17 @@ async def set_hunt_role(uid):
         except discord.HTTPException:
             requester = None
 
+    if role_id:
+        # Picked from the list: an existing role, gated hunt or not.
+        if requester is None:
+            return jsonify({"error": "not_a_member"}), 403
+        failed, refused = await regate_from_body(cog, guild, hunt_obj, role_id, requester)
+        if refused is not None:
+            return refused
+        _notify_board(uid, ctx["guild_snowflake"])
+        await _audit("set_hunt_role", hunt_uid=uid, detail=f"role_id={role_id}")
+        return jsonify({"ok": True, "failed_categories": failed})
+
     try:
         failed = await cog.service.set_hunt_role(
             guild, hunt_obj, role_name=role_name,
@@ -1952,6 +1964,8 @@ async def set_hunt_role(uid):
         s = str(exc)
         if "already_gated" in s:
             return jsonify({"error": "already_gated"}), 409
+        if s == "role_is_admin":
+            return jsonify({"error": "role_is_admin"}), 422
         if "existing_role_confirm" in s:
             return jsonify({
                 "needs_confirm": "existing_role",
@@ -1966,6 +1980,47 @@ async def set_hunt_role(uid):
 
     await _audit("set_hunt_role", hunt_uid=uid, detail=role_name)
     return jsonify({"ok": True, "failed_categories": failed})
+
+
+def role_choices(cog, guild, hunt_obj) -> list[dict]:
+    """The team-role picker's rows. ``members`` counts people, not bots."""
+    return [{"id": str(r.id), "name": r.name,
+             "members": sum(1 for m in r.members if not m.bot)}
+            for r in cog.service.gating_role_choices(guild, hunt_obj)]
+
+
+async def regate_from_body(cog, guild, hunt_obj, role_id: str, actor):
+    """(failed category names, None), or (None, refusal response)."""
+    if not role_id.isdigit():
+        return None, (jsonify({"error": "role_not_found"}), 404)
+    try:
+        return await cog.service.regate_hunt(guild, hunt_obj, role_id=int(role_id),
+                                             actor=actor), None
+    except RuntimeError as exc:
+        codes = {"hunt_archived": 403, "role_not_found": 404, "role_not_allowed": 422,
+                 "role_is_admin": 422, "role_empty": 422}
+        if str(exc) not in codes:
+            raise
+        return None, (jsonify({"error": str(exc)}), codes[str(exc)])
+    except (discord.RateLimited, discord.HTTPException) as exc:
+        return None, _discord_error_response(exc)
+
+
+@actions_bp.route("/hunts/<uid>/roles")
+@login_required
+async def get_hunt_roles(uid):
+    """The server's roles a hunt can be moved to. Admin only."""
+    ctx, hunt_obj, cog, guild, err = await _route_ctx(
+        _visible_hunt_by_uid(uid), allow_archived=True)
+    if err:
+        return err
+    assert ctx is not None and cog is not None
+    perm = await require_admin(ctx["guild_snowflake"])
+    if perm:
+        return perm
+    if guild is None:
+        return jsonify({"error": "guild_unavailable"}), 503
+    return jsonify({"roles": role_choices(cog, guild, hunt_obj)})
 
 
 # --- Hunt archive actions (admin only) -------------------------------------
@@ -1985,13 +2040,19 @@ async def post_hunt_archive(uid):
 
     from bot.store import HuntJsonDb
 
-    body = await request.get_json(silent=True) or {}
-    # "archived" key is optional; default to True (archive on POST without body).
-    archived = body.get("archived", True)
-
     hunt_obj = HuntJsonDb.get_by_attr(id=ctx["hunt"]["id"])
     if hunt_obj is None:
         return jsonify({"error": "hunt_not_found"}), 404
+    return await set_archived(hunt_obj, ctx["guild_snowflake"], uid)
+
+
+async def set_archived(hunt_obj, guild_snowflake, uid):
+    """Archive or unarchive from the request body. The caller has authorised it."""
+    from bot.store import HuntJsonDb
+
+    body = await request.get_json(silent=True) or {}
+    # "archived" key is optional; default to True (archive on POST without body).
+    archived = body.get("archived", True)
 
     if bool(archived) and not hunt_obj.archived and getattr(hunt_obj, "roster_role_id", 0):
         # A team hunt's server is meant to be emptied into the hub, not frozen in place.
@@ -1999,7 +2060,7 @@ async def post_hunt_archive(uid):
 
     hunt_obj.archived = bool(archived)
     HuntJsonDb.commit(hunt_obj)
-    _notify_board(ctx["hunt"]["uid"], ctx["guild_snowflake"])
+    _notify_board(hunt_obj.uid, guild_snowflake)
     await _audit("hunt_archive", hunt_uid=uid, detail=f"archived={bool(archived)}")
     return jsonify({"ok": True, "archived": bool(archived)})
 
@@ -2051,7 +2112,12 @@ async def post_hunt_archive_to_hub(uid):
     perm = await require_admin(ctx["guild_snowflake"])
     if perm:
         return perm
+    return await start_hub_archive(hunt_obj, guild, cog, uid)
 
+
+async def start_hub_archive(hunt_obj, guild, cog, uid):
+    """Start archiving a team hunt to its hub; the body names the hunt to
+    confirm. The caller has authorised it; being a hub admin is checked here."""
     from bot.core import hub_channel, hunt_archive, role_panel
     from bot.core.hub_archive_run import RUNNING_HUB_ARCHIVES, run_archive_to_hub
 
@@ -2621,18 +2687,31 @@ async def delete_hunt(uid):
     if perm:
         return perm
 
-    from bot.store import HuntJsonDb, PuzzleJsonDb
+    from bot.store import HuntJsonDb
 
     hunt_obj = HuntJsonDb.get_by_attr(id=ctx["hunt"]["id"])
     if hunt_obj is None:
         return jsonify({"error": "hunt_not_found"}), 404
 
-    bot = bot_app().bot
     cog = puzzles_cog()
     if cog is None:
         return jsonify({"error": "bot_unavailable"}), 503
     snowflake = ctx["guild_snowflake"]
-    guild = bot.get_guild(int(snowflake)) if snowflake else None
+    guild = bot_app().bot.get_guild(int(snowflake)) if snowflake else None
+
+    failed, refused = await run_delete_hunt(hunt_obj, guild, cog, uid)
+    if refused is not None:
+        return refused
+    resp: dict[str, Any] = {"ok": True}
+    if failed:
+        resp["failed_channels"] = failed
+    return jsonify(resp)
+
+
+async def run_delete_hunt(hunt_obj, guild, cog, uid):
+    """(names that would not delete, None), or (None, refusal response). The
+    caller has authorised it."""
+    from bot.store import PuzzleJsonDb
 
     member_puzzle_ids = [p.id for p in PuzzleJsonDb.get_all_from_hunt(hunt_obj.id)]
 
@@ -2640,14 +2719,11 @@ async def delete_hunt(uid):
         async with puzzles_lock(member_puzzle_ids):
             failed = await cog.service.delete_hunt(guild, hunt_obj)
     except (discord.RateLimited, discord.HTTPException) as exc:
-        return _discord_error_response(exc)
+        return None, _discord_error_response(exc)
 
     await _audit("delete_hunt", hunt_uid=uid,
                  detail=f"name={hunt_obj.name}")
-    resp: dict[str, Any] = {"ok": True}
-    if failed:
-        resp["failed_channels"] = failed
-    return jsonify(resp)
+    return failed, None
 
 
 # --- Delete a round (organiser only) -----------------------------------------
@@ -3532,7 +3608,7 @@ async def post_guild_setup(guild_id):
     for key in ("create_solved_sheet", "send_invites", "multi_team"):
         if not isinstance(body.get(key, False), bool):
             return jsonify({"error": "bad_value", "field": key}), 400
-    sheet_mode = body.get("sheet_mode", "files")
+    sheet_mode = body.get("sheet_mode", DEFAULT_SHEET_MODE)
     if sheet_mode not in SHEET_MODES:
         return jsonify({"error": "bad_sheet_mode"}), 400
     if mode_uses_folder(sheet_mode) and body.get("create_solved_sheet", False):

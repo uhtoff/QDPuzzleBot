@@ -78,6 +78,8 @@ interface RowProps {
   puzzle: Puzzle;
   /** The group this row is listed under, for greying answers placed elsewhere. */
   groupId: number;
+  /** That group's target puzzle (0: a plain group, whose unplaced answers are at home). */
+  groupTargetId: number | null;
   bucket: BoardGroupType["bucket"];
   /** Alternates per puzzle (see PuzzleTable.css). */
   striped: boolean;
@@ -105,10 +107,10 @@ interface RowProps {
 /** A puzzle's answer text. A multi-answer puzzle shows its answers slash-joined,
  *  each one not placed on this group greyed; anything else is the plain solution. */
 function AnswerText({
-  puzzle, groupId, bucket, fallback,
-}: { puzzle: Puzzle; groupId: number; bucket: RowProps["bucket"]; fallback: string }) {
+  puzzle, groupId, groupTargetId, bucket, fallback,
+}: { puzzle: Puzzle; groupId: number; groupTargetId: number | null; bucket: RowProps["bucket"]; fallback: string }) {
   if (puzzle.answers.length < 2) return <>{puzzle.solution || fallback}</>;
-  const greyed = greyedAnswerIds(puzzle.answers, { tag_group_id: groupId, bucket });
+  const greyed = greyedAnswerIds(puzzle.answers, { tag_group_id: groupId, bucket, target_puzzle_id: groupTargetId });
   return (
     <>
       {[...puzzle.answers]
@@ -126,6 +128,7 @@ function AnswerText({
 const BoardPuzzleRow = memo(function BoardPuzzleRow({
   puzzle: p,
   groupId,
+  groupTargetId,
   bucket,
   striped,
   isNarrow,
@@ -178,7 +181,7 @@ const BoardPuzzleRow = memo(function BoardPuzzleRow({
             </Group>
             {(p.answers.length > 0 || !!p.solution) && (
               <Text ff="monospace" size="xs" fw={p.solved ? 600 : 400} c={p.solved ? undefined : "dimmed"} mt={2}>
-                <AnswerText puzzle={p} groupId={groupId} bucket={bucket} fallback="" />
+                <AnswerText puzzle={p} groupId={groupId} groupTargetId={groupTargetId} bucket={bucket} fallback="" />
               </Text>
             )}
             <Group justify="space-between" wrap="nowrap" mt={4}>
@@ -207,7 +210,7 @@ const BoardPuzzleRow = memo(function BoardPuzzleRow({
                 <PresenceBadge count={presenceCount} />
               </Group>
               <Text ff="monospace" size="xs" fw={p.solved ? 600 : 400} c={p.solved ? undefined : "dimmed"} mt={2}>
-                <AnswerText puzzle={p} groupId={groupId} bucket={bucket} fallback="—" />
+                <AnswerText puzzle={p} groupId={groupId} groupTargetId={groupTargetId} bucket={bucket} fallback="—" />
               </Text>
             </Table.Td>
             <PuzzleRowActions
@@ -237,7 +240,7 @@ const BoardPuzzleRow = memo(function BoardPuzzleRow({
             </Table.Td>
             <Table.Td {...bandProps}>
               <Text ff="monospace" size="sm" fw={600}>
-                <AnswerText puzzle={p} groupId={groupId} bucket={bucket} fallback="" />
+                <AnswerText puzzle={p} groupId={groupId} groupTargetId={groupTargetId} bucket={bucket} fallback="" />
               </Text>
             </Table.Td>
             <Table.Td w={150}>
@@ -515,6 +518,7 @@ export const BoardGroup = memo(function BoardGroup({
                     key={`${group.tag_group_id}-${p.id}`}
                     puzzle={p}
                     groupId={group.tag_group_id}
+                    groupTargetId={group.target_puzzle_id}
                     bucket={group.bucket}
                     isNarrow={isNarrow}
                     stacked={stacked}

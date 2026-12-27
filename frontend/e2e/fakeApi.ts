@@ -360,6 +360,36 @@ export class FakeApi {
       || [...this.puzzleImages.values()].some((list) => list.some((im) => im.media_id === id));
   }
 
+  /** retag_puzzle, for a plain group (no target) only: membership, and with it the Unassigned
+   *  bucket (bot/web/data.py). Anything else about a retag is not faked. */
+  private retagPlain(pid: number, b: Record<string, unknown>): Reply | null {
+    const g = this.detail.board.find((x) => x.group_code === b.group_code);
+    if (!g || g.target_puzzle_id !== 0) return null;
+    const pz = this.puzzle(pid);
+    const plain = this.detail.board.filter((x) => x.bucket == null && x.target_puzzle_id === 0);
+    const joined = new Set(plain.filter((x) => x.puzzles.some((y) => y.id === pid)).map((x) => x.tag_group_id));
+    if (b.mode === "remove") joined.delete(g.tag_group_id);
+    else {
+      if (b.mode === "move") joined.clear();
+      joined.add(g.tag_group_id);
+    }
+    const rounds = [
+      ...pz.rounds.filter((r) => !plain.some((x) => x.tag_group_id === r.id)),
+      ...plain.filter((x) => joined.has(x.tag_group_id)).map((x) => ({
+        id: x.tag_group_id, name: x.name, group_code: x.group_code, is_target_of: false, edges: ["none"], group_type: "Group",
+      })),
+    ];
+    const next = { ...clone(pz), rounds };
+    for (const x of plain) {
+      x.puzzles = x.puzzles.filter((y) => y.id !== pid);
+      if (joined.has(x.tag_group_id)) x.puzzles.push(clone(next));
+    }
+    const bucket = this.detail.board.find((x) => x.bucket === "unassigned")!;
+    bucket.puzzles = bucket.puzzles.filter((y) => y.id !== pid);
+    if (joined.size === 0) bucket.puzzles.push(clone(next));
+    return json({ ok: true });
+  }
+
   private route(method: string, p: string, b: Record<string, unknown>): Reply | null {
     const fx = buildFixtures();
     let m: RegExpMatchArray | null;
@@ -453,6 +483,7 @@ export class FakeApi {
       }
       return json({ given_answers: clone(this.puzzle(pid).given_answers) });
     }
+    if ((m = p.match(/^\/api\/puzzles\/(\d+)\/meta$/)) && method === "POST") return this.retagPlain(+m[1], b);
     if ((m = p.match(/^\/api\/evidence\/(\d+)$/)) && method === "PATCH") {
       // update_evidence, for the `used` mark only: true / false / null, anything else refused.
       const item = this.evidence.find((e) => e.id === +m![1]);

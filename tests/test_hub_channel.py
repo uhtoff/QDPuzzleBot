@@ -70,6 +70,16 @@ async def test_a_channel_everyone_can_see_is_refused():
     ch.send.assert_not_awaited()
 
 
+async def test_a_channel_everyone_can_see_is_used_when_the_caller_allows_it():
+    ch = _channel("bot-commands", visible=True)
+    other = _channel("general", visible=True)
+    with patch("bot.core.hub_channel.GuildSettingsDb") as db:
+        db.get.return_value = _settings("bot-commands")
+        assert await hub_channel.post(_hub([other, ch]), "hello", allow_public=True) is True
+    ch.send.assert_awaited_once_with("hello")
+    other.send.assert_not_awaited()
+
+
 async def test_a_failed_send_returns_false():
     ch = _channel("bot-set-up", visible=False)
     ch.send.side_effect = discord.Forbidden(MagicMock(status=403, reason="Forbidden"), "no")

@@ -1,4 +1,5 @@
 """_confirm_destructive: archive callers get accurate (non-'sheets deleted') copy."""
+import discord
 from unittest.mock import AsyncMock, patch
 
 
@@ -56,3 +57,31 @@ async def test_delete_confirm_keeps_sheets_warning_by_default():
     embed = ctx.send.await_args.kwargs["embed"]
     assert embed.title == "⚠️ Confirm deletion"
     assert "Google sheets will be permanently deleted" in embed.description
+
+
+async def _button_shown(ask):
+    """The confirm button's (label, style) on the prompt *ask(cog, ctx)* sends."""
+    cog, ctx, shown = Puzzles.__new__(Puzzles), make_ctx(), []
+
+    async def answered(view):
+        shown.append((view.confirm.label, view.confirm.style))
+        view.value = True
+    with patch("bot.cogs.puzzles.ConfirmView.wait", new=answered):
+        assert await ask(cog, ctx) is True
+    return shown[0]
+
+
+async def test_reusing_a_role_is_not_offered_as_a_delete():
+    """User, 2026-12-27: the button said "Confirm delete", in red."""
+    assert await _button_shown(lambda cog, ctx: cog._confirm_reuse_role(ctx, "Wrong")) == (
+        "Use this role", discord.ButtonStyle.primary)
+
+
+async def test_an_archive_prompt_has_an_archive_button():
+    label, style = await _button_shown(
+        lambda cog, ctx: cog._confirm_destructive(ctx, "Archive hunt X?", sheets_deleted=False))
+    assert (label, style) == ("Confirm archive", discord.ButtonStyle.danger)
+    label, _ = await _button_shown(
+        lambda cog, ctx: cog._confirm_destructive(ctx, "Delete group X?", sheets_deleted=False,
+                                                  title="⚠️ Confirm deletion"))
+    assert label == "Confirm delete"

@@ -7,11 +7,12 @@ import { ActionIcon, Button, Group, Paper, Text, Tooltip } from "@mantine/core";
 import {
   IconChevronDown, IconChevronsDown, IconChevronsUp, IconChevronUp, IconLock, IconLockOpen, IconTrash,
 } from "@tabler/icons-react";
-import { HANDLE_PX, layerBounds } from "../lib/overlay/geometry";
-import { pieceHandleSpots, placePieceBar } from "../lib/pieceEdit";
+import { layerBounds } from "../lib/overlay/geometry";
+import { HANDLE_SIDE, pieceHandleSpots, placePieceBar } from "../lib/pieceEdit";
 import { pieceToLayer } from "../lib/pieces";
 import { groupBounds, groupLabel } from "../lib/pieceSelect";
 import type { StackPlan } from "../lib/pieceStack";
+import type { Point } from "../lib/overlay/types";
 import type { MediaMark } from "../types";
 
 type Props = {
@@ -37,10 +38,11 @@ type Bounds = { x: number; y: number; w: number; h: number };
 
 /** Where a bar under the box `b` (board px) goes: its ref, and its style inside the zoomed box.
  *  Below the box (above it, or pinned inside the frame, when there is no room), at a constant
- *  size on screen. */
+ *  size on screen, and clear of the rotate handle (`rotate`, board px; null when none is drawn). */
 function useBarPlacement(
   b: Bounds, boardW: number, zoom: number,
   imgRef: RefObject<HTMLImageElement | null>, frameRef: RefObject<HTMLDivElement | null>,
+  rotate: Point | null = null,
 ) {
   const barRef = useRef<HTMLDivElement>(null);
   /** The bar's top-left in board px, once measured; until then just below the box. */
@@ -56,6 +58,7 @@ function useBarPlacement(
     const p = placePieceBar(
       { x: img.left - frame.left + b.x * k, y: img.top - frame.top + b.y * k, w: b.w * k, h: b.h * k },
       { w: frame.width, h: frame.height }, { w: bar.offsetWidth, h: bar.offsetHeight },
+      rotate && { x: img.left - frame.left + rotate.x * k, y: img.top - frame.top + rotate.y * k },
     );
     const x = (frame.left + p.left - img.left) / k, y = (frame.top + p.top - img.top) / k;
     setAt((o) => (o && Math.abs(o.x - x) < 0.01 && Math.abs(o.y - y) < 0.01 ? o : { x, y }));
@@ -116,8 +119,8 @@ export function PieceSelection({ mark, boardW, boardH, zoom, imgRef, frameRef, o
   const locked = !!mark.shape.locked;
   const spots = pieceHandleSpots(mark, boardW, boardH, zoom);
   const b = layerBounds(pieceToLayer(mark, boardW, boardH));
-  const { barRef, style: barStyle } = useBarPlacement(b, boardW, zoom, imgRef, frameRef);
-  const side = (HANDLE_PX * 1.25) / zoom;
+  const { barRef, style: barStyle } = useBarPlacement(b, boardW, zoom, imgRef, frameRef, locked ? null : spots.rotate);
+  const side = HANDLE_SIDE / zoom;
   const dot = (x: number, y: number, round: boolean, name: string) => (
     <div key={name} data-handle={name} style={{
       position: "absolute", left: x - side / 2, top: y - side / 2, width: side, height: side,

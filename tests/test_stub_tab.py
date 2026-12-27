@@ -128,3 +128,37 @@ async def test_delete_tabs_with_nothing_to_delete_makes_no_call():
     with patch.object(cog, "batch_update", new=AsyncMock()) as batch:
         await cog.delete_tabs("OLD", [])
     batch.assert_not_awaited()
+
+
+# --- has a tab been typed in since? --------------------------------------------
+
+async def _prints(answer, pages):
+    from unittest.mock import AsyncMock, MagicMock, patch
+    cog, api = make_sheets_cog(), MagicMock()
+    with patch("bot.cogs.puzzles_gsheet.get_sheet", return_value=api), \
+            patch("bot.cogs.puzzles_gsheet.execute_with_retry", new=AsyncMock(return_value=answer)):
+        return await cog.tab_fingerprints("SHEET", pages), api
+
+
+def _range(values, **grid):
+    return {"valueRange": {"values": values}, "dataFilters": [{"gridRange": grid}]}
+
+
+@pytest.mark.asyncio
+async def test_fingerprints_go_by_tab_id_whatever_order_google_answers_in():
+    """Shape probed live 2026-12-27. Tab 0's id is left out of Google's JSON."""
+    before, api = await _prints(
+        {"valueRanges": [_range([["b"]], sheetId=12), _range([["a"]])]}, ["0", 12])
+    after, _ = await _prints(
+        {"valueRanges": [_range([["a"]], sheetId=0), _range([["b", "=A1"]], sheetId=12)]},
+        ["0", "12"])
+    assert list(before) == ["0", "12"]
+    assert before["0"] == after["0"] and before["12"] != after["12"]
+    body = api.values().batchGetByDataFilter.call_args.kwargs["body"]
+    assert body["valueRenderOption"] == "FORMULA"
+
+
+@pytest.mark.asyncio
+async def test_a_tab_missing_from_the_answer_is_an_error_not_an_unedited_tab():
+    with pytest.raises(RuntimeError, match="12"):
+        await _prints({"valueRanges": [_range([["a"]], sheetId=11)]}, ["11", "12"])

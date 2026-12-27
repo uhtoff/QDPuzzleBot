@@ -374,14 +374,20 @@ async def test_sheet_mode_tabs_is_passed_through(web):
     assert web.perform.await_args.kwargs["sheet_mode"] == "tabs"
 
 
-async def test_sheet_mode_defaults_to_files(web):
+async def test_sheet_mode_defaults_to_groups(web):
     resp = await web.client.post(URL, json=BODY)
+    assert resp.status_code == 200
+    assert web.perform.await_args.kwargs["sheet_mode"] == "groups"
+
+
+async def test_sheet_mode_files_is_passed_through(web):
+    resp = await web.client.post(URL, json=dict(BODY, sheet_mode="files"))
     assert resp.status_code == 200
     assert web.perform.await_args.kwargs["sheet_mode"] == "files"
 
 
-async def test_solved_sheet_without_a_mode_is_refused_as_files(web):
-    # No sheet_mode means files, which has no solved spreadsheet.
+async def test_solved_sheet_without_a_mode_is_refused(web):
+    # No sheet_mode means groups, which has no solved spreadsheet.
     resp = await web.client.post(URL, json=dict(BODY, create_solved_sheet=True))
     assert resp.status_code == 409
     assert (await resp.get_json())["error"] == "files_mode_no_solved_sheet"

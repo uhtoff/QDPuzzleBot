@@ -4,7 +4,7 @@
 // Guess Your Weight is Stuck, Duck Pond and Strongman's Bell are open, Cotton Candy Colours
 // has two people in voice, Ring Toss and Hall of Mirrors are solved.
 import type { Locator, Page } from "@playwright/test";
-import { expect, openBoard, test } from "./helpers";
+import { expect, openBoard, openByGroup, test } from "./helpers";
 
 const row = (page: Page, name: string) => page.locator("tr", { hasText: name }).first();
 const pill = (page: Page, name: string, status: string) =>
@@ -32,7 +32,7 @@ test.describe("R. board rows", () => {
   });
 
   test("an unsolved row is light blue; a solved row has a dimmed name and no such background", async ({ page }) => {
-    await openBoard(page);
+    await openByGroup(page);
     // Neighbouring rows, so one is striped and one is not: the blue replaces the stripe.
     const blue = await css(row(page, "Duck Pond"), "backgroundColor");
     await expect(row(page, "Guess Your Weight")).toHaveCSS("background-color", blue);

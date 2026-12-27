@@ -19,7 +19,13 @@ export const test = base.extend<{ api: FakeApi }>({
   }, { auto: true }],
 });
 
-/** The puzzle-board page, loaded. */
+/** The board, opened on By group: as it opens for someone who last used that view here. */
+export async function openByGroup(page: Page) {
+  await page.addInitScript((k) => localStorage.setItem(k, "board"), `puzzbot.boardView.${HUNT_UID}`);
+  await openBoard(page);
+}
+
+/** The puzzle-board page, loaded: on All puzzles, the view a hunt first opens on. */
 export async function openBoard(page: Page) {
   await page.goto(`${ORIGIN}/hunts/${HUNT_UID}`);
   await expect(page.getByText("Midnight Carnival Hunt").first()).toBeVisible();

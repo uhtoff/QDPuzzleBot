@@ -130,4 +130,24 @@ describe("placePieceBar", () => {
     expect(placePieceBar({ x: 0, y: 100, w: 50, h: 50 }, frame, bar).left).toBe(0);
     expect(placePieceBar({ x: 760, y: 100, w: 40, h: 50 }, frame, bar).left).toBe(600);
   });
+  // The rotate handle stands off the piece's own top edge, wherever that edge has been turned to.
+  it("goes below a rotate handle that points down (a piece turned upside down)", () => {
+    expect(placePieceBar({ x: 300, y: 100, w: 100, h: 100 }, frame, bar, { x: 350, y: 224 }))
+      .toEqual({ left: 250, top: 239, placement: "below" });
+  });
+  it("goes above a rotate handle that points up, when the bar is above", () => {
+    expect(placePieceBar({ x: 300, y: 400, w: 100, h: 180 }, frame, bar, { x: 350, y: 376 }))
+      .toEqual({ left: 250, top: 321, placement: "above" });
+  });
+  it("a handle on the far side, or out to the side, does not move the bar", () => {
+    const box = { x: 300, y: 100, w: 100, h: 100 };
+    expect(placePieceBar(box, frame, bar, { x: 350, y: 76 })).toEqual(placePieceBar(box, frame, bar));
+    expect(placePieceBar(box, frame, bar, { x: 424, y: 150 })).toEqual(placePieceBar(box, frame, bar));
+  });
+  it("is pinned to the top edge when the handle is where the bottom one would put it", () => {
+    expect(placePieceBar({ x: 300, y: 20, w: 100, h: 530 }, frame, bar, { x: 350, y: 574 }))
+      .toEqual({ left: 250, top: 0, placement: "pinned" });
+    // Clear of the bar to one side, the bottom edge is still the place.
+    expect(placePieceBar({ x: 300, y: 20, w: 100, h: 570 }, frame, bar, { x: 500, y: 574 }).top).toBe(560);
+  });
 });

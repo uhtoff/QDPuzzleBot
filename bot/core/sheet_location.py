@@ -69,6 +69,8 @@ FILE_RETIRED = "retired"
 # happens next in a hunt; the questions below are the whole of what it decides.
 MODE_TABS, MODE_FILES, MODE_GROUPS = "tabs", "files", "groups"
 SHEET_MODES = (MODE_TABS, MODE_FILES, MODE_GROUPS)
+# What a NEW hunt gets when nobody says, on every way of making one.
+DEFAULT_SHEET_MODE = MODE_GROUPS
 
 
 def mode_uses_folder(mode) -> bool:

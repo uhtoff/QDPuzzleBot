@@ -2,7 +2,7 @@ from bot.core import matching as m
 from bot.core.sheet_location import Link
 from bot.store.answer_data import AnswerData
 from bot.core.table_reconcile import plan_rows
-from tests.conftest import make_puzzle
+from tests.conftest import make_puzzle, make_round
 from tests.test_matching import EARTH, FIRE, M1_ID, SKY, SUN, WATER, _fixture, _pid
 
 
@@ -72,9 +72,9 @@ def test_feeders_rows_answers_in_position_order_and_length():
 
 def test_feeders_rows_list_a_target_puzzle_like_any_puzzle():
     """Ruling 1c (user, 2026-12-11), fully the same: an unsolved target puzzle is a
-    placeholder row (tagged feeds: the group it feeds; untagged: blank, so it reads
-    as unassigned), and its unplaced answer has a blank Assigned to. A child puzzle
-    (P15) is still no row."""
+    placeholder row (tagged feeds: the group it feeds), and one assigned nowhere says
+    so by name, answer or not, so "Is empty" finds ordinary puzzles only (user,
+    2026-12-27; blank before). A child puzzle (P15) is still no row."""
     groups, puzzles = _fx()
     tagged = make_puzzle(id=102, name="M2", is_target=True)
     tagged.add_edge(SUN, "feeds")
@@ -82,8 +82,8 @@ def test_feeders_rows_list_a_target_puzzle_like_any_puzzle():
     _pid(puzzles, "M1").answers.append(AnswerData(id=77, answer="ASH", placements=[]))
     rows = {r[0]: r for r in m.feeders_rows(groups, puzzles + [tagged, loose], _link)}
     assert rows["p:102"][4] == "Sun"
-    assert rows["p:103"][4] == ""
-    assert rows[f"a:{M1_ID}:77"][2:5] == ["ASH", 3, ""]
+    assert rows["p:103"][4] == "Meta answer"
+    assert rows[f"a:{M1_ID}:77"][2:5] == ["ASH", 3, "Meta answer"]
     assert not any(k.split(":")[1] == "15" for k in rows)
 
 
@@ -118,6 +118,42 @@ def test_assigned_to_text_excluded_vs_plain_unassigned():
     assert m.assigned_to_text(p, p.answers[0], name_of, target_of) == "Feeds nothing"
     p.answers[0].feeds_nothing = False
     assert m.assigned_to_text(p, p.answers[0], name_of, target_of) == ""
+
+
+def _in_round3(puzzle, edge="none"):
+    """Put *puzzle* in Round 3, a plain group (no target)."""
+    puzzle.add_edge(9, edge)
+    return make_round(id=9, name="Round 3")
+
+
+def test_a_plain_group_is_named_for_what_feeds_no_meta():
+    groups, puzzles = _fx()
+    for name in ("P4", "P6", "P7", "P8", "P10"):
+        plain = _in_round3(_pid(puzzles, name))
+    got = {r[0]: r[4] for r in m.feeders_rows(groups + [plain], puzzles, _link)}
+    assert got[_key(puzzles, "P7", "PLUM")] == "Round 3"
+    assert got["p:6"] == "Round 3"                               # unsolved
+    assert got[_key(puzzles, "P4", "LIME")] == "Round 3"         # unplaced: the group
+    assert got[_key(puzzles, "P4", "LEMON")] == "Fire"           # placed: the meta alone
+    assert got[_key(puzzles, "P8", "DATE")] == "Feeds nothing"   # a choice, kept
+    assert got["p:10"] == "No answer"
+    assert got[_key(puzzles, "P14", "PEACH")] == ""              # in no group
+
+
+def test_a_group_with_a_target_is_not_a_plain_group():
+    groups, puzzles = _fx()
+    _pid(puzzles, "P6").add_edge(FIRE, "none")
+    _pid(puzzles, "P7").add_edge(FIRE, "informs")
+    got = {r[0]: r[4] for r in m.feeders_rows(groups, puzzles, _link)}
+    assert got["p:6"] == "" and got[_key(puzzles, "P7", "PLUM")] == ""
+
+
+def test_a_loose_meta_in_a_plain_group_names_the_group():
+    groups, puzzles = _fx()
+    loose = make_puzzle(id=103, name="M3", is_target=True)
+    plain = _in_round3(loose)
+    rows = {r[0]: r for r in m.feeders_rows(groups + [plain], puzzles + [loose], _link)}
+    assert rows["p:103"][4] == "Round 3"
 
 
 def _row(n, key):

@@ -51,4 +51,26 @@ describe("evidenceTargetOptions", () => {
   it("lists everything for a sourceless clue", () => {
     expect(evidenceTargetOptions(board, null).map((o) => o.value)).toEqual(["10", "11"]);
   });
+
+  it("puts capstones first, then other targets, then feeders, each in the usual order", () => {
+    const p = (id: number, name: string, over: Partial<Puzzle> = {}) =>
+      ({ id, name, is_meta: false, meta_kind: null, solved: false, priority: "Medium", ...over }) as Puzzle;
+    const mixed = [
+      group(1, [
+        p(1, "Feeder"),
+        p(2, "Urgent feeder", { priority: "Very High" }),
+        p(3, "Meta", { is_meta: true, meta_kind: "meta" }),
+        p(4, "Solved capstone", { is_meta: true, meta_kind: "capstone", solved: true }),
+        p(5, "Solved meta", { is_meta: true, meta_kind: "meta", solved: true }),
+        p(6, "Metameta", { is_meta: true, meta_kind: "metameta" }),
+        p(7, "Capstone", { is_meta: true, meta_kind: "capstone" }),
+        p(8, "Urgent meta", { is_meta: true, meta_kind: "meta", priority: "Very High" }),
+      ]),
+    ];
+    expect(evidenceTargetOptions(mixed, null).map((o) => o.label)).toEqual([
+      "Capstone", "Solved capstone",
+      "Urgent meta", "Metameta", "Meta", "Solved meta",
+      "Urgent feeder", "Feeder",
+    ]);
+  });
 });
