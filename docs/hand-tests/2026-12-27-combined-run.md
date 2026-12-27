@@ -1,13 +1,13 @@
 # Hand test: everything outstanding on 27 December 2026
 
-**Status, 2026-12-27 (user, on test): ND, MV, LP, MM and FX all pass.** MM4 and MM6 failed at first (an old tab's
-grey rule was not updated; fixed in d60680db) and pass as MM11. **Part HP is still to run**: it needs a second
-account. The user chose to ship to live first and run it later.
+**Status: COMPLETE. Run on test by the user on 2026-12-27; every part passes** (ND, MV, LP, MM, HP, FX). MM4 and MM6
+failed at first (an old tab's grey rule was not updated; fixed in d60680db) and pass as MM11. Found in HP1 and
+fixed in 286183bd: the "Role already exists" prompt had a "Confirm delete" button.
 
 This one script replaces the open parts of these four, which stay as background:
 `2026-12-26-helping-page.md`, `2026-12-27-edit-during-move.md`, `2026-12-27-matching-groups.md`,
 `2026-12-27-solved-meta-low-priority.md`. It also covers four small fixes that had no script. Every earlier
-script is finished. The setup of Part HP has not been run, so if a step there misbehaves, suspect the script first.
+script is finished.
 
 All on **test** (puzzbot.com), never live. `{do}` lines are steps with nothing to judge. Part ND
 makes the hunt "HT Fixes", which MV, LP and FX use, in that order. Part MM uses the one old hunt you kept. Part HP
