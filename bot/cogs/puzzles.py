@@ -5524,7 +5524,7 @@ class Puzzles(commands.Cog):
     @staticmethod
     def _welcome_embed(title, url, description, colour) -> discord.Embed:
         """Embed whose title is ``title`` linked to ``url``. Discord rejects a
-        relative embed url (website_url unset), so only an absolute one is set."""
+        relative embed url (no dashboard address set), so only an absolute one is set."""
         embed = discord.Embed(title=(title or "")[:EMBED_TITLE_LIMIT], description=description,
                               colour=colour)
         if Puzzles._is_absolute(url):
@@ -5565,7 +5565,7 @@ class Puzzles(commands.Cog):
 
         files_mode = new_sheets_get_own_file(hunt)
         sheet_label = "Reference sheet" if files_mode else "Google Sheet"
-        # Without website_url the dashboard link would be relative (unclickable).
+        # With no dashboard address at all the link would be relative (unclickable).
         links = [f"[Dashboard]({dashboard})"] if self._is_absolute(dashboard) else []
         if hunt.url:
             links.append(f"[Hunt website]({urls.normalize_external_url(hunt.url)})")
@@ -5743,7 +5743,7 @@ class Puzzles(commands.Cog):
             return None
         if guild_data is None and ctx is not None:
             guild_data = self.get_guild_data(ctx)
-        base = (getattr(guild_data, "website_url", "") or "").rstrip("/")
+        base = urls.dashboard_base(getattr(guild_data, "website_url", ""))
         if not base:
             return None
         other = sum(len(e) for e in embed_list)
@@ -6289,7 +6289,7 @@ class Puzzles(commands.Cog):
         assert hunt is not None  # callers always pass it; default is keyword-style only
         if guild_data is None:
             guild_data = self.get_guild_data(ctx)
-        base = (getattr(guild_data, "website_url", "") or "").rstrip("/")
+        base = urls.dashboard_base(getattr(guild_data, "website_url", ""))
         return f"{base}/hunts/{hunt.uid or hunt.id}"
 
     async def _present_answer_write(self, ctx, puzzle, *, was_solved: bool, mode: str,
@@ -8257,7 +8257,7 @@ class Puzzles(commands.Cog):
         self.reminder_index = 0
         guild_data = self.get_guild_data(ctx)
         self.reminder_help = self._reminder_help_message(
-            getattr(guild_data, "website_url", "") or "",
+            urls.dashboard_base(getattr(guild_data, "website_url", "")),
             self._overview_url(ctx, hunt=hunt, guild_data=guild_data))
         # NOTE: reminder_loop is a single tasks.Loop per cog instance, not
         # per-guild -- restarting it repoints every guild's reminders at

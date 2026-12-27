@@ -424,3 +424,11 @@ def make_cog(puzzle=None, hunt=None):
     # must return awaitables even when a test doesn't care about them.
     cog.service.refresh_informs_targets = AsyncMock()
     return cog
+
+
+@pytest.fixture(autouse=True)
+def _no_dashboard_address(monkeypatch):
+    """The dashboard address in this machine's config.json must not decide a
+    test: links are off unless the test sets an address."""
+    from bot.utils import config
+    monkeypatch.setattr(config, "web_frontend_url", "")

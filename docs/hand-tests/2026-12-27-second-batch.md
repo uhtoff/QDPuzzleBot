@@ -1,8 +1,7 @@
 # Hand test: the second batch of 27 December 2026
 
-**Status: NOT RUN.** Written from the code; the setup has not been tried, so a step that misbehaves may be a mistake
-in the script. On **test** (puzzbot.com) only, never live. Staging `a7ebe8eb`, no migration; FC12 to FC17 need the
-category placement fix that followed it.
+**Status: PARTLY RUN, 2026-12-27.** FC1 to FC11, RS1 to RS15, HA6, HA7, SM1 and SM2 passed. On **test** (puzzbot.com) only, never live. Staging `a7ebe8eb`, no migration; FC12 to FC17, RS16 to
+RS21 and SM3 need the fixes that followed it.
 
 Run it from the tick-list page, <https://claude.ai/artifact/HWeG1z2XEGcifSWdmexB5Z>: run id `2026-12-27b`, built from
 these files in this order (the `hand-test` skill has the command).
@@ -52,6 +51,10 @@ test servers with the bot on them.
 
 - [ ] **SM1** Root, Hunt admin: archive HA Second and leave HA Gated as it is. The three buttons line up in both rows.
 - [ ] **SM2** Open HT Order and then **Matching**: **Show** offers Non-target puzzles, Target puzzles and All puzzles, starting on Non-target puzzles, and the number on the button follows the choice.
+- [ ] **SM3** Refresh the pins, then open HT Tabs's pinned message in its main channel. **Dashboard** is the first link in it, the title is a link too, and both open the hunt's board.
+  ```discord In HT Tabs's main channel
+  !refresh_pins
+  ```
 
 ## CL: tidy up
 

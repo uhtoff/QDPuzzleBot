@@ -114,6 +114,18 @@ def url_is_guess(stored_url: str | None, hunt_url: str | None,
         guess_puzzle_url(hunt_url, puzzle_prefix, url_sep, name))
 
 
+def dashboard_base(website_url: str | None) -> str:
+    """The dashboard's address, without a trailing slash: a server's own
+    ``website_url`` setting, else the one this bot serves (web.frontend_url in
+    config.json). "" when neither is set, or neither is a full address: Discord
+    rejects a relative link."""
+    from bot.utils import config
+    for base in (website_url, config.web_frontend_url):
+        if base and str(base).startswith(("http://", "https://")):
+            return str(base).rstrip("/")
+    return ""
+
+
 def image_link(
     base: str,
     hunt_uid: str,
@@ -122,7 +134,7 @@ def image_link(
 ) -> str | None:
     """Dashboard deep link to a hunt board, optionally opening a puzzle/image.
 
-    Returns ``None`` when *base* (the guild's website URL) is empty.
+    Returns ``None`` when *base* (see ``dashboard_base``) is empty.
     """
     if not base:
         return None
