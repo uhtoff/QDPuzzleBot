@@ -2203,7 +2203,8 @@ The hunt board's **Manage** view is one column of sections, top to bottom:
   role** moves it to another of the server's roles: you pick from a list, you are added to
   the new role, nobody is copied from the old one, and permissions added to the hunt's
   categories by hand are replaced. Its channels move with them; picking the current role
-  again repairs any that were left behind. From Discord: `!set_hunt_role Hunt Name, Role` in the
+  again repairs any that were left behind. On a team server an admin role such as `mod` can't be
+  the team role, because the lobby's Join gives that role to everyone. From Discord: `!set_hunt_role Hunt Name, Role` in the
   bot channel. A gated hunt can't be opened up to everyone again.
 - **Danger zone**: **Delete hunt**, which deletes every puzzle, channel and spreadsheet
   after you type the hunt's name. It cannot be undone.

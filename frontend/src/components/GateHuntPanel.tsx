@@ -55,7 +55,7 @@ export function GateHuntPanel({
                 notifications.show({ message: `Hunt gated to "${role.name}".`, color: "green" });
                 if (data.failed_categories && data.failed_categories.length > 0) {
                   notifications.show({
-                    message: `Some categories or channels weren't updated: ${data.failed_categories.join(", ")}`,
+                    message: `Some categories or channels weren't updated: ${data.failed_categories.join(", ")}. Pick the same role again to finish the change.`,
                     color: "yellow",
                   });
                 }
@@ -89,7 +89,7 @@ export function GateHuntPanel({
           setRole("");
         },
         onError: (e) => {
-          notifications.show({ message: (e as Error).message, color: "red" });
+          notifications.show({ message: roleErrorMessage(e), color: "red" });
         },
       }
     );

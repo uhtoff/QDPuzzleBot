@@ -35,6 +35,13 @@ links, board or chat.
 left `#general` visible to the whole server), and the current role can be picked again to repair
 channels left behind.
 
+**Added 2026-12-27, from review** (`docs/reviews/2026-12-27-helping-and-change-role-review.md`):
+- On a team server, an admin role (the pinned dashboard admin role, or one with Discord's Administrator)
+  can't be the team role: Join would make every solver an admin. Other servers may still use one.
+- Roles a hunt has left are remembered (`hunts.leaving_role_ids`, migration 094) until a change
+  reaches every channel, so picking the role again also shuts the old team out.
+- An archived hunt's role can't be changed: unarchive it first. Manage and `!set_hunt_role` agree.
+
 **Change role in Manage** (admins on the team) and `!set_hunt_role` on an already-gated hunt do the
 same, except that the person doing it is added to the new role, as when first gating.
 

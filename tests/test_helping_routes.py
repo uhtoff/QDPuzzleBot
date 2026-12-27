@@ -193,3 +193,12 @@ async def test_the_list_query_names_only_tables_that_exist(web):
     sql = fetch.await_args.args[0]
     named = set(re.findall(r"(?:FROM|JOIN)\s+`?(\w+)`?", sql))
     assert named - real == set()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code,status", [("hunt_archived", 403), ("role_is_admin", 422)])
+async def test_a_refusal_reaches_the_page_and_nothing_is_posted(web, code, status):
+    web.cog.service.regate_hunt.side_effect = RuntimeError(code)
+    assert await _call(web, "post", "/api/root/hunts/U1/role", json={"role_id": "20"}) \
+        == (status, {"error": code})
+    web.send.assert_not_awaited()

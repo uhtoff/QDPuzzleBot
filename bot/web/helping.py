@@ -88,13 +88,13 @@ async def _note_success(response, guild, hunt, what):
 @root_required
 @login_required
 async def helping_roles(uid):
-    _hunt_obj, guild, _snowflake, refused = await _hunt(uid)
+    hunt_obj, guild, _snowflake, refused = await _hunt(uid)
     if refused:
         return refused
     cog = puzzles_cog()
     if cog is None or guild is None:
         return jsonify({"error": "bot_unavailable"}), 503
-    return jsonify({"roles": actions.role_choices(cog, guild)})
+    return jsonify({"roles": actions.role_choices(cog, guild, hunt_obj)})
 
 
 @helping_bp.route("/hunts/<uid>/role", methods=["POST"])

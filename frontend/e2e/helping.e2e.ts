@@ -13,13 +13,13 @@ const ROLES = [
   { id: "900000000000000002", name: "Right Team", members: 4 },
 ];
 
-async function openHelping(page: Page, posted = true) {
+async function openHelping(page: Page, posted = true, hunt = HUNT) {
   const sent: { method: string; path: string; body: unknown }[] = [];
   await page.route(`${ORIGIN}/api/root/**`, async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (request.method() === "GET") {
-      return route.fulfill({ json: path.endsWith("/roles") ? { roles: ROLES } : { hunts: [HUNT] } });
+      return route.fulfill({ json: path.endsWith("/roles") ? { roles: ROLES } : { hunts: [hunt] } });
     }
     sent.push({ method: request.method(), path, body: request.postDataJSON() });
     return route.fulfill({ json: { ok: true, failed_count: 0, posted } });
@@ -54,6 +54,14 @@ test.describe("Helping", () => {
     await dialog.getByRole("button", { name: "Change role" }).click();
     await expect(page.getByText('Holiday Hoopla is now gated to "Right Team".')).toBeVisible();
     await expect(page.getByText("This wasn't posted to the server's bot channel.")).toBeVisible();
+  });
+
+  test("an archived hunt's role can't be changed", async ({ page }) => {
+    const sent = await openHelping(page, true, { ...HUNT, archived: true });
+    await page.getByRole("button", { name: "Change role" }).click();
+    await expect(page.getByText("The hunt is archived. Unarchive it first.")).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    expect(sent).toEqual([]);
   });
 
   test("delete waits for the hunt's name", async ({ page }) => {

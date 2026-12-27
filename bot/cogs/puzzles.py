@@ -182,6 +182,8 @@ _UNSTORED_SETTING_KEYS = {
                        "matching_feeders_table_id")},
         **{key: "The bot keeps the Evidence tab's ids itself."
            for key in ("evidence_sheet_page_id", "evidence_table_id")},
+        "leaving_role_ids": ("The bot keeps this itself while a role change is unfinished: "
+                             "run `!set_hunt_role` again to finish it."),
     },
     TagGroupData: {
         "expected_feeding_answers": "Use `!feeders N` (or `N?`, or `clear`).",
@@ -1076,6 +1078,9 @@ class Puzzles(commands.Cog):
         if hunt is None:
             return await ctx.send(f":x: No hunt named **{hunt_name}** in this server.")
 
+        if hunt.archived:
+            return await ctx.send(f":x: **{hunt.name}** is archived. Unarchive it first.")
+
         if hunt.role_id:
             return await self._change_hunt_role(ctx, hunt, role_name)
 
@@ -1096,6 +1101,8 @@ class Puzzles(commands.Cog):
                         return await ctx.send(":x: Cancelled.")
                     confirm_existing = True
                     continue
+                if s == "role_is_admin":
+                    return await ctx.send(self._admin_role_refusal(role_name))
                 if "role_not_applied" in s:
                     return await ctx.send(
                         f":x: Couldn't gate to **{role_name}** — the role couldn't "
@@ -1107,6 +1114,11 @@ class Puzzles(commands.Cog):
         if failed:
             msg += f"\n:warning: These weren't updated: {', '.join(failed)}"
         await ctx.send(msg)
+
+    @staticmethod
+    def _admin_role_refusal(role_name):
+        return (f":x: **{role_name}** is an admin role: everyone who clicks Join in the "
+                "lobby would become an admin.")
 
     async def _change_hunt_role(self, ctx, hunt, role_name):
         """!set_hunt_role on a hunt that has a role: an existing role only, so a
@@ -1124,12 +1136,15 @@ class Puzzles(commands.Cog):
                 "role_not_allowed": f"**{role_name}** can't be used as a team role.",
                 "role_empty": f"Nobody is in **{role_name}** and you couldn't be added to it.",
             }
+            if str(exc) == "role_is_admin":
+                return await ctx.send(Puzzles._admin_role_refusal(role_name))
             if str(exc) not in reasons:
                 raise
             return await ctx.send(f":x: {reasons[str(exc)]}")
         msg = f":white_check_mark: **{hunt.name}** is now gated to **{role_name}**."
         if failed:
-            msg += f"\n:warning: These weren't updated: {', '.join(failed)}"
+            msg += (f"\n:warning: These weren't updated: {', '.join(failed)}. "
+                    "Run the same command again to finish the change.")
         await ctx.send(msg)
 
     @commands.hybrid_command(

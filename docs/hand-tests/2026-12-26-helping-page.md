@@ -30,3 +30,13 @@ Then:
 8. **Archive**, then **Unarchive** from Helping: each is posted to the bot channel.
 9. **Delete** from Helping: the button waits for the hunt's name; channels, categories and the
    Drive folder go.
+
+Added 2026-12-27 after the review (needs migration 094, which the deploy applies):
+
+10. Archive HelpTest, then **Change role** from Helping: a yellow message says to unarchive it first, and no
+    dialog opens.
+11. On a team server, **Change role** (Helping or Manage): `mod` is not in the list.
+    `!set_hunt_role Hunt Name, mod` is refused, saying Join would make everyone an admin.
+
+Not hand-tested: finishing a change Discord refused partway. It can't be caused on demand, so it rests on
+the automated tests.

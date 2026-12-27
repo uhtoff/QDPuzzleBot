@@ -28,7 +28,7 @@ export default function Helping() {
         notifications.show({ message: done, color: "green" });
         if (data.failed_count) {
           notifications.show({
-            message: `${data.failed_count} channel or category could not be updated.`,
+            message: `${data.failed_count} channel or category could not be updated.${action.kind === "role" ? " Pick the same role again to finish the change." : ""}`,
             color: "yellow",
           });
         }
@@ -83,7 +83,9 @@ export default function Helping() {
                 <Table.Td>{h.puzzle_count}</Table.Td>
                 <Table.Td>
                   <Group gap={4} justify="flex-end" wrap="nowrap">
-                    <Button size="xs" variant="light" disabled={!h.server} onClick={() => setPending({ kind: "role", hunt: h })}>
+                    <Button size="xs" variant="light" disabled={!h.server} onClick={() => h.archived
+                      ? notifications.show({ message: "The hunt is archived. Unarchive it first.", color: "yellow" })
+                      : setPending({ kind: "role", hunt: h })}>
                       Change role
                     </Button>
                     <Button size="xs" variant="default" onClick={() => setPending({ kind: "archive", hunt: h })}>

@@ -26,6 +26,7 @@ def _role(rid, name, position=1, members=None, managed=False):
     r.id, r.name, r.position, r.managed = rid, name, position, managed
     r.members = [_member()] if members is None else members
     r.is_default.return_value = False
+    r.permissions.administrator = False
     return r
 
 
@@ -39,9 +40,10 @@ def _guild(*roles):
     return guild
 
 
-def _hunt(role_id=10):
+def _hunt(role_id=10, roster_role_id=0, archived=False, leaving=None):
     hunt = MagicMock()
     hunt.id, hunt.role_id = 5, role_id
+    hunt.roster_role_id, hunt.archived, hunt.leaving_role_ids = roster_role_id, archived, leaving
     return hunt
 
 
@@ -78,7 +80,7 @@ async def _regate(guild, hunt, categories=(), **kwargs):
 def test_choices_leave_out_everyone_and_managed_roles_highest_first():
     low, high = _role(2, "Low", 1), _role(3, "High", 5)
     bot_role = _role(4, "Integration", 9, managed=True)
-    assert _service().gating_role_choices(_guild(low, bot_role, high)) == [high, low]
+    assert _service().gating_role_choices(_guild(low, bot_role, high), _hunt()) == [high, low]
 
 
 @pytest.mark.asyncio
@@ -247,3 +249,120 @@ async def test_picking_the_current_role_again_repairs_the_channels():
     await _regate(guild, _hunt(10), [_category(channels=[general])], role_id=10)
     assert _written(general)[current].view_channel is True
     assert _written(general)[guild.default_role].view_channel is False
+
+
+# --- retrying a change that Discord refused partway ---------------------------
+
+async def _failed_then(first_role, then_role, *roles, held):
+    """Move the hunt from role 10 to *first_role* with one channel refusing, then
+    to *then_role* with Discord working. Returns (hunt, channel, both hdb mocks)."""
+    guild, hunt = _guild(*roles), _hunt(10)
+    channel = _channel(held, fails=True)
+    cat = _category(channels=[channel], overwrites={roles[0]: _sees()})
+    failed, hdb1, _ = await _regate(guild, hunt, [cat], role_id=first_role)
+    assert failed == ["general"]
+    cat.overwrites = cat.edit.await_args.kwargs["overwrites"]
+    channel.edit = AsyncMock()
+    failed, hdb2, _ = await _regate(guild, hunt, [cat], role_id=then_role)
+    assert failed == []
+    return hunt, channel, hdb1, hdb2
+
+
+@pytest.mark.asyncio
+async def test_a_retry_shuts_out_the_old_role_and_keeps_other_permissions():
+    wrong, right, helper = _role(10, "Wrong"), _role(20, "Right"), _role(60, "Helper")
+    hunt, channel, hdb1, hdb2 = await _failed_then(
+        20, 20, wrong, right, helper, held={wrong: _sees(), helper: _sees(send_messages=False)})
+    written = _written(channel)
+    assert wrong not in written
+    assert written[right].view_channel is True
+    assert written[helper] == _sees(send_messages=False)
+    hdb1.set_leaving_role_ids.assert_called_once_with(5, "10")
+    hdb1.clear_leaving_role_ids.assert_not_called()
+    hdb2.clear_leaving_role_ids.assert_called_once_with(5, 20, "10")
+    assert hunt.leaving_role_ids is None
+
+
+@pytest.mark.asyncio
+async def test_a_third_role_after_a_failure_shuts_out_both_earlier_ones():
+    wrong, right, third = _role(10, "Wrong"), _role(20, "Right"), _role(30, "Third")
+    _, channel, _, hdb2 = await _failed_then(
+        20, 30, wrong, right, third, held={wrong: _sees(), right: _sees()})
+    written = _written(channel)
+    assert wrong not in written and right not in written
+    assert written[third].view_channel is True
+    hdb2.set_leaving_role_ids.assert_called_once_with(5, "10,20")
+
+
+@pytest.mark.asyncio
+async def test_going_back_to_the_first_role_after_a_failure_does_not_shut_it_out():
+    wrong, right = _role(10, "Wrong"), _role(20, "Right")
+    _, channel, _, _ = await _failed_then(20, 10, wrong, right, held={wrong: _sees()})
+    assert _written(channel)[wrong].view_channel is True
+    assert right not in _written(channel)
+
+
+# --- what is refused ----------------------------------------------------------
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("roster,refused", [(700, True), (0, False)])
+async def test_an_admin_role_is_refused_only_where_the_lobby_hands_the_role_out(roster, refused):
+    mod, server_admin, team = _role(40, "mod"), _role(50, "Boss"), _role(20, "Team")
+    server_admin.permissions.administrator = True
+    guild, hunt, cat = _guild(mod, server_admin, team), _hunt(10, roster_role_id=roster), _category()
+    with patch("bot.core.role_gate.tier_role_ids", return_value=frozenset({40})):
+        offered = _service().gating_role_choices(guild, hunt)
+        assert team in offered and (mod not in offered) is refused
+        assert (server_admin not in offered) is refused
+        for role in (mod, server_admin):
+            if refused:
+                with pytest.raises(RuntimeError, match="role_is_admin"):
+                    await _regate(guild, hunt, [cat], role_id=role.id)
+                assert hunt.role_id == 10
+                cat.edit.assert_not_awaited()
+            else:
+                await _regate(guild, hunt, [cat], role_id=role.id)
+                assert hunt.role_id == role.id
+
+
+@pytest.mark.asyncio
+async def test_gating_an_open_team_hunt_to_an_admin_role_is_refused_and_adds_nobody():
+    mod, actor = _role(40, "mod"), _member()
+    actor.add_roles = AsyncMock()
+    hunt = _hunt(0, roster_role_id=700)
+    with patch("bot.core.role_gate.tier_role_ids", return_value=frozenset({40})), \
+         patch("bot.core.puzzle_service.HuntJsonDb") as hdb, \
+         pytest.raises(RuntimeError, match="role_is_admin"):
+        await _service().set_hunt_role(_guild(mod), hunt, role_name="mod", requester=actor,
+                                       confirm_existing_role=True)
+    actor.add_roles.assert_not_awaited()
+    hdb.commit.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_an_archived_hunts_role_is_not_changed():
+    hunt, cat = _hunt(10, archived=True), _category()
+    with pytest.raises(RuntimeError, match="hunt_archived"):
+        await _regate(_guild(_role(20, "New")), hunt, [cat], role_id=20)
+    assert hunt.role_id == 10
+    cat.edit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_bang_refuses_an_archived_hunt():
+    cog, ctx = await _bang(_guild(_role(20, "New")), _hunt(10, archived=True), "New")
+    cog.service.regate_hunt.assert_not_awaited()
+    cog.service.set_hunt_role.assert_not_awaited()
+    assert "Unarchive" in ctx.send.await_args.args[0]
+
+
+@pytest.mark.asyncio
+async def test_bang_says_an_admin_role_was_refused():
+    from bot.cogs.puzzles import Puzzles
+
+    cog, ctx = MagicMock(), MagicMock()
+    ctx.send = AsyncMock()
+    ctx.guild = _guild(_role(20, "New"))
+    cog.service.regate_hunt = AsyncMock(side_effect=RuntimeError("role_is_admin"))
+    await Puzzles._change_hunt_role(cog, ctx, _hunt(10), "New")
+    assert "admin role" in ctx.send.await_args.args[0]

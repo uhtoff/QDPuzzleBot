@@ -157,6 +157,7 @@ test_given_placements_store.py           test_google_link_store.py
 test_header_style_store.py               test_hunt_category_cascade.py
 test_hunt_guild_scoping.py               test_hunt_tab_ids_store.py
 test_is_target_derivation.py             test_media_caption_live_db.py
+test_leaving_roles_live_db.py
 test_media_gc.py                         test_message_delete_cascade.py
 test_mini_of_hydration_live_db.py        test_minis_follow_parent_live_db.py
 test_missing_row_update_logs.py          test_multi_team_category_live_db.py

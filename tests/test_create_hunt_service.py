@@ -458,7 +458,7 @@ async def test_set_hunt_role_existing_role_needs_confirm():
     guild = MagicMock()
     existing = MagicMock(); existing.name = "Team A"; existing.members = [MagicMock()]
     guild.roles = [existing]
-    hunt = MagicMock(); hunt.role_id = 0
+    hunt = MagicMock(); hunt.role_id = 0; hunt.roster_role_id = 0
     with pytest.raises(RuntimeError, match="existing_role_confirm"):
         await svc.set_hunt_role(
             guild, hunt, role_name="Team A", requester=MagicMock(),

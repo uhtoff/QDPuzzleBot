@@ -248,7 +248,7 @@ class MySQLHuntJsonDb(_MySQLBaseDb):
     # awaited Sheets calls, when a stale commit from the other tab's refresh (or
     # any command) is most likely to land on top (review 2026-11-29, M3).
     SPECIAL_ATTR = ['voice_channel_id', 'voice_per_puzzle', 'header_style', 'canvas_enabled',
-                    'shared_unassigned_sheet',
+                    'shared_unassigned_sheet', 'leaving_role_ids',
                     'matching_sheet_page_id', 'matching_metas_table_id',
                     'matching_feeders_table_id', 'evidence_sheet_page_id', 'evidence_table_id']
     def get_by_attr(self,**kwargs):
@@ -454,6 +454,19 @@ class MySQLHuntJsonDb(_MySQLBaseDb):
         Its own UPDATE (see above)."""
         self._exec("UPDATE `hunts` SET `shared_unassigned_sheet` = %s WHERE `id` = %s",
                    (1 if shared else 0, hunt_id))
+
+    def set_leaving_role_ids(self, hunt_id, role_ids):
+        """Remember the former team roles (comma-separated ids, None = none) still
+        to be shut out of the hunt's channels. Its own UPDATE (see above)."""
+        self._exec("UPDATE `hunts` SET `leaving_role_ids` = %s WHERE `id` = %s",
+                   (role_ids, hunt_id))
+
+    def clear_leaving_role_ids(self, hunt_id, role_id, role_ids):
+        """Forget them once the change to *role_id* reached every channel, unless
+        another change has been saved since."""
+        self._exec("UPDATE `hunts` SET `leaving_role_ids` = NULL "
+                   "WHERE `id` = %s AND `role_id` = %s AND `leaving_role_ids` = %s",
+                   (hunt_id, role_id, role_ids))
 
     def set_header_style(self, hunt_id, style):
         """Set the hunt's puzzle-sheet header style. Its own UPDATE (see above)."""

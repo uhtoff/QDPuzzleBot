@@ -27,12 +27,12 @@ from bot.core.answers import (
 )
 from bot.core.given import GivenOnMini
 from bot.store.answer_data import AnswerData
-from bot.core import category_layout, drive_sharing, file_tabs, hunt_archive, media_gc, mod_invite, sheet_location, sheet_moves, sheet_ops, voice
+from bot.core import category_layout, drive_sharing, file_tabs, hunt_archive, media_gc, mod_invite, role_gate, sheet_location, sheet_moves, sheet_ops, voice
 from bot.core.placements import (
     answer_state, auto_place, effective_placements, eligible_targets, is_multi_answer, place, place_all,
     place_on_join, set_answer_feeds_nothing, set_puzzle_feeds_nothing, unplace, unplace_all,
 )
-from bot.core.constants import STATUSES, PRIORITIES, UNSOLVED_STATUS, BACKSOLVED_STATUS, DEFAULT_HEADER_STYLE, HEADER_COMPACT, HEADER_FULL, HEADER_STYLES
+from bot.core.constants import ADMIN_ROLES, STATUSES, PRIORITIES, UNSOLVED_STATUS, BACKSOLVED_STATUS, DEFAULT_HEADER_STYLE, HEADER_COMPACT, HEADER_FULL, HEADER_STYLES
 from bot.store.puzzle_data import PuzzleData, AdditionalSheetData
 from bot.store.rollup_data import RollupData
 from bot.store.tag_group_data import MINIMETA_GROUP_TYPE, TagGroupData
@@ -9732,10 +9732,21 @@ class PuzzleService:
 
         return role
 
-    def gating_role_choices(self, guild):
-        """The roles a hunt can be moved to, highest first: everything but
-        @everyone and roles an integration manages."""
-        return sorted((r for r in guild.roles if not r.is_default() and not r.managed),
+    @staticmethod
+    def _join_would_grant_admin(guild, hunt, role) -> bool:
+        """Whether gating ``hunt`` to ``role`` would make solvers admins: on a
+        team-server hunt the lobby's Join gives the team role to the whole roster."""
+        if not hunt.roster_role_id:
+            return False
+        return (role.permissions.administrator
+                or role.id in role_gate.tier_role_ids(guild, ADMIN_ROLES))
+
+    def gating_role_choices(self, guild, hunt):
+        """The roles ``hunt`` can be moved to, highest first: everything but
+        @everyone, roles an integration manages, and an admin role the lobby's
+        Join would hand out."""
+        return sorted((r for r in guild.roles if not r.is_default() and not r.managed
+                       and not self._join_would_grant_admin(guild, hunt, r)),
                       key=lambda r: r.position, reverse=True)
 
     @pushes_board()
@@ -9745,13 +9756,19 @@ class PuzzleService:
         that were left behind. ``actor`` (an admin on the team's side) is added to it;
         with None (root helping from outside the team) nobody is. Nobody is
         copied from the old role. Returns the names of the categories and channels
-        that could not be updated. Raises RuntimeError("role_not_found" /
-        "role_not_allowed" / "role_empty")."""
+        that could not be updated; the roles moved away from are remembered until
+        a change reaches every channel, so picking the role again finishes the job.
+        Raises RuntimeError("hunt_archived" / "role_not_found" /
+        "role_not_allowed" / "role_is_admin" / "role_empty")."""
+        if hunt.archived:
+            raise RuntimeError("hunt_archived")
         role = guild.get_role(role_id)
         if role is None:
             raise RuntimeError("role_not_found")
         if role.is_default() or role.managed:
             raise RuntimeError("role_not_allowed")
+        if self._join_would_grant_admin(guild, hunt, role):
+            raise RuntimeError("role_is_admin")
 
         added = False
         if actor is not None and actor not in role.members:
@@ -9764,20 +9781,30 @@ class PuzzleService:
         if not added and not any(not m.bot for m in role.members):
             raise RuntimeError("role_empty")
 
-        old_role = (guild.get_role(hunt.role_id)
-                    if hunt.role_id and hunt.role_id != role.id else None)
+        leaving = {int(i) for i in (hunt.leaving_role_ids or "").split(",") if i}
+        leaving = (leaving | {hunt.role_id or 0}) - {role.id, 0}
+        old_roles = [r for r in map(guild.get_role, sorted(leaving)) if r is not None]
+        remembered = ",".join(str(r.id) for r in old_roles) or None
+        # Saved before Discord is touched: a restart partway must not lose them.
+        if remembered != hunt.leaving_role_ids:
+            HuntJsonDb.set_leaving_role_ids(hunt.id, remembered)
+            hunt.leaving_role_ids = remembered
         hunt.role_id = role.id
         HuntJsonDb.commit(hunt)
         drive_sharing.schedule_sync_hunt_shares(self.bot, hunt, guild=guild)
-        return await self._apply_gating_overwrites(guild, hunt, role, old_role)
+        failed = await self._apply_gating_overwrites(guild, hunt, role, old_roles)
+        if remembered and not failed:
+            HuntJsonDb.clear_leaving_role_ids(hunt.id, role.id, remembered)
+            hunt.leaving_role_ids = None
+        return failed
 
-    async def _apply_gating_overwrites(self, guild, hunt, role, old_role=None):
+    async def _apply_gating_overwrites(self, guild, hunt, role, old_roles=()):
         """Gate every category the hunt owns (overflow and voice ones included)
         to ``role``, and every channel in them. Discord does not reliably carry a
         category edit down to its channels, so each is written itself:
 
         - one that matched its category takes the category's new permissions;
-        - any other keeps what it has, loses ``old_role``, and is shut to
+        - any other keeps what it has, loses ``old_roles``, and is shut to
           @everyone and open to ``role`` and the bot.
 
         Returns the names of the categories and channels that could not be
@@ -9801,7 +9828,7 @@ class PuzzleService:
                 if held == before:
                     await write(channel, overwrites)
                     continue
-                wanted = {target: ow for target, ow in held.items() if target != old_role}
+                wanted = {target: ow for target, ow in held.items() if target not in old_roles}
                 for target, gate in overwrites.items():
                     merged = discord.PermissionOverwrite.from_pair(
                         *wanted.get(target, discord.PermissionOverwrite()).pair())
@@ -9815,11 +9842,16 @@ class PuzzleService:
                             confirm_existing_role=False):
         """Gate an OPEN hunt (role_id 0) to ``role_name``: set role_id and apply the
         Discord overwrite to every existing category and channel. Raises RuntimeError with
-        "already_gated" / "existing_role_confirm" / "role_not_applied". Returns the
+        "already_gated" / "role_is_admin" / "existing_role_confirm" /
+        "role_not_applied". Returns the
         list of category and channel names that failed to update (empty on success).
         """
         if hunt.role_id != 0:
             raise RuntimeError("already_gated")
+        # Before the role is resolved, which adds the requester to it.
+        named = discord.utils.get(guild.roles, name=role_name)
+        if named is not None and self._join_would_grant_admin(guild, hunt, named):
+            raise RuntimeError("role_is_admin")
 
         team_role = await self._resolve_gating_role(
             guild, role_name, requester, confirm_existing_role

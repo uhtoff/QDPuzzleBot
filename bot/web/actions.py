@@ -1964,6 +1964,8 @@ async def set_hunt_role(uid):
         s = str(exc)
         if "already_gated" in s:
             return jsonify({"error": "already_gated"}), 409
+        if s == "role_is_admin":
+            return jsonify({"error": "role_is_admin"}), 422
         if "existing_role_confirm" in s:
             return jsonify({
                 "needs_confirm": "existing_role",
@@ -1980,11 +1982,11 @@ async def set_hunt_role(uid):
     return jsonify({"ok": True, "failed_categories": failed})
 
 
-def role_choices(cog, guild) -> list[dict]:
+def role_choices(cog, guild, hunt_obj) -> list[dict]:
     """The team-role picker's rows. ``members`` counts people, not bots."""
     return [{"id": str(r.id), "name": r.name,
              "members": sum(1 for m in r.members if not m.bot)}
-            for r in cog.service.gating_role_choices(guild)]
+            for r in cog.service.gating_role_choices(guild, hunt_obj)]
 
 
 async def regate_from_body(cog, guild, hunt_obj, role_id: str, actor):
@@ -1995,8 +1997,8 @@ async def regate_from_body(cog, guild, hunt_obj, role_id: str, actor):
         return await cog.service.regate_hunt(guild, hunt_obj, role_id=int(role_id),
                                              actor=actor), None
     except RuntimeError as exc:
-        codes = {"role_not_found": 404, "role_not_allowed": 422,
-                 "role_empty": 422}
+        codes = {"hunt_archived": 403, "role_not_found": 404, "role_not_allowed": 422,
+                 "role_is_admin": 422, "role_empty": 422}
         if str(exc) not in codes:
             raise
         return None, (jsonify({"error": str(exc)}), codes[str(exc)])
@@ -2008,7 +2010,7 @@ async def regate_from_body(cog, guild, hunt_obj, role_id: str, actor):
 @login_required
 async def get_hunt_roles(uid):
     """The server's roles a hunt can be moved to. Admin only."""
-    ctx, _hunt_obj, cog, guild, err = await _route_ctx(
+    ctx, hunt_obj, cog, guild, err = await _route_ctx(
         _visible_hunt_by_uid(uid), allow_archived=True)
     if err:
         return err
@@ -2018,7 +2020,7 @@ async def get_hunt_roles(uid):
         return perm
     if guild is None:
         return jsonify({"error": "guild_unavailable"}), 503
-    return jsonify({"roles": role_choices(cog, guild)})
+    return jsonify({"roles": role_choices(cog, guild, hunt_obj)})
 
 
 # --- Hunt archive actions (admin only) -------------------------------------
