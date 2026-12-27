@@ -29,8 +29,8 @@ from bot.core.given import GivenOnMini
 from bot.store.answer_data import AnswerData
 from bot.core import category_layout, drive_sharing, file_tabs, hunt_archive, media_gc, mod_invite, role_gate, sheet_location, sheet_moves, sheet_ops, voice
 from bot.core.placements import (
-    answer_state, auto_place, effective_placements, eligible_targets, is_multi_answer, place, place_all,
-    place_on_join, set_answer_feeds_nothing, set_puzzle_feeds_nothing, unplace, unplace_all,
+    answer_state, auto_place, effective_placements, eligible_targets, every_answer_has_a_meta,
+    is_multi_answer, place, place_all, place_on_join, set_answer_feeds_nothing, set_puzzle_feeds_nothing, unplace, unplace_all,
 )
 from bot.core.constants import ADMIN_ROLES, STATUSES, PRIORITIES, UNSOLVED_STATUS, BACKSOLVED_STATUS, DEFAULT_HEADER_STYLE, HEADER_COMPACT, HEADER_FULL, HEADER_STYLES
 from bot.store.puzzle_data import PuzzleData, AdditionalSheetData
@@ -506,6 +506,13 @@ def feeds_targets(puzzle) -> list[PuzzleData]:
     mini's parent minimeta. Ordered by target name, de-duplicated."""
     fed = [gid for gid in puzzle.tags if puzzle.has_edge(gid, "feeds")]
     return _feeds_targets_from(fed, puzzle.mini_of, puzzle.id)
+
+
+def _feeds_only_solved(targets) -> bool:
+    """True when there is at least one target and every one is solved: nothing
+    still open needs the puzzle feeding them. One open target is enough to keep
+    that puzzle's priority (user, 2026-12-27)."""
+    return bool(targets) and all(t.solved for t in targets)
 
 
 _GLYPH_CHARS = frozenset("".join(GLYPHS.values()) + PRIMARY_MARKER)
@@ -1910,6 +1917,8 @@ class PuzzleService:
             # group (written by create_mini / _rehome_minis, never here).
             raise RuntimeError("mini_no_tags")
         fed_before = self._feeds_target_ids(puzzle)
+        newly_feeds = (edge == "feeds" and (group.target_puzzle_id or 0) > 0
+                       and not puzzle.has_edge(group.id, "feeds"))
         # A feeds tag that gives the puzzle its FIRST target, from a caller for
         # whom that moves the channel. The sheet follows it (groups hunt),
         # whether or not Discord can be reached for the channel itself.
@@ -1945,6 +1954,11 @@ class PuzzleService:
                 # Only a multi-answer puzzle needs to know where its answers are.
                 place_on_join(puzzle, group.id,
                               self._eligible(puzzle) if is_multi_answer(puzzle) else ())
+        # Only on joining: a priority raised by hand afterwards stays.
+        lowered = (newly_feeds and not puzzle.solved and puzzle.priority != "low"
+                   and self._no_longer_needed(puzzle))
+        if lowered:
+            puzzle.priority = "low"
         PuzzleJsonDb.commit(puzzle)
         if first_meta:
             await self._move_channel_to_first_meta(guild, puzzle, group)
@@ -1956,8 +1970,63 @@ class PuzzleService:
             await self._refresh_header_if_fed_changed(hunt, puzzle, fed_before)
         if guild is not None:
             await self._refresh_host_target_glyphs(guild, hunt, [group.id])
+            if lowered:
+                await self._refresh_pin_safe(guild, hunt, puzzle)
         if failed:
             raise SheetRefreshError(failed_group_ids=failed)
+
+    async def _refresh_pin_safe(self, guild, hunt, puzzle) -> None:
+        """Refresh *puzzle*'s pinned message; a failure is only logged."""
+        try:
+            await self.notifier.refresh_info(guild, hunt, puzzle)
+        except Exception:
+            logger.exception("could not refresh the pin of puzzle %s", puzzle.id)
+
+    def _no_longer_needed(self, puzzle) -> bool:
+        """Every answer *puzzle* is expected to give feeds another puzzle, and
+        all the puzzles it feeds are solved (user, 2026-12-27). False when that
+        cannot be worked out: a priority must never fail a tag."""
+        try:
+            return (_feeds_only_solved(feeds_targets(puzzle))
+                    and every_answer_has_a_meta(puzzle, self._eligible(puzzle)))
+        except Exception:
+            logger.exception("could not tell whether puzzle %s is still needed", puzzle.id)
+            return False
+
+    def _schedule_lower_feeders(self, guild, hunt, target) -> None:
+        """*target* has just been solved: its unsolved feeders (its minis too)
+        go to low priority, in the background because each needs its own lock
+        and the caller holds the target's. Never awaits, never raises."""
+        ids = [p.id for p in self._feeders_of(target) if not p.solved and p.priority != "low"]
+        if ids:
+            self._spawn_sheet_task(self._lower_feeders(guild, hunt, ids),
+                                   f"lowering the priority of puzzle {target.id}'s feeders")
+
+    async def _lower_feeders(self, guild, hunt, puzzle_ids) -> None:
+        """Set each of *puzzle_ids* to low priority if, read again under its own
+        lock, it is unsolved and _no_longer_needed. One lock at a time.
+        One board push at the end; pins best-effort. Never raises."""
+        lowered = []
+        for puzzle_id in puzzle_ids:
+            try:
+                async with puzzle_lock(puzzle_id):
+                    puzzle = PuzzleJsonDb.get_by_attr(id=puzzle_id)
+                    if (puzzle is None or puzzle.solved or puzzle.priority == "low"
+                            or not self._no_longer_needed(puzzle)):
+                        continue
+                    puzzle.priority = "low"
+                    PuzzleJsonDb.commit(puzzle)
+                    lowered.append(puzzle)
+            except Exception:
+                logger.exception("could not lower the priority of puzzle %s", puzzle_id)
+        if not lowered:
+            return
+        try:
+            await self.notifier.board_changed(hunt)
+        except Exception:
+            logger.exception("lowered priorities: board push failed")
+        for puzzle in lowered:
+            await self._refresh_pin_safe(guild, hunt, puzzle)
 
     async def _move_channel_to_first_meta(self, guild, puzzle, group) -> None:
         """Best-effort: the tag is already written, so a failed move is logged,
@@ -5516,6 +5585,8 @@ class PuzzleService:
                                             answer=added, targets=targets)
 
             failed_group_ids, failed_puzzle_ids = await self._enter_solved(guild, hunt, puzzle)
+            if not was_solved:
+                self._schedule_lower_feeders(guild, hunt, puzzle)
             # Complete now: drop feeds tags to metas holding none of its answers.
             failed_group_ids.extend((await self._untag_unused_feeds(puzzle, guild, hunt))[1])
 
@@ -6286,6 +6357,7 @@ class PuzzleService:
                                         targets=new_targets)
             # _enter_solved ends with its own commit (after the sheet move).
             failed_group_ids, failed_puzzle_ids = await self._enter_solved(guild, hunt, puzzle)
+            self._schedule_lower_feeders(guild, hunt, puzzle)
             # Now complete: drop feeds tags to metas holding none of its answers.
             failed_group_ids.extend((await self._untag_unused_feeds(puzzle, guild, hunt))[1])
         elif was_solved and not puzzle.solved:
@@ -7686,7 +7758,7 @@ class PuzzleService:
             hunt_id=hunt.id,
             start_time=datetime.datetime.now(tz=pytz.UTC),
             status='unstarted',
-            priority='medium',
+            priority='low' if minimeta.solved else 'medium',
             # In hand before the tag exists: the sheet code reads it to place
             # the mini's tab in its parent's file.
             mini_of=minimeta.id,
@@ -8138,6 +8210,10 @@ class PuzzleService:
         )
         if is_meta:
             new_puzzle.is_target = True
+        elif (round_data is not None and (round_data.target_puzzle_id or 0) > 0
+                and default_edge_for_group(round_data) == "feeds"
+                and _feeds_only_solved(_feeds_targets_from([round_data.id]))):
+            new_puzzle.priority = "low"
         new_puzzle.header_layout = self._header_layout_for(hunt)
         # Another team's hand-set URL beats the bot's guess (and applies even
         # when this hunt has no base URL of its own).

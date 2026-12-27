@@ -100,6 +100,24 @@ def is_multi_answer(puzzle: PuzzleData) -> bool:
     return max(len(puzzle.answers or []), puzzle.expected_answers or 0) >= 2
 
 
+def every_answer_has_a_meta(puzzle: PuzzleData, eligible: Collection[int]) -> bool:
+    """Whether every answer *puzzle* is expected to give has a meta to go to
+    (user, 2026-12-27). An answer already in must be placed on one, or be marked
+    "feeds nothing". An answer still to come has no placement to read, so it
+    needs a meta of its own: one the puzzle feeds that holds none of its answers.
+    Three answers expected and one meta fed: False, the others could go anywhere.
+    A child puzzle's answers all go to its parent: always True.
+    *eligible*: the puzzle's eligible groups (see effective_placements)."""
+    if puzzle.mini_of:
+        return True
+    answers = puzzle.answers or []
+    if any(answer_state(a, eligible) == "unassigned" for a in answers):
+        return False
+    used = {gid for a in answers for gid in effective_placements(a, eligible)}
+    to_come = max((puzzle.expected_answers or 1) - len(answers), 0)
+    return to_come <= len(set(eligible) - used)
+
+
 def place_on_join(puzzle: PuzzleData, gid: int, eligible: Collection[int]) -> bool:
     """A feeds tag to a group with a target: which answers join it.
 

@@ -344,7 +344,10 @@ dashboard, in the puzzle's pinned message in Discord and on its sheet.
 - **Status:** *Unstarted, In Progress, Stuck, Needs Extraction, Needs Submission*; once a
   puzzle is solved, *Solved* or *Backsolved*. (*Unsolved* and *Partially Solved* also
   appear, set by solving and unsolving, not by you.)
-- **Priority:** *Low, Medium, High, Very High*.
+- **Priority:** *Low, Medium, High, Very High*. When a metapuzzle is solved, the unsolved
+  puzzles feeding it go to *Low*, unless they also feed one that is still open or expect more
+  answers than they have metapuzzles to feed. A puzzle added to a solved metapuzzle goes to
+  *Low* the same way. You can raise it again.
 - **Type:** any label you like, such as `crossword` or `image quiz`.
 
 *From Discord:* `!status stuck`, `!priority high`, `!type crossword` in the puzzle's
