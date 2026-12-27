@@ -3,7 +3,7 @@
 // (unzoomed) image px; the overlay's Layer maths does the work (see pieces.ts).
 import type { ViewTransform } from "./canvasMath";
 import { boardLimits, type Limits } from "./boardExtent";
-import { dragLayer, handleAt, handlePoints, normalizeDeg } from "./overlay/geometry";
+import { HANDLE_PX, dragLayer, handleAt, handlePoints, normalizeDeg } from "./overlay/geometry";
 import type { Point } from "./overlay/types";
 import { layerToPiece, pieceToLayer } from "./pieces";
 import type { MarkPatch } from "./markupCache";
@@ -82,19 +82,32 @@ export function piecePatch(m: MediaMark, handle: PieceHandle, g: PieceGeometry):
   return null;
 }
 
+/** The side of a drawn handle, in screen px. */
+export const HANDLE_SIDE = HANDLE_PX * 1.25;
+
 type Box = { x: number; y: number; w: number; h: number };
 
 /** Where the Lock / Remove bar goes, all in screen px relative to the frame's top-left.
  *  Centred under the piece's on-screen box; with no room below inside the frame it goes
  *  above; with room for neither (a piece as tall as the view) it is pinned inside the
- *  frame's bottom edge. Always clamped inside the frame horizontally. */
+ *  frame's bottom edge. Always clamped inside the frame horizontally.
+ *
+ *  `handle` is the middle of the rotate handle, when one is drawn. It stands off the piece's own
+ *  top edge, so it points at the bar when the piece is upside down (bar below) or upright (bar
+ *  above): the bar goes beyond it, and is pinned to the top edge if it would cover it at the
+ *  bottom one. */
 export function placePieceBar(
-  box: Box, frame: { w: number; h: number }, bar: { w: number; h: number }, gap = 10,
+  box: Box, frame: { w: number; h: number }, bar: { w: number; h: number },
+  handle: Point | null = null, gap = 10,
 ): { left: number; top: number; placement: "below" | "above" | "pinned" } {
   const left = Math.max(0, Math.min(frame.w - bar.w, box.x + box.w / 2 - bar.w / 2));
-  const below = box.y + box.h + gap;
+  const r = HANDLE_SIDE / 2;
+  const below = Math.max(box.y + box.h, handle ? handle.y + r : -Infinity) + gap;
   if (below + bar.h <= frame.h) return { left, top: below, placement: "below" };
-  const above = box.y - gap - bar.h;
+  const above = Math.min(box.y, handle ? handle.y - r : Infinity) - gap - bar.h;
   if (above >= 0) return { left, top: above, placement: "above" };
-  return { left, top: Math.max(0, frame.h - bar.h), placement: "pinned" };
+  const bottom = Math.max(0, frame.h - bar.h);
+  const covers = handle !== null && handle.y + r > bottom && handle.y - r < bottom + bar.h
+    && handle.x + r > left && handle.x - r < left + bar.w;
+  return { left, top: covers ? 0 : bottom, placement: "pinned" };
 }
