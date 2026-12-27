@@ -1,8 +1,8 @@
 # Hand test: Change role and the Helping page (on test)
 
-**Results so far (user, on test, 2026-12-27):** checks 6, 7 and 9 pass, and re-picking the current role
+**Results so far (user, on test, 2026-12-27):** checks 6 to 9 pass, and re-picking the current role
 repairs `#general`. Check 3 failed: nothing was posted to the bot channel; fixed in `d2e152ee`, to be
-run again once that is on test. No result recorded yet for 2, 4, 5 and 8, or for the rest of 1.
+run again once that is on test. No result recorded yet for 2, 4 and 5, or for the rest of 1.
 
 The first role change found channels left behind, fixed in `cb6d669a`. The setup is written from the code. Needs: your root account, a test server with
 two roles that each have a member (call them **Right** and **Wrong**, with you in neither), and a
