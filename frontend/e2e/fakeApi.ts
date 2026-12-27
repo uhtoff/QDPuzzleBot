@@ -353,6 +353,22 @@ export class FakeApi {
     return json({ error: "not_mocked" }, 404);
   }
 
+  /** Hand-added tabs nobody has registered (GET/POST /hunts/<uid>/unregistered-tabs). */
+  unregisteredTabs: { spreadsheet_id: string; page_id: string; title: string; place: string; url: string; puzzle_id: number | null }[] = [];
+
+  /** register_tab (bot/web/actions.py): the tab leaves the list and joins the puzzle's sheets,
+   *  or the hunt's. */
+  private registerTab(b: Record<string, unknown>): Reply {
+    const at = this.unregisteredTabs.findIndex((t) => t.spreadsheet_id === b.spreadsheet_id && t.page_id === b.page_id);
+    if (!("puzzle_id" in b)) return json({ error: "bad_request" }, 400);
+    if (at < 0) return json({ error: "tab_not_found" }, 409);
+    const [t] = this.unregisteredTabs.splice(at, 1);
+    const sheet = { id: 900 + Number(t.page_id), name: t.title, page_id: t.page_id, url: t.url };
+    if (b.puzzle_id === null) this.detail.hunt_sheets.push(sheet);
+    else this.eachCopy(b.puzzle_id as number, (p) => { p.sheets = [...p.sheets, { ...sheet, manual: true, registered: true }]; });
+    return json({ ok: true, moved: false, original_left: false, sheet });
+  }
+
   /** A picture the fake hunt holds: given bytes, or named by an evidence item or puzzle image. */
   private knownMedia(id: number): boolean {
     return this.media.has(id)
@@ -398,6 +414,7 @@ export class FakeApi {
       if (p === "/api/auth/me") return json({ authenticated: true, user: fx.me, ...(this.uploadMaxBytes != null ? { upload_max_bytes: this.uploadMaxBytes } : {}) });
       if (p === "/api/hunts") return json(fx.hunts);
       if (p === `/api/hunts/${HUNT_UID}`) return json(this.detail);
+      if (p === `/api/hunts/${HUNT_UID}/unregistered-tabs`) return json({ tabs: clone(this.unregisteredTabs), unread: [] });
       if (p === "/api/guilds") return json({ guilds: fx.guilds });
       if (p === "/api/evidence") return json(clone(this.evidence));
       if (/^\/api\/hunts\/[^/]+\/canvases$/.test(p)) return json({ canvases: [] });
@@ -413,6 +430,11 @@ export class FakeApi {
       if (/^\/api\/rollups\/\d+\/answers$/.test(p)) return json({ mode: "round", answers: [] });
       if (/^\/api\/avatars\/\w+\.svg$/.test(p)) return { status: 404, body: {} };
       return null;
+    }
+    if (method === "POST" && p === `/api/hunts/${HUNT_UID}/unregistered-tabs`) return this.registerTab(b);
+    if (method === "DELETE" && (m = p.match(/^\/api\/puzzles\/(\d+)\/sheets\/(\d+)$/))) {
+      this.eachCopy(+m[1], (pz) => { pz.sheets = pz.sheets.filter((x) => x.id !== +m![2]); });
+      return json({ ok: true });
     }
     if (method === "POST" && (m = p.match(/^\/api\/puzzles\/(\d+)\/images$/)) && typeof b.media_id === "number" && this.media.has(b.media_id)) {
       const list = this.puzzleImages.get(+m[1]) ?? [];

@@ -173,6 +173,7 @@ EXPECTED = [
     # --- Anyone: ungated on purpose, and pinned here so that dropping a gate
     # onto one of these, or off one of the tiers above, has to be written down.
     ("add_mini", "anyone"),
+    ("register_sheet", "anyone"),      # like add_sheet; it deletes nothing
     ("add_sheet", "anyone"),           # Create area; only removal is gated
     ("answers", "anyone"),
     ("feeders", "anyone"),

@@ -63,6 +63,20 @@ async def test_cog_renames_only_the_tabs_that_follow_the_pattern():
 
 
 @pytest.mark.asyncio
+async def test_cog_renames_a_registered_tab_but_not_one_the_poller_listed():
+    """!register_sheet put the puzzle's name on the tab, so it follows the puzzle.
+    A tab the poller listed is named by its own title, whatever that looks like."""
+    cog = _cog({111: "Grid (Child Two)", 222: "Solver tab (Child Two)"})
+    puzzle = make_puzzle(id=2, name="Enfant Deux")
+    registered = _extra(10, 111, "Grid (Child Two)", solver_tab=True)
+    registered.puzzle_name = "Grid"
+    listed = _extra(11, 222, "Solver tab (Child Two)", solver_tab=True)
+    listed.puzzle_name = "Solver tab (Child Two)"
+    puzzle.additional_sheets = [registered, listed]
+    assert await cog.rename_extra_tabs(puzzle, "Child Two") == [(registered, "Grid (Enfant Deux)")]
+
+
+@pytest.mark.asyncio
 async def test_cog_avoids_a_title_already_taken_and_does_nothing_without_extras():
     cog = _cog({111: "Scratch (Child Two)", 555: "Scratch (Enfant Deux)"})
     puzzle = make_puzzle(id=2, name="Enfant Deux")

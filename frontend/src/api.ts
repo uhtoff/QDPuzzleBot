@@ -158,6 +158,16 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
       return "You can't add sheets to a solved puzzle.";
     case "sheet_not_found":
       return "That sheet no longer exists — refresh and try again.";
+    case "tab_not_found":
+      return "That tab isn't there any more, or it already belongs to a puzzle.";
+    case "tab_being_edited":
+      return "Someone is typing in that tab, so it was left where it is. Try again in a moment.";
+    case "puzzle_has_no_sheet":
+      return "That puzzle has no sheet of its own yet, so a tab can't be put with it.";
+    case "register_failed":
+      return "Google Sheets refused the change, so the tab was left as it was. Try again shortly.";
+    case "gsheet_unavailable":
+      return "Google Sheets isn't available right now.";
     case "already_own_category":
       return "This meta already has its own Discord category.";
     case "no_template_category":
@@ -488,6 +498,38 @@ export function useRemoveHuntSheet(uid: string) {
   return useMutation({
     mutationFn: ({ sheetId }: { sheetId: number }) =>
       apiSend<{ ok: boolean }>(`/api/hunts/${uid}/sheets/${sheetId}`, "DELETE"),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
+  });
+}
+
+/** A tab someone added by hand that belongs to nothing yet. */
+export interface UnregisteredTab {
+  spreadsheet_id: string;
+  page_id: string;
+  title: string;
+  /** Which spreadsheet it is in, in words. */
+  place: string;
+  url: string | null;
+  /** The puzzle its title names, if it clearly names one. */
+  puzzle_id: number | null;
+}
+
+/** On a click only: it reads every spreadsheet the hunt shares between puzzles. */
+export function useFindUnregisteredTabs(uid: string) {
+  return useMutation({
+    mutationFn: () =>
+      apiGet<{ tabs: UnregisteredTab[]; unread: string[] }>(`/api/hunts/${uid}/unregistered-tabs`),
+  });
+}
+
+/** Register one tab to a puzzle, or to the hunt (`puzzleId` null). */
+export function useRegisterTab(uid: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ tab, puzzleId }: { tab: UnregisteredTab; puzzleId: number | null }) =>
+      apiSend<{ ok: boolean; moved: boolean; original_left: boolean }>(
+        `/api/hunts/${uid}/unregistered-tabs`, "POST",
+        { spreadsheet_id: tab.spreadsheet_id, page_id: tab.page_id, puzzle_id: puzzleId }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
   });
 }

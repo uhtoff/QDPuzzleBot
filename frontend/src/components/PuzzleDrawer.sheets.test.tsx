@@ -76,6 +76,15 @@ describe("PuzzleDrawer sheets list", () => {
     expect(html.indexOf('aria-label="Remove sheet"')).toBeGreaterThan(html.indexOf("Scratch"));
     expect(html.indexOf('aria-label="Remove sheet"')).toBeLessThan(html.indexOf("Matching"));
   });
+  it("offers to take a registered tab off the list, but not one listed from the puzzle's own file", () => {
+    const html = render([
+      sheet(1, "scratch", { manual: true, registered: false }),
+      sheet(2, "Grid copy", { manual: true, registered: true }),
+    ]);
+    expect(removeCount(html)).toBe(0);
+    expect(html.match(/aria-label="Take off the list"/g)).toHaveLength(1);
+    expect(html.indexOf('aria-label="Take off the list"')).toBeGreaterThan(html.indexOf("Grid copy"));
+  });
   it("still offers remove when matching is absent (an older payload)", () => {
     expect(removeCount(render([sheet(1, "A"), sheet(2, "B")]))).toBe(2);
   });

@@ -47,7 +47,7 @@ from bot.core.sheet_location import (DEFAULT_SHEET_MODE, SHEET_MODES, additional
 import bot.core.discord_channels as _channels
 from bot.core.hub_archive_run import archive_summary as _archive_summary, run_archive_to_hub
 from bot.core import matching
-from bot.core.refusals import (MINI_REFUSALS, below_minis_message, fold_sheets_summary,
+from bot.core.refusals import (REGISTER_REFUSALS, MINI_REFUSALS, below_minis_message, fold_sheets_summary,
                                 sheet_move_refusal)
 from bot.core import sheet_ops
 from bot.core import category_layout, hunt_archive, media_gc, mod_invite, multi_team, role_panel, server_setup, team_invites
@@ -2328,6 +2328,90 @@ class Puzzles(commands.Cog):
         await self.info(ctx, update=True)
         return None
 
+    # No mutex decorator: sheet_ops.register_tab takes the locks, the hunt's
+    # register lock before the puzzle's, and the menu below waits for a person.
+    @commands.command()
+    async def register_sheet(self, ctx, *, name: str = ""):
+        """*Make a tab someone added by hand one of this puzzle's sheets.*
+
+        Usage: `!register_sheet` · `!register_sheet <tab name>`
+        Example: `!register_sheet Grid copy`
+        Run in a puzzle's channel: the tab becomes one of its sheets and is
+        renamed "Grid copy (Puzzle)". Run anywhere else in the hunt to make it
+        one of the hunt's working sheets. With no name it offers the tabs nobody
+        has registered. A tab in another spreadsheet is moved beside its puzzle,
+        so **its link changes**. A tab added to a puzzle's own spreadsheet is
+        listed by itself within a few minutes."""
+        puzzle = self.get_puzzle(ctx)
+        hunt = self.get_hunt(ctx)
+        if hunt is None:
+            return await ctx.send(
+                ":x: This channel isn't part of a hunt, so there are no tabs to register.")
+        quiet = discord.AllowedMentions.none()
+        try:
+            tabs, unread = await self.service.find_unregistered_tabs(hunt, puzzle)
+        except RuntimeError as exc:
+            if str(exc) not in REGISTER_REFUSALS:
+                raise
+            return await ctx.send(f":x: {REGISTER_REFUSALS[str(exc)]}")
+        missed = (f"\n:warning: I couldn't read {', '.join(unread)}." if unread else "")
+        if not tabs:
+            return await ctx.send(f":x: There are no unregistered tabs.{missed}", allowed_mentions=quiet)
+
+        wanted = name.strip().strip('"').strip()
+        matches = [t for t in tabs if t.title.strip().casefold() == wanted.casefold()]
+        if len(matches) == 1:
+            tab = matches[0]
+        else:
+            if matches:
+                lead = f"More than one tab is called **{wanted}**. Which one?"
+            elif wanted:
+                lead = f"No unregistered tab is called **{wanted}**. Is it one of these?"
+            else:
+                lead = (f"Which tab belongs to **{puzzle.name}**?" if puzzle is not None
+                        else f"Which tab is a working sheet of **{hunt.name}**?")
+            tab = await self._pick_tab(ctx, lead, matches or tabs, missed)
+            if tab is None:
+                return None
+        try:
+            done = await sheet_ops.register_tab(
+                self.service, ctx.guild, hunt, puzzle.id if puzzle is not None else None,
+                tab.spreadsheet_id, tab.page_id, added_by=ctx.author.display_name)
+        except RuntimeError as exc:
+            if str(exc) not in REGISTER_REFUSALS:
+                raise
+            return await ctx.send(f":x: {REGISTER_REFUSALS[str(exc)]}")
+        # The service announces it in the puzzle's channel (or the hunt's), so
+        # reply only from elsewhere, or when something is left to do by hand.
+        lines = []
+        home = puzzle.channel_id if puzzle is not None else hunt.channel_id
+        if ctx.channel.id != home:
+            lines.append(f":white_check_mark: Registered **{done.sheet.puzzle_name}**: {done.url}")
+        if done.original_left:
+            lines.append(f":warning: I couldn't delete the old copy of **{tab.title}** in "
+                         f"{tab.place}. Please delete it by hand.")
+        if lines:
+            await ctx.send("\n".join(lines), allowed_mentions=quiet)
+        return None
+
+    async def _pick_tab(self, ctx, lead, tabs, footnote=""):
+        """Offer *tabs* (register_tabs.FoundTab) as buttons; the one clicked, or
+        None when cancelled or timed out. A message holds 25 buttons."""
+        shown = tabs[:20]
+        view = ChoiceView(ctx.author.id, [
+            *((str(i), f"{t.title} · {t.place}"[:80], discord.ButtonStyle.primary)
+              for i, t in enumerate(shown)),
+            ("cancel", "Cancel", discord.ButtonStyle.secondary)], timeout=60.0)
+        more = (f"\n…and {len(tabs) - len(shown)} more: use `!register_sheet <tab name>`."
+                if len(tabs) > len(shown) else "")
+        view.message = await ctx.send(f"{lead}{more}{footnote}"[:1900], view=view,
+                                      allowed_mentions=discord.AllowedMentions.none())
+        await view.wait()
+        if view.value in (None, "cancel"):
+            await ctx.send(":x: Cancelled. Nothing was registered.")
+            return None
+        return shown[int(view.value)]
+
     # -- The deliberate sheet moves (sheet engine stage 4) -----------------------
     #
     # No with_puzzle_mutex on these: bot/core/sheet_ops.py takes the locks (the
@@ -2453,8 +2537,8 @@ class Puzzles(commands.Cog):
         of that puzzle's sheets, or anywhere else in the hunt to remove one of the
         hunt's own. Organisers/admins only — it deletes the Google tab, so it is
         gated like the other deletes; `!add_sheet` stays open. A tab solvers made
-        in the puzzle's own file is only taken off the list: the tab stays. Alias:
-        `!delete_sheet`."""
+        (in the puzzle's own file, or registered with `!register_sheet`) is only
+        taken off the list: the tab stays. Alias: `!delete_sheet`."""
         puzzle = self.get_puzzle(ctx)
         hunt = self.get_hunt(ctx)
 
@@ -2467,10 +2551,11 @@ class Puzzles(commands.Cog):
             if number < 1 or number > len(sheets):
                 return await ctx.send(
                     f":x: No hunt sheet #{number}. Use !list_sheets to see them.")
-            name = sheets[number - 1].puzzle_name
+            sheet = sheets[number - 1]
             await self.service.remove_hunt_sheet_by_index(hunt, number)
+            kept = " (its tab stays in the sheet)" if sheet.solver_tab is True else ""
             return await ctx.send(
-                f":white_check_mark: Removed sheet {name} from the hunt.")
+                f":white_check_mark: Removed sheet {sheet.puzzle_name} from the hunt{kept}.")
 
         if number < 1 or number > len(puzzle.additional_sheets):
             return await ctx.send(f":x: No additional sheet #{number}. Use !list_sheets to see them.")

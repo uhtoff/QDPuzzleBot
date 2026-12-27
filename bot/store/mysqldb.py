@@ -994,6 +994,16 @@ class MySQLAdditionalSheetsDb(_MySQLBaseDb):
         )
         return {str(r["google_page_id"]) for r in rows}
 
+    def files_with_ignored_tabs(self, spreadsheet_ids) -> set:
+        """Those of *spreadsheet_ids* a tab was once taken off the list in."""
+        ids = [str(i) for i in spreadsheet_ids if i]
+        if not ids:
+            return set()
+        rows = self._fetch_all(
+            "SELECT DISTINCT google_sheet_id FROM ignored_file_tabs WHERE google_sheet_id IN ("
+            + ", ".join(["%s"] * len(ids)) + ")", tuple(ids))
+        return {r["google_sheet_id"] for r in rows}
+
 
 class MySQLRollupJsonDb(_MySQLBaseDb):
     TABLE_NAME = 'rollups'

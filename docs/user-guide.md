@@ -432,6 +432,15 @@ A tab you add yourself inside a puzzle's spreadsheet shows up in the list too, w
 five minutes, marked *manually added*. Those have no remove button: rename or delete the tab
 in Google Sheets and the list follows.
 
+A tab added to a spreadsheet that several puzzles share (a group's, or the hunt's) isn't
+listed by itself, because nothing says whose it is. Type `!register_sheet Grid copy` in the
+puzzle's channel: the tab is renamed *Grid copy (Puzzle Name)* and joins the puzzle's list,
+and from then on it turns green and moves with its puzzle. With no name, the bot offers the
+tabs it doesn't know. If the tab was in a different spreadsheet from the puzzle it is moved
+there, so its link changes. An organiser can do several at once
+(see [Maintenance](#maintenance)), and can take a wrongly matched tab off the list with the
+bin beside it; the tab itself stays.
+
 Sheets that belong to no puzzle (something found in the hunt's alt text before you know
 which puzzle it is for) go under **Hunt working sheets**, in the hunt info line at the top
 of the board.
@@ -2132,11 +2141,17 @@ canvas, and can rename or delete one. Everyone can draw regions on it.
 The **Manage** view's **Maintenance** section repairs things. Organisers who aren't admins
 see only this section and the **Canvas view** switch.
 
+- **Unregistered tabs** is for tabs people added by hand to a spreadsheet that several
+  puzzles share. **Find tabs** lists the ones that belong to nothing yet, each with a link
+  and the spreadsheet it is in. Choose the puzzle each belongs to (it is filled in already
+  when the tab's name contains the puzzle's), or **The hunt** to make it a hunt working
+  sheet, then press **Register**. Rows with nothing chosen are left alone.
 - **Reconcile Discord ↔ Database** is a self-repair pass: it finds missing channels,
   sheets and tabs and puts them right, refreshes the roll-up tables, the Meta Matching tab
   and the **Feeds:** links, and in a files-mode hunt puts misplaced or misnamed puzzle
   files back. **Report (dry run)** shows what it would do; **Apply fixes** does it.
-  Deleting leftovers that belong to nothing is a separate step that asks you to type
+  Deleting leftovers that belong to nothing (tabs too, so register any worth keeping first)
+  is a separate step that asks you to type
   `delete orphans`. It can do just one half: choose **Discord only** or **Sheets only**
   before pressing Report or Apply (**Both** is the default). Discord only checks channels
   and categories and makes no Google Sheets calls, so it is the one to use when the Sheets

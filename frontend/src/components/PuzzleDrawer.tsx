@@ -521,8 +521,9 @@ export function PuzzleDrawer({ puzzle, parent = null, onOpenPuzzle, detail, voic
                       manually added
                     </Text>
                   )}
-                  {/* Organiser-tier on the server: it deletes the Google tab. */}
-                  {editable && canManage && !s.manual && !s.matching && (
+                  {/* Organiser-tier on the server: it deletes the Google tab. A registered
+                      tab is only taken off the list, so a wrong match can be put right. */}
+                  {editable && canManage && (!s.manual || s.registered) && !s.matching && (
                     <ActionIcon
                       variant="subtle"
                       color="red"
@@ -530,7 +531,8 @@ export function PuzzleDrawer({ puzzle, parent = null, onOpenPuzzle, detail, voic
                         removeSheet.mutate({ puzzleId: puzzle.id, sheetId: s.id }, { onError: notifyError })
                       }
                       loading={removeSheet.isPending}
-                      aria-label="Remove sheet"
+                      aria-label={s.registered ? "Take off the list" : "Remove sheet"}
+                      title={s.registered ? "Take off the list (the tab stays in Google Sheets)" : undefined}
                     >
                       <IconTrash size={14} />
                     </ActionIcon>

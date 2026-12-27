@@ -77,6 +77,7 @@ def _fresh_lock_registries(monkeypatch):
 
     for registry in (locks._PUZZLE_LOCKS, locks._ROLLUP_LOCKS, locks._HUNT_CREATE_LOCKS,
                      locks._GROUP_LOCKS, locks._HUNT_SHEET_LOCKS, locks._SHEET_FILE_LOCKS,
+                     locks._REGISTER_LOCKS,
                      team_invites._delivery_locks):
         registry.clear()
     monkeypatch.setattr(category_layout, "layout_lock", asyncio.Lock())

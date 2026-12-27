@@ -42,6 +42,7 @@ from bot.core.sheet_location import (DEFAULT_SHEET_MODE, SHEET_MODES, additional
 from bot.store import GuildSettingsDb, HuntJsonDb, HuntInviteDb, HuntAccessLogDb, MultiTeamDb
 from bot.web import team_access
 from bot.utils.urls import page_url_key
+from bot.core import sheet_ops
 from bot.core.locks import (puzzle_lock, puzzles_lock, convert_lock_ids, with_minis_lock_ids,
                             group_type_done, hunt_create_lock,
                             hunt_sheet_lock, run_group_locked,
@@ -588,6 +589,61 @@ async def remove_hunt_sheet(uid, sheet_id):
         except (discord.RateLimited, discord.HTTPException) as exc:
             return _discord_error_response(exc)
         return jsonify({"ok": True})
+
+
+@actions_bp.route("/hunts/<uid>/unregistered-tabs", methods=["GET"])
+@login_required
+async def unregistered_tabs(uid):
+    """The tabs of the hunt's shared spreadsheets that belong to nothing, with
+    the puzzle each one's title names, if any. Reads every such spreadsheet, so
+    the dashboard asks only on a click. The list half of `!register_sheet`."""
+    ctx, hunt_obj, cog, guild, err = await _route_ctx(
+        _visible_hunt_by_uid(uid), tier="organiser")
+    if err:
+        return err
+    assert ctx is not None and hunt_obj is not None and cog is not None
+    try:
+        tabs, unread = await cog.service.find_unregistered_tabs(hunt_obj)
+    except RuntimeError as exc:
+        return jsonify({"error": _error_slug(exc)}), 503
+    return jsonify({
+        "tabs": [{"spreadsheet_id": t.spreadsheet_id, "page_id": t.page_id, "title": t.title,
+                  "place": t.place, "url": t.url, "puzzle_id": t.puzzle_id} for t in tabs],
+        "unread": unread,
+    })
+
+
+@actions_bp.route("/hunts/<uid>/unregistered-tabs", methods=["POST"])
+@login_required
+async def register_tab(uid):
+    """Make one such tab a puzzle's sheet, or the hunt's own (`!register_sheet`).
+
+    Body: {"spreadsheet_id", "page_id", "puzzle_id": id or null for the hunt}.
+    One tab per request: the dashboard sends its list one after another and
+    shows each result as it comes."""
+    ctx, hunt_obj, cog, guild, err = await _route_ctx(
+        _visible_hunt_by_uid(uid), tier="organiser")
+    if err:
+        return err
+    assert ctx is not None and hunt_obj is not None and cog is not None
+    body = await request.get_json(silent=True) or {}
+    spreadsheet_id, page_id = body.get("spreadsheet_id"), str(body.get("page_id") or "")
+    puzzle_id = body.get("puzzle_id")
+    # A missing puzzle_id is a mistake, not "the hunt": that has to be said (null).
+    if (not isinstance(spreadsheet_id, str) or not page_id.isdecimal() or "puzzle_id" not in body
+            or not (puzzle_id is None or type(puzzle_id) is int)):
+        return jsonify({"error": "bad_request"}), 400
+    try:
+        done = await sheet_ops.register_tab(
+            cog.service, guild, hunt_obj, puzzle_id, spreadsheet_id, page_id,
+            added_by=_display_name(current_user() or {}))
+    except RuntimeError as exc:
+        return jsonify({"error": _error_slug(exc)}), 409
+    await _audit("register_tab", puzzle_id=puzzle_id, hunt_uid=ctx["hunt"]["uid"])
+    return jsonify({
+        "ok": True, "moved": done.moved, "original_left": done.original_left,
+        "sheet": {"id": done.sheet.id, "name": done.sheet.puzzle_name, "url": done.url},
+    })
 
 
 @actions_bp.route("/puzzles/<int:puzzle_id>/solve", methods=["POST"])

@@ -35,7 +35,7 @@ reading all of them. Tiers nest — `ORGANISER_ROLES` includes the admin role na
 
 | Tier | Area | Commands |
 |---|---|---|
-| **Anyone** | Create | `!puzzle` (`!p`) · `!add_mini` · `!add_sheet` |
+| **Anyone** | Create | `!puzzle` (`!p`) · `!add_mini` · `!add_sheet` · `!register_sheet` |
 | | Solve | `!solve` (`!s`) · `!backsolve` (`!bs`) · `!unsolve` (`!u`) · `!mark_as_complete` · `!add_answer` · `!change_solution` · `!partial` (`!ps`) · `!answers` · `!feeders` · `!remove_answer` · `!solve_mini` · `!unsolve_mini` · `!add_given` · `!edit_given` · `!remove_given` · `!given` |
 | | Tag | `!feeds` · `!feeds_only` · `!informs` · `!informs_only` · `!groups_with` · `!groups_only_with` · `!remove_from` · `!feeds_nothing` · `!feeds_something` |
 | | Annotate | `!note` · `!erase_note` · `!clue` · `!clues` · `!link` · `!status` · `!priority` · `!type` |
@@ -257,8 +257,9 @@ which puzzle it belongs to.
 | Command | Aliases | Arguments | Does |
 |---|---|---|---|
 | `!add_sheet` | | `sheet-name` | Add an extra working sheet. In a puzzle channel it belongs to that puzzle (which must be unsolved); anywhere else in the hunt it belongs to the hunt. |
+| `!register_sheet` | | `[tab name]` | Make a tab someone added by hand one of this puzzle's sheets, renamed "name (Puzzle)"; anywhere else in the hunt, one of the hunt's working sheets. For the spreadsheets several puzzles share: a tab added to a puzzle's own spreadsheet is listed by itself within a few minutes. With no name, or one that fits no tab or several, it offers the tabs as buttons. A tab in a different spreadsheet from its puzzle is moved beside it, so **its link changes**; refused while someone is typing in it. Works on solved puzzles. Dashboard: **Manage → Maintenance → Unregistered tabs** (organisers). |
 | `!list_sheets` | `!list_additional_sheets` | — | List the puzzle's sheets, or the hunt's own, with links and numbers. A puzzle with given answers lists its **Matching** tab here too. |
-| `!remove_sheet` | `!delete_sheet` | `number` | Remove a sheet by its number, from this puzzle or from the hunt. **Organisers/admins only** — it deletes the Google tab. It refuses a puzzle's **matching tab** (the sheet a puzzle with given answers keeps for sorting them): ":x: The matching tab belongs to this puzzle's given answers and can't be removed." That tab goes only with its puzzle. |
+| `!remove_sheet` | `!delete_sheet` | `number` | Remove a sheet by its number, from this puzzle or from the hunt. **Organisers/admins only** — it deletes the Google tab, except for a tab made by hand or registered with `!register_sheet`, which is only taken off the list. It refuses a puzzle's **matching tab** (the sheet a puzzle with given answers keeps for sorting them): ":x: The matching tab belongs to this puzzle's given answers and can't be removed." That tab goes only with its puzzle. |
 
 ## Canvas
 

@@ -296,6 +296,14 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   `!rebuild_matching` is the one awaiting caller and therefore has no `with_puzzle_mutex`. Making
   the tab blocks other commands on that puzzle for a few seconds, once per puzzle. It is listed
   among the deliberate lock-order exceptions in the `bot/core/locks.py` docstring.
+- **Registered tabs** (`!register_sheet`, Manage → Unregistered tabs; spec 2026-12-27). A hand-added tab
+  in a SHARED spreadsheet, matched to a puzzle or the hunt by a person: an `additional_sheets` row with
+  `solver_tab = 1`, told from one the poller listed by `register_tabs.is_registered` (its title carries
+  the puzzle's name, its own name does not), so it follows a rename and can be unlisted. Both edges go
+  through `sheet_ops.register_tab` (`register_lock(hunt)` first, then the puzzle's lock). **An extra sheet
+  is always in its puzzle's spreadsheet, a hunt working sheet always in the hunt's main one**: a solve
+  writes a puzzle's tab and its extras in one request, so a tab from elsewhere is copied there and the
+  original deleted last. Tab ids repeat between spreadsheets: compare them per spreadsheet.
 - **Ask the puzzle's file, not the hunt's mode** (sheet engine stage 2, 2026-12-24). `hunt.sheet_mode` is
   only the default for where a NEW sheet goes; a hunt can hold tabs of its own spreadsheet and puzzles with
   files. How one puzzle's sheet behaves is asked through `bot/core/sheet_location.py`: `in_own_file(hunt,

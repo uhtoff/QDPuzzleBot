@@ -47,6 +47,7 @@ import { EvidencePanel } from "../components/EvidencePanel";
 import { CanvasPanel } from "../components/CanvasPanel";
 import { CanvasTogglePanel } from "../components/CanvasTogglePanel";
 import { ReconcilePanel } from "../components/ReconcilePanel";
+import { UnregisteredTabsPanel } from "../components/UnregisteredTabsPanel";
 import { MediaSweepPanel } from "../components/MediaSweepPanel";
 import { HuntInfoPanel } from "../components/HuntInfoPanel";
 import { AdminSettingsPanel } from "../components/AdminSettingsPanel";
@@ -665,6 +666,7 @@ export default function HuntBoard() {
           );
           const maintenance = data.hunt.can_manage && (
             <>
+              <UnregisteredTabsPanel uid={uid!} puzzles={allPuzzles} />
               <ReconcilePanel uid={uid!} />
               {/* The media sweep is a bulk delete, so organiser-gated too. */}
               <MediaSweepPanel uid={uid!} />

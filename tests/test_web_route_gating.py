@@ -96,6 +96,9 @@ EXPECTED = {
     ("DELETE", "/canvases/<int:canvas_id>"): "organiser",
     # --- organiser: maintenance ---------------------------------------------
     ("POST", "/hunts/<uid>/reconcile"): "organiser",
+    # !register_sheet is open to anyone, but this is the Manage page's bulk form.
+    ("GET", "/hunts/<uid>/unregistered-tabs"): "organiser",
+    ("POST", "/hunts/<uid>/unregistered-tabs"): "organiser",
     ("POST", "/rollups/<int:tag_group_id>/rebuild"): "organiser",
     ("POST", "/puzzles/<int:puzzle_id>/given_matching/rebuild"): "organiser",
     ("GET", "/hunts/<uid>/media/stats"): "organiser",
