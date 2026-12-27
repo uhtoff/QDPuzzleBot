@@ -155,7 +155,11 @@ def _rebuild(sheet):
                     "conditionalFormats": sheet.get("conditionalFormats", [])}]
         return MagicMock(**{"execute.return_value": {"sheets": got}})
     api.get.side_effect = get
-    with patch("bot.cogs.puzzles_gsheet.get_sheet", return_value=api):
+    async def execute(req, on_retry=None):        # the real one reads the Google key file
+        return req.execute()
+
+    with patch("bot.cogs.puzzles_gsheet.get_sheet", return_value=api), \
+            patch("bot.cogs.puzzles_gsheet.execute_with_retry", new=execute):
         _, batches, typed = _run(lambda c: c.write_matching_header_rows(900))
     assert typed == HUNT_SNAPSHOT_TYPED
     [(spreadsheet_id, reqs)] = batches
