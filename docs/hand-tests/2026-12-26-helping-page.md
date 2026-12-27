@@ -12,7 +12,8 @@ First the checks that rest on real Discord:
    channel in them**: `#general` shows Private Channel on. Picking **Right** again is allowed and changes
    nothing else.
 2. You are still not in **Right**, and HelpTest is still not on your front page.
-3. The server's bot channel has one line saying you changed the role. It pings nobody.
+3. The server's bot channel has one line saying you changed the role, even if everyone can
+   see that channel. It pings nobody. If it can't be posted, the page shows a yellow message saying so.
 4. Someone in **Right** sees the hunt and can open its spreadsheet; someone only in **Wrong** can't
    see the channels.
 

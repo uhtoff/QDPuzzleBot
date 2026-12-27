@@ -111,7 +111,7 @@ async def test_roles_are_listed_with_string_ids_and_people_counted(web):
 @pytest.mark.asyncio
 async def test_changing_the_role_adds_nobody_and_returns_only_a_count(web):
     status, body = await _call(web, "post", "/api/root/hunts/U1/role", json={"role_id": "20"})
-    assert (status, body) == (200, {"ok": True, "failed_count": 1})
+    assert (status, body) == (200, {"ok": True, "failed_count": 1, "posted": True})
     web.cog.service.regate_hunt.assert_awaited_once_with(web.guild, web.hunt, role_id=20, actor=None)
     guild, text = web.send.await_args.args
     assert guild is web.guild and "Team B" in text and "Big Hunt" in text
@@ -136,6 +136,34 @@ async def test_archiving_marks_the_hunt_and_says_so(web):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("method, path, body", [
+    ("post", "/api/root/hunts/U1/role", {"role_id": "20"}),
+    ("post", "/api/root/hunts/U1/archive", {"archived": True}),
+    ("delete", "/api/root/hunts/U1", {"confirm_name": "Big Hunt"}),
+])
+async def test_every_change_may_use_a_public_bot_channel_and_reports_a_lost_note(
+        web, method, path, body):
+    web.send.return_value = False
+    status, reply = await _call(web, method, path, json=body)
+    assert (status, reply["ok"], reply["posted"]) == (200, True, False)
+    assert web.send.await_args.kwargs["allow_public"] is True
+
+
+@pytest.mark.asyncio
+async def test_starting_a_hub_archive_keeps_its_status_and_reports_a_lost_note(web):
+    from quart import jsonify
+
+    async def started(*_args):
+        return jsonify({"ok": True, "started": True}), 202
+
+    web.send.return_value = False
+    with patch("bot.web.actions.start_hub_archive", started):
+        status, reply = await _call(web, "post", "/api/root/hunts/U1/archive-to-hub",
+                                    json={"confirm_name": "Big Hunt"})
+    assert (status, reply) == (202, {"ok": True, "started": True, "posted": False})
+
+
+@pytest.mark.asyncio
 async def test_delete_needs_the_hunts_name(web):
     status, body = await _call(web, "delete", "/api/root/hunts/U1", json={"confirm_name": "Big"})
     assert (status, body) == (400, {"error": "confirm_mismatch"})
@@ -146,7 +174,7 @@ async def test_delete_needs_the_hunts_name(web):
 async def test_delete_returns_a_count_not_names(web):
     status, body = await _call(web, "delete", "/api/root/hunts/U1",
                                json={"confirm_name": "Big Hunt"})
-    assert (status, body) == (200, {"ok": True, "failed_count": 1})
+    assert (status, body) == (200, {"ok": True, "failed_count": 1, "posted": True})
     web.cog.service.delete_hunt.assert_awaited_once_with(web.guild, web.hunt)
     assert "deleted" in web.send.await_args.args[1]
 

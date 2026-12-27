@@ -32,6 +32,12 @@ export default function Helping() {
             color: "yellow",
           });
         }
+        if (data.posted === false) {
+          notifications.show({
+            message: "This wasn't posted to the server's bot channel. Check that one is set and the bot can post there.",
+            color: "yellow",
+          });
+        }
       },
       onError: (e) => notifications.show({ message: roleErrorMessage(e), color: "red" }),
     });

@@ -1865,7 +1865,7 @@ export function useHelpingAction() {
   return useMutation({
     mutationFn: (a: HelpingAction) => {
       const base = `/api/root/hunts/${a.uid}`;
-      type Result = { failed_count?: number };
+      type Result = { failed_count?: number; posted?: boolean };
       if (a.kind === "role") return apiSend<Result>(`${base}/role`, "POST", { role_id: a.roleId });
       if (a.kind === "archive") return apiSend<Result>(`${base}/archive`, "POST", { archived: a.archived });
       if (a.kind === "hubArchive") {

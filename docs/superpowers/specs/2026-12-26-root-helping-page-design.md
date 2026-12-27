@@ -42,6 +42,7 @@ same, except that the person doing it is added to the new role, as when first ga
 confirmations. A team hunt archives to its hub, which still needs the user to be an admin on that hub.
 
 **Record.** Every change made from Helping is posted to the server's bot channel and audit-logged.
+A bot channel everyone can see is used too (2026-12-27); if the message can't be posted, the page says so.
 
 **Constraint (from the helper notes).** These are separate root-only routes. `hunt_visible` does not
 change, so root gains no board, chat or extension data. Responses carry no puzzle names (the normal

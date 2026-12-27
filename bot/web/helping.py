@@ -4,7 +4,8 @@ without being on its team (spec 2026-12-26-root-helping-page-design).
 Separate routes on purpose: ``hunt_visible`` is untouched, so root gains no
 board, chat or extension data. Nothing here returns a puzzle, group or category
 name; failures are counts. Every route answers 404 to anyone who is not root.
-Each change is posted to the server's bot channel.
+Each change is posted to the server's bot channel, even one everyone can see;
+``posted`` in the reply says whether that worked.
 """
 import discord
 from quart import Blueprint, jsonify, request
@@ -62,18 +63,25 @@ async def _hunt(uid):
     return hunt_obj, guild, snowflake, None
 
 
-async def _note(guild, hunt_name, what):
-    """Tell the server what root did from outside the hunt. Never raises."""
+async def _note(guild, hunt_name, what) -> bool:
+    """Tell the server what root did from outside the hunt. Returns whether it
+    was posted; never raises."""
     if guild is None:
-        return
+        return False
     who = (current_user() or {}).get("username") or "the bot operator"
-    await hub_channel.post(guild, f":wrench: **{who}** {what} **{hunt_name}** from the dashboard.",
-                           allowed_mentions=discord.AllowedMentions.none())
+    return await hub_channel.post(
+        guild, f":wrench: **{who}** {what} **{hunt_name}** from the dashboard.",
+        allowed_mentions=discord.AllowedMentions.none(), allow_public=True)
 
 
-def _succeeded(response) -> bool:
-    status = response[1] if isinstance(response, tuple) else response.status_code
-    return status < 300
+async def _note_success(response, guild, hunt, what):
+    """``response`` with ``posted`` added once the change is noted; a refusal is
+    returned as it is and nothing is posted."""
+    reply, status = response if isinstance(response, tuple) else (response, response.status_code)
+    if status >= 300:
+        return response
+    posted = await _note(guild, hunt.name, what)
+    return jsonify({**await reply.get_json(), "posted": posted}), status
 
 
 @helping_bp.route("/hunts/<uid>/roles")
@@ -110,9 +118,9 @@ async def helping_set_role(uid):
     actions._notify_board(hunt_obj.uid, snowflake)
     await actions._audit("set_hunt_role", hunt_uid=uid, detail=f"root role_id={role_id}")
     role = guild.get_role(int(role_id))
-    await _note(guild, hunt_obj.name,
-                f"changed the team role to **{role.name if role else role_id}** on")
-    return jsonify({"ok": True, "failed_count": len(failed)})
+    posted = await _note(guild, hunt_obj.name,
+                         f"changed the team role to **{role.name if role else role_id}** on")
+    return jsonify({"ok": True, "failed_count": len(failed), "posted": posted})
 
 
 @helping_bp.route("/hunts/<uid>/archive", methods=["POST"])
@@ -124,10 +132,8 @@ async def helping_archive(uid):
         return refused
     assert hunt_obj is not None
     response = await actions.set_archived(hunt_obj, snowflake, uid)
-    if _succeeded(response):
-        await _note(guild, hunt_obj.name,
-                    "archived" if hunt_obj.archived else "unarchived")
-    return response
+    return await _note_success(response, guild, hunt_obj,
+                               "archived" if hunt_obj.archived else "unarchived")
 
 
 @helping_bp.route("/hunts/<uid>/archive-to-hub", methods=["POST"])
@@ -142,9 +148,7 @@ async def helping_archive_to_hub(uid):
     if cog is None or guild is None:
         return jsonify({"error": "bot_unavailable"}), 503
     response = await actions.start_hub_archive(hunt_obj, guild, cog, uid)
-    if _succeeded(response):
-        await _note(guild, hunt_obj.name, "started archiving to the hub")
-    return response
+    return await _note_success(response, guild, hunt_obj, "started archiving to the hub")
 
 
 @helping_bp.route("/hunts/<uid>", methods=["DELETE"])
@@ -165,5 +169,5 @@ async def helping_delete(uid):
     if refused is not None:
         return refused
     assert failed is not None
-    await _note(guild, hunt_obj.name, "deleted")
-    return jsonify({"ok": True, "failed_count": len(failed)})
+    posted = await _note(guild, hunt_obj.name, "deleted")
+    return jsonify({"ok": True, "failed_count": len(failed), "posted": posted})

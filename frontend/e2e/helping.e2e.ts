@@ -13,7 +13,7 @@ const ROLES = [
   { id: "900000000000000002", name: "Right Team", members: 4 },
 ];
 
-async function openHelping(page: Page) {
+async function openHelping(page: Page, posted = true) {
   const sent: { method: string; path: string; body: unknown }[] = [];
   await page.route(`${ORIGIN}/api/root/**`, async (route) => {
     const request = route.request();
@@ -22,7 +22,7 @@ async function openHelping(page: Page) {
       return route.fulfill({ json: path.endsWith("/roles") ? { roles: ROLES } : { hunts: [HUNT] } });
     }
     sent.push({ method: request.method(), path, body: request.postDataJSON() });
-    return route.fulfill({ json: { ok: true, failed_count: 0 } });
+    return route.fulfill({ json: { ok: true, failed_count: 0, posted } });
   });
   await page.goto(`${ORIGIN}/root/hunts`);
   await expect(page.getByRole("cell", { name: "Holiday Hoopla" })).toBeVisible();
@@ -39,9 +39,21 @@ test.describe("Helping", () => {
     await page.getByRole("option", { name: "Right Team (4 members)" }).click();
     await dialog.getByRole("button", { name: "Change role" }).click();
     await expect(page.getByText('Holiday Hoopla is now gated to "Right Team".')).toBeVisible();
+    await expect(page.getByText("This wasn't posted")).toHaveCount(0);
     expect(sent).toEqual([
       { method: "POST", path: "/api/root/hunts/U1/role", body: { role_id: "900000000000000002" } },
     ]);
+  });
+
+  test("a change that could not be posted to the bot channel says so", async ({ page }) => {
+    await openHelping(page, false);
+    await page.getByRole("button", { name: "Change role" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("textbox", { name: "New team role" }).click();
+    await page.getByRole("option", { name: "Right Team (4 members)" }).click();
+    await dialog.getByRole("button", { name: "Change role" }).click();
+    await expect(page.getByText('Holiday Hoopla is now gated to "Right Team".')).toBeVisible();
+    await expect(page.getByText("This wasn't posted to the server's bot channel.")).toBeVisible();
   });
 
   test("delete waits for the hunt's name", async ({ page }) => {
