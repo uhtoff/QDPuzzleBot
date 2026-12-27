@@ -740,3 +740,10 @@ Only create a fresh worktree for genuinely parallel work. Full setup gotchas and
 from-scratch steps are in **`docs/WORKTREES.md`** (branch from local `main` not stale
 `origin`; per-worktree pipenv venv; copy the gitignored `config.json` + `google_secrets.json`;
 run tests with `pipenv run python -m pytest`).
+
+## Team-role gating writes every channel
+
+A category edit is not enough to gate a hunt: a role change updated the categories and left `#general`
+visible to the whole server (test server, 2026-12-27). `_apply_gating_overwrites` writes each channel
+itself, over `_hunt_categories` (overflow and voice included). Keep any new gating path on that seam.
+Mock tests cannot show what Discord does, so a change here needs a look at a channel's permissions on test.

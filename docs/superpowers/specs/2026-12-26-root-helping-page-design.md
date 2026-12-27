@@ -1,6 +1,6 @@
 # Root "Helping" page: fix a team role, archive, delete
 
-Date: 2026-12-26 · Status: awaiting the user's approval. A first slice of
+Date: 2026-12-26 · Status: approved and built 2026-12-26. A first slice of
 `2026-11-30-helper-access-design-notes.md`, whose other parts stay unbuilt.
 
 ## How this works in real life
@@ -30,6 +30,10 @@ links, board or chat.
 - The hunt's categories and spreadsheet sharing move to the new role. Permissions added to those
   categories by hand are replaced.
 - A team-server hunt's lobby **Join** gives the new role from then on.
+
+**Added 2026-12-27, from testing:** every channel is written as well as its category (a category edit
+left `#general` visible to the whole server), and the current role can be picked again to repair
+channels left behind.
 
 **Change role in Manage** (admins on the team) and `!set_hunt_role` on an already-gated hunt do the
 same, except that the person doing it is added to the new role, as when first gating.

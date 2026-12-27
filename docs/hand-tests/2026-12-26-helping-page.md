@@ -1,6 +1,6 @@
 # Hand test: Change role and the Helping page (on test)
 
-Not yet run, and the setup is written from the code. Needs: your root account, a test server with
+Not yet run in full (the first role change found channels left behind, fixed in `cb6d669a`), and the setup is written from the code. Needs: your root account, a test server with
 two roles that each have a member (call them **Right** and **Wrong**, with you in neither), and a
 throwaway hunt **HelpTest** gated to **Wrong** (`!hunt HelpTest:https://example.com, Wrong`, then
 take yourself out of **Wrong**, leaving a second person in it). Add one group and one puzzle.
@@ -8,7 +8,9 @@ take yourself out of **Wrong**, leaving a second person in it). Add one group an
 First the checks that rest on real Discord:
 
 1. Menu → **Helping** → HelpTest → **Change role** → **Right**. Every category of the hunt (main,
-   group, any voice ones) now shows **Right** and not **Wrong** in its permissions.
+   group, any voice ones) now shows **Right** and not **Wrong** in its permissions, **and so does every
+   channel in them**: `#general` shows Private Channel on. Picking **Right** again is allowed and changes
+   nothing else.
 2. You are still not in **Right**, and HelpTest is still not on your front page.
 3. The server's bot channel has one line saying you changed the role. It pings nobody.
 4. Someone in **Right** sees the hunt and can open its spreadsheet; someone only in **Wrong** can't
