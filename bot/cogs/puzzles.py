@@ -7972,14 +7972,17 @@ class Puzzles(commands.Cog):
         self.set_tag_group(ctx, None)
 
     async def _confirm_destructive(self, ctx, description, *, sheets_deleted=True,
-                                   confirm_label="Confirm delete", title=None,
+                                   confirm_label=None, title=None,
                                    timeout_msg=None, cancel_label="Cancel"):
         """Send a Confirm/Cancel prompt and return True only if the invoker
         confirms. Returns False on cancel or timeout. ``sheets_deleted=False``
         switches the copy for archiving (which keeps the sheets). ``confirm_label``
-        overrides the confirm button text for non-delete reuses (e.g. consolidate).
+        overrides the confirm button text for other reuses (e.g. consolidate); by
+        default it says archive only on a prompt titled as one.
         ``title``/``timeout_msg`` override the copy outright, for a destructive
         action that touches neither sheets nor an archive (e.g. the media sweep)."""
+        if confirm_label is None:
+            confirm_label = "Confirm delete" if sheets_deleted or title else "Confirm archive"
         view = ConfirmView(ctx.author.id, confirm_label=confirm_label,
                            cancel_label=cancel_label)
         if sheets_deleted:
@@ -8018,7 +8021,8 @@ class Puzzles(commands.Cog):
     async def _confirm_reuse_role(self, ctx, role_name):
         """Confirm reusing an existing role for a hunt. Returns True only on an
         explicit confirm; False on cancel/timeout."""
-        view = ConfirmView(ctx.author.id)
+        view = ConfirmView(ctx.author.id, confirm_label="Use this role")
+        view.confirm.style = discord.ButtonStyle.primary      # nothing is deleted
         embed = discord.Embed(
             title="Role already exists",
             description=(
