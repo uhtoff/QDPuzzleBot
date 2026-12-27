@@ -32,8 +32,10 @@ Use these terms; this is the agreed model. (The `tag_group` *table* is not the s
   (`tag_group.target_puzzle_id`).
   A **TagGroup is solved when its target puzzle is solved** — that derived status is the
   only thing that happens automatically; the target itself is an ordinary puzzle a human
-  solves like any other. A TagGroup with **no target** is a view / holding-pen; its
-  members are *unassigned* (they contribute to nothing).
+  solves like any other. A TagGroup with **no target** (a *plain group*) is a view /
+  holding-pen: its members contribute to nothing, but being in one is enough not to be
+  *unassigned* anywhere (board bucket, Matching panel, Meta Matching sheet; user,
+  2026-12-27; `placements.plain_group_ids`, `isPlainGroup`).
 - **Two edge types** — how a member contributes to its TagGroup's target (carried on
   `tags.edge_type`):
   - **`feeds`** — the member contributes *its own answer*; available only once that

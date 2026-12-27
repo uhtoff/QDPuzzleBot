@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { BoardGroup, GivenAnswer, MiniPuzzle, Puzzle } from "../types";
 import {
-  applyPending, buildRows, givenCount, checkExpectedInput, effectiveExpected, expectMinimum, formatExpected, formatNeed, groupCount, huntTotals, inverseOps,
+  allMatchRows, applyPending, buildRows, canUnassign, givenCount, inverseGroupOps, memberCount, plainGroups, checkExpectedInput, effectiveExpected, expectMinimum, formatExpected, formatNeed, groupCount, huntTotals, inverseOps,
   expectEditAction, isOnMeta, isOverfill, listedMetas, memberBadge, miniBadges, metaKind, miniTotal, overfillFor, overfillPrompt, opFor, panelPuzzles, reconcileSelection,
   canAlsoFeed, removeOps, retagParams, selectionHint, tapResult,
   type Selection,
@@ -280,15 +280,108 @@ describe("buildRows", () => {
     expect(keys(fire.answers).sort()).toEqual(["a:1:1", "a:3:2", "a:4:3"]);
     expect(keys(fire.unsolved)).toEqual(["p:2"]);
   });
-  it("a feeds tag to a group whose target was removed does not count as a meta (eligible_targets)", () => {
+  it("a feeds tag to a group whose target was removed is a plain group's, not a meta's (eligible_targets)", () => {
     const board = fixtureBoard();
     board.find((g) => g.tag_group_id === FIRE)!.target_puzzle_id = 0;
     const p = panelPuzzles(board);
     const o = { filter: { kind: "all" } as const, find: "", sort: { col: "puzzle" as const, dir: "asc" as const } };
     const row = (b?: typeof board) => [...buildRows(p, { ...o, board: b }).unsolved].find((r) => r.key === "p:2")!;
     expect(row().state).toBe("assigned");
-    expect(row(board).state).toBe("unassigned");
+    // Was "unassigned": being in a plain group is enough now (user, 2026-12-27).
+    expect(row(board)).toMatchObject({ state: "assigned", metaIds: [], groupIds: [FIRE] });
   });
+});
+
+describe("plain groups (user, 2026-12-27)", () => {
+  const HOLD_T = { kind: "group" as const, groupId: HOLD, groupCode: "hold" };
+  const EMPTY = 7;
+  /** The spec fixture, with `inHold` in the plain group Hold and a second, empty, plain group. */
+  const withGroups = (inHold: number[]) => {
+    const puzzles = fixturePuzzles().map((p) => (inHold.includes(p.id) ? { ...p, rounds: [...p.rounds, rd(HOLD, ["none"])] } : p));
+    const board = fixtureBoard(puzzles);
+    const plain = (id: number, name: string): BoardGroup => ({
+      ...board[0], tag_group_id: id, name, group_code: name.toLowerCase(), group_type: "Group", target_puzzle_id: 0,
+      expected_feeding_answers: null, puzzles: puzzles.filter((p) => p.rounds.some((r) => r.id === id)),
+    });
+    board.push(plain(HOLD, "Hold"), plain(EMPTY, "Empty"));
+    return { puzzles, board };
+  };
+  const row = (f: { puzzles: Puzzle[]; board: BoardGroup[] }, key: string) =>
+    allMatchRows(f.puzzles, f.board).find((r) => r.key === key)!;
+  const rounds = (ps: Puzzle[], id: number) => ps.find((p) => p.id === id)!.rounds.map((r) => ({ id: r.id, edges: r.edges }));
+
+  it("a row in one is assigned; a placed answer keeps its meta, and feeds nothing stays", () => {
+    const f = withGroups([4, 6, 7, 8]);
+    expect(row(f, "p:6")).toMatchObject({ state: "assigned", metaIds: [], groupIds: [HOLD] });
+    expect(row(f, "a:4:4")).toMatchObject({ state: "assigned", metaIds: [], groupIds: [HOLD] });
+    expect(row(f, "a:4:3")).toMatchObject({ state: "assigned", metaIds: [FIRE] });
+    expect(row(f, "a:8:7").state).toBe("excluded");
+    expect(huntTotals(f.board, f.puzzles).unassigned).toBe(1); // PEACH alone is left
+  });
+  it("lists them with their members, apart from the metas", () => {
+    const f = withGroups([4, 6]);
+    expect(plainGroups(f.board).map((g) => [g.name, memberCount(g, f.puzzles)])).toEqual([["Hold", 2], ["Empty", 0]]);
+    expect(listedMetas(f.board, f.puzzles).map((g) => g.name)).not.toContain("Hold");
+  });
+  it("a tap puts the whole puzzle in, keeps its placements, and Undo takes only the group away", () => {
+    const f = withGroups([]);
+    const lime = row(f, "a:4:4");
+    const ops = opFor(lime, HOLD_T, f.puzzles);
+    expect(ops).toEqual([{ kind: "retag", puzzleId: 4, groupId: HOLD, groupCode: "hold", mode: "add", plain: true }]);
+    const after = applyPending(f.puzzles, f.board, ops);
+    expect(rounds(after, 4)).toEqual([{ id: FIRE, edges: ["feeds"] }, { id: WATER, edges: ["feeds"] }, { id: HOLD, edges: ["none"] }]);
+    expect(after.find((p) => p.id === 4)!.answers.map((a) => a.placements)).toEqual([[FIRE], []]);
+    const back = applyPending(after, f.board, inverseGroupOps(lime, HOLD, "hold", f.board)!);
+    expect(back).toEqual(f.puzzles);
+  });
+  it("a tap on another plain group moves it, and Undo moves it back", () => {
+    const f = withGroups([6]);
+    const p6 = row(f, "p:6");
+    const ops = opFor(p6, { kind: "group", groupId: EMPTY, groupCode: "empty" }, f.puzzles);
+    expect(ops).toMatchObject([{ groupId: EMPTY, mode: "move" }]);
+    const after = applyPending(f.puzzles, f.board, ops);
+    expect(rounds(after, 6)).toEqual([{ id: EMPTY, edges: ["none"] }]);
+    expect(rounds(applyPending(after, f.board, inverseGroupOps(p6, EMPTY, "empty", f.board)!), 6)).toEqual([{ id: HOLD, edges: ["none"] }]);
+  });
+  it("a tap on a meta leaves the group alone: added, not moved; Undo goes back to the group", () => {
+    const f = withGroups([7]);
+    const plum = row(f, "a:7:6");
+    const ops = opFor(plum, { kind: "meta", groupId: FIRE, groupCode: "fire" }, f.puzzles);
+    expect(ops).toMatchObject([{ kind: "place", mode: "add" }]);
+    const after = applyPending(f.puzzles, f.board, ops);
+    expect(rounds(after, 7)).toEqual([{ id: HOLD, edges: ["none"] }, { id: FIRE, edges: ["feeds"] }]);
+    const back = applyPending(after, f.board, inverseOps(plum, f.puzzles, after, f.board)!);
+    expect(rounds(back, 7)).toEqual([{ id: HOLD, edges: ["none"] }]);
+  });
+  it("its own group takes it out; there is nothing to send back to unassigned", () => {
+    const f = withGroups([6]);
+    const p6 = row(f, "p:6");
+    expect(isOnMeta(p6, HOLD)).toBe(true);
+    expect(canUnassign(p6)).toBe(false);
+    expect(canUnassign(row(f, "a:1:1"))).toBe(true);
+    const ops = removeOps(p6, HOLD, "hold");
+    expect(rounds(applyPending(f.puzzles, f.board, ops), 6)).toEqual([]);
+  });
+  it("fill mode works on an empty group, whose code no puzzle carries", () => {
+    const f = withGroups([]);
+    const sel: Selection = { kind: "fill", groupId: EMPTY };
+    expect(tapResult(sel, { kind: "row", row: row(f, "p:6") }, f.puzzles, f.board)).toEqual({
+      sel, ops: [{ kind: "retag", puzzleId: 6, groupId: EMPTY, groupCode: "empty", mode: "add", plain: true }],
+    });
+  });
+  it("an add asks for a none edge; a remove takes the whole tag; a move keeps the default", () => {
+    const op = (mode: "add" | "move" | "remove") => ({ kind: "retag" as const, puzzleId: 6, groupId: HOLD, groupCode: "hold", mode, plain: true });
+    expect(retagParams(op("add"))).toEqual({ puzzleId: 6, metaCode: "hold", mode: "add", edge: "none" });
+    expect(retagParams(op("remove"))).toEqual({ puzzleId: 6, metaCode: "hold", mode: "remove" });
+    expect(retagParams(op("move"))).toEqual({ puzzleId: 6, metaCode: "hold", mode: "move" });
+  });
+});
+
+it("the Unassigned total follows the Show control", () => {
+  const puzzles = fixturePuzzles().map((p) => (p.id === 100 ? { ...p, answers: [...p.answers, ans(13, "ASH")] } : p));
+  const board = fixtureBoard(puzzles);
+  const n = (scope?: "all" | "targets" | "others") => huntTotals(board, puzzles, scope).unassigned;
+  expect([n(), n("all"), n("targets"), n("others")]).toEqual([5, 5, 1, 4]);
 });
 
 describe("opFor (what a tap does)", () => {
@@ -680,7 +773,7 @@ describe("removes take only the feeds edge (review M1)", () => {
   it("B: Undo of tagging an unassigned puzzle onto FIRE removes FIRE only, not its targetless group", () => {
     const { puzzles, board } = edgeShapesFixture();
     const row = boardRow(puzzles, board, "p:21");
-    expect(row.state).toBe("unassigned");
+    expect(row).toMatchObject({ state: "assigned", metaIds: [], groupIds: [HOLD] }); // in a plain group
     const after = applyPending(puzzles, board, opFor(row, FIRE_T, puzzles));
     expect(roundsOf(after, 21)).toEqual([{ id: HOLD, edges: ["feeds"] }, { id: FIRE, edges: ["feeds"] }]);
     const inv = inverseOps(row, puzzles, after, board);

@@ -938,7 +938,12 @@ answer yet) beside a table of metas showing how many answers each has
   answers is on a meta, the puzzle leaves it.
 
   ![A selected answer: red is the meta it is on, green the places it can go](img/userguide/14b-matching-selected.png)
-- **Other targets.** Under the metas, **Feeds nothing** marks an answer as used by no
+- **Groups with no meta** are listed under the metas, with the number of puzzles in each. A
+  puzzle in one is not unassigned. Tap a row, then the group, to put the whole puzzle in it
+  (every answer it has), or tap the group first and fill it. If the puzzle is in another such
+  group already it moves; tapping the group it is in takes it out, after asking. Putting an
+  answer on a meta later leaves the puzzle in its group.
+- **Other targets.** Under those, **Feeds nothing** marks an answer as used by no
   meta, and **Back to unassigned** takes a placement away.
 - **Finding things.** The list starts on what is still **Unassigned**; the **All** and
   **Feeds nothing** chips show the rest. **Find a puzzle or answer** searches the rows;
@@ -949,7 +954,8 @@ answer yet) beside a table of metas showing how many answers each has
   itself) or mark it **Feeds nothing**, and an unsolved meta that feeds nothing yet is
   listed under *Unsolved puzzles* the same way. These rows carry a small **target** tag.
   **Show** narrows the list to **Target puzzles** or **Other puzzles**, with whichever
-  chip is selected.
+  chip is selected, and the **Unassigned** number at the top follows it: choose **Other
+  puzzles** to leave metas' answers out of the count for now.
 - **Which metas are listed.** Every meta that takes feeding answers, metametas included.
   The coloured bar at the left of each row is the same colour as its card on the board,
   and a metameta says so under its name. Capstones and runarounds are not listed: they
@@ -1742,9 +1748,16 @@ which meta. It shows the same thing as the dashboard's
 [Matching view](#the-matching-view), in a form you can annotate. It holds two tables:
 **Metas** on top (one row per meta, with how many answers it has, needs and is still
 missing) and **Feeders** below it (one row per answer, or one row for a puzzle with no
-answer yet). A feeder's **Assigned to** cell names the meta or metas it feeds; rows that
-are already assigned are greyed rather than removed. Metas' own answers are rows too, and
-a metameta has a row in the Metas table.
+answer yet). A feeder's **Assigned to** cell names the meta or metas it feeds, or, if it
+feeds none, the plain group its puzzle is in; rows that are already assigned are greyed
+rather than removed. Metas' own answers are rows too, and a metameta has a row in the Metas
+table. A meta that is assigned nowhere says **Meta answer** under **Assigned to**.
+
+**Count meta answers**, the tick box under the counts, says whether those **Meta answer**
+rows are part of the **Unassigned** number. Untick it to leave them out, which greys them
+too; tick it when the metas themselves need placing. Everyone on the sheet shares the box. A
+tab made before the box existed gets it from an organiser's **Reconcile** (or
+`!rebuild_matching`).
 
 On a tab made from December 2026 on, a **Target of** column sits before Notes: it names
 the group a puzzle is the meta of, and is blank for every other puzzle. Filter it by
@@ -1753,7 +1766,8 @@ A tab made before then does not have the column.
 
 Row 1 shows the counts, and a warning if a filter is hiding rows (so you know the counts
 are not the whole picture). To see only the feeders still to place, filter the Feeders
-table's **Assigned to** column by condition **Is empty**.
+table's **Assigned to** column by condition **Is empty**; metas are not among them, whatever
+the tick box says.
 
 Add your own notes in the **Notes** column of either table. A note stays with its row for
 the life of the row; assigning the feeder never removes it. You can add more columns of
@@ -1930,9 +1944,8 @@ Click **New group** at the top right of the hunt board, name it and pick its **T
 > make on that visit to the board.
 
 - **Metapuzzle** (the default): a group with a meta puzzle of the same name.
-- **Group**: a category and a chat channel, with no meta puzzle. Until it
-  gets a meta, its puzzles' answers also show under **Unassigned Feeders**, since no meta
-  has them yet; that is expected.
+- **Group**: a category and a chat channel, with no meta puzzle. Its
+  puzzles count as assigned: they are not listed under **Unassigned Feeders**.
 - **Capstone**: fed by *information* rather than answers.
 - **Runaround**: an end-of-hunt group.
 - **Round (Metapuzzle, meta named "X - meta")**: a metapuzzle group whose meta puzzle is

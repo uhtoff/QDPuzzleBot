@@ -244,7 +244,9 @@ export function buildFixtures(now = FIXED_NOW) {
         const g = ensure(-1, "Feeds Nothing", null, "feeds_nothing");
         g.puzzles.push(puz); g.num_feeders++; if (puz.solved) g.num_solved_feeders++;
       }
-      const unassigned = !puz.is_meta && (puz.answers.length === 0
+      // A puzzle in a plain group (no target) is not unassigned (placements.is_unassigned).
+      const inPlainGroup = puz.rounds.some((r) => !(r.target_puzzle_id > 0));
+      const unassigned = !puz.is_meta && !inPlainGroup && (puz.answers.length === 0
         ? puz.expected_answers !== 0 && eligible.size === 0 && !puz.feeds_nothing
         : puz.answers.some((a) => !a.feeds_nothing && !a.placements.some((x) => eligible.has(x))));
       if (unassigned) {

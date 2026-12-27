@@ -9,6 +9,18 @@ const ans = (id: number, placements: number[] = [], feeds_nothing = false) => ({
   placements,
 });
 
+describe("a plain group (no target) is home to what is placed nowhere", () => {
+  const two = { answers: [ans(1, [5]), ans(2), ans(3, [], true)], expected_answers: 3 };
+  it("shows and un-greys only the unplaced answer", () => {
+    const plain = { tag_group_id: 9, bucket: null, target_puzzle_id: 0 };
+    expect(chipsFor(two, plain).map((a) => a.id)).toEqual([2]);
+    expect([...greyedAnswerIds(two.answers, plain)]).toEqual([1, 3]);
+  });
+  it("a group with a target shows only what is placed on it", () => {
+    expect(chipsFor(two, { tag_group_id: 5, bucket: null, target_puzzle_id: 90 }).map((a) => a.id)).toEqual([1]);
+  });
+});
+
 describe("answerState", () => {
   it("is assigned when it has a placement", () => {
     expect(answerState(ans(1, [5]))).toBe("assigned");
