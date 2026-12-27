@@ -1,5 +1,7 @@
 # Hand test: plain groups and "Count meta answers" (on test, after a push to staging)
 
+> **Run `2026-12-27-combined-run.md` instead:** it holds every check still open here.
+
 The setup has not been run. The automated tests fake Google Sheets, so checks 1 to 6 (the formulas, the tick box,
 the grey rule) come first.
 

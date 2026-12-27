@@ -1,5 +1,7 @@
 # Hand test: feeders of a solved meta go to low priority
 
+> **Run `2026-12-27-combined-run.md` instead:** it holds every check still open here.
+
 Rule: an unsolved puzzle goes to Low when every answer it is expected to give feeds
 another puzzle and all the puzzles it feeds are solved. Checked when a meta is solved and
 when a puzzle is added to a solved meta. The automated tests mock Discord and the

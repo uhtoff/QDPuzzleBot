@@ -1,5 +1,7 @@
 # Hand test: typing in a sheet while it moves
 
+> **Run `2026-12-27-combined-run.md` instead:** it holds every check still open here. Check 2 below is wrong: nothing moves a sheet back into the hunt's spreadsheet, so the combined run uses a group's file.
+
 For commit 68e0ba93, on test. The automated tests use a stand-in for Google, so this is the first run against
 real Sheets. This script has not been run: if a step misbehaves, suspect the script first.
 
