@@ -1,4 +1,5 @@
 import type { BoardGroup, Puzzle } from "../types";
+import { sortPuzzles } from "./puzzleSort";
 
 /** Every puzzle on the board, deduplicated by id. A puzzle tagged into
  *  several groups appears once. */
@@ -17,19 +18,28 @@ export function puzzleOptions(board: BoardGroup[]): { value: string; label: stri
   }));
 }
 
-/** Target options for one clue. Minis are nested under their parent, so they are
- *  never listed; the one more thing to leave out is the parent of the clue's own
- *  source when that source is a mini, because a mini's clue already counts as its
- *  parent's. */
+/** Where a puzzle sits in the evidence target list: a clue is most often for a
+ *  capstone, then for some other target puzzle, and least often for a feeder. */
+function evidenceTargetRank(p: Puzzle): number {
+  if (p.meta_kind === "capstone") return 0;
+  return p.is_meta ? 1 : 2;
+}
+
+/** Target options for one clue: capstones, then other target puzzles, then
+ *  feeders, each in the usual order (sortPuzzles). Minis are nested under their
+ *  parent, so they are never listed; the one more thing to leave out is the
+ *  parent of the clue's own source when that source is a mini, because a mini's
+ *  clue already counts as its parent's. */
 export function evidenceTargetOptions(
   board: BoardGroup[],
   sourcePuzzleId: number | null,
 ): { value: string; label: string }[] {
-  const all = puzzlesById(board);
+  const all = Array.from(puzzlesById(board).values());
   const parent =
     sourcePuzzleId == null
       ? undefined
-      : Array.from(all.values()).find((p) =>
-          (p.mini_puzzles ?? []).some((m) => m.id === sourcePuzzleId));
-  return puzzleOptions(board).filter((o) => Number(o.value) !== parent?.id);
+      : all.find((p) => (p.mini_puzzles ?? []).some((m) => m.id === sourcePuzzleId));
+  return sortPuzzles(all.filter((p) => p.id !== parent?.id))
+    .sort((a, b) => evidenceTargetRank(a) - evidenceTargetRank(b))
+    .map((p) => ({ value: String(p.id), label: p.name }));
 }
