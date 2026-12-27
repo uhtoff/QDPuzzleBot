@@ -103,8 +103,6 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
       return "Can't find the hunt's category to copy permissions from.";
     case "matching_sheet":
       return "The matching tab belongs to this puzzle's given answers and can't be removed.";
-    case "solver_tab":
-      return "That tab was added by hand in the puzzle's own spreadsheet. Delete it there and the list follows.";
     case "mini_no_tags":
       return "A mini can't be tagged into a group.";
     case "mini_of_a_mini":

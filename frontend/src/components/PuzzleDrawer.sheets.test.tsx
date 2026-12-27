@@ -29,7 +29,6 @@ const sheet = (id: number, name: string, extra: Record<string, unknown> = {}) =>
   name,
   page_id: `P${id}`,
   url: `https://example.test/${id}`,
-  manual: false,
   ...extra,
 });
 
@@ -71,17 +70,6 @@ describe("PuzzleDrawer sheets list", () => {
     const html = render([sheet(1, "Scratch"), sheet(2, "Matching", { matching: true })]);
     expect(html).toContain("Matching");
     expect(both(html)).toEqual([["Scratch"], ["Scratch"]]);
-  });
-  it("offers the same two on a registered tab, but neither on one listed from the puzzle's own file", () => {
-    const html = render([
-      sheet(1, "scratch", { manual: true, registered: false }),
-      sheet(2, "Grid copy", { manual: true, registered: true }),
-    ]);
-    expect(html).toContain("scratch");
-    expect(both(html)).toEqual([["Grid copy"], ["Grid copy"]]);
-    // The note stands in for the buttons, so only the one without them has it.
-    expect(html.match(/manually added/g)).toHaveLength(1);
-    expect(html.indexOf("manually added")).toBeLessThan(html.indexOf("Grid copy"));
   });
   it("still offers both when matching is absent (an older payload)", () => {
     expect(both(render([sheet(1, "A"), sheet(2, "B")]))).toEqual([["A", "B"], ["A", "B"]]);

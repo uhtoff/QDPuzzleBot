@@ -43,11 +43,12 @@ and build it"). Allowed during the pre-MIT freeze as the user's own request.
 4. **A name is not repeated.** A trailing "(Puzzle)" naming any puzzle of the hunt is replaced, so
    putting a wrong match right leaves one name, not two.
 5. **Undo** is unlinking, and it is separate from deleting (user, 2026-12-27, replacing "the bin
-   only unlists a registered tab"). Every listed sheet, made by the bot or registered, a puzzle's or
+   only unlists a registered tab"). Every listed sheet, whoever made its tab, a puzzle's or
    the hunt's, has both for organisers: **unlink** (`!unlink_sheet`) takes it off the list, the tab
    stays and Find tabs offers it again; the **bin** (`!remove_sheet`) deletes the tab. The bin asks
-   first on the dashboard. A tab listed only because it is in the puzzle's own file still has no
-   buttons (user, 2026-12-09), and `!remove_sheet` refuses it. Deleting a PUZZLE is unchanged: tabs
+   first on the dashboard. That includes a tab listed only because it is in the
+   puzzle's own file, which had no buttons under the 2026-12-09 ruling (reversed by the user on
+   2026-12-27). Only the matching tab has neither. Deleting a PUZZLE is unchanged: tabs
    people made stay. For that reason the search also reads a puzzle's own file when a
    tab was once taken off its list.
 6. **Renaming the puzzle renames the tab**, as for sheets the bot made. A registered tab is told

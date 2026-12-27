@@ -1,6 +1,7 @@
 """Unlink and delete are two separate things, whoever made the tab (2026-12-27):
 unlinking takes a sheet off the list and keeps its Google tab; removing deletes
-the tab. A sheet the bot made and one somebody registered behave the same."""
+the tab. A sheet the bot made, one somebody registered and one the poller listed from the
+puzzle's own file behave the same."""
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -57,7 +58,7 @@ def world():
 
 # ------------------------------------------------------------- a puzzle's sheets
 
-@pytest.mark.parametrize("sheet_id, page", [(1, "101"), (2, "102")])
+@pytest.mark.parametrize("sheet_id, page", [(1, "101"), (2, "102"), (3, "103")])
 async def test_unlink_keeps_the_tab_whoever_made_it(world, sheet_id, page):
     await world.svc.unlink_sheet(world.hunt, world.puzzle, sheet_id)
     world.gsheet.delete_sheet.assert_not_awaited()
@@ -67,21 +68,12 @@ async def test_unlink_keeps_the_tab_whoever_made_it(world, sheet_id, page):
     assert len(world.puzzle.additional_sheets) == 3
 
 
-@pytest.mark.parametrize("sheet_id, page", [(1, "101"), (2, "102")])
+@pytest.mark.parametrize("sheet_id, page", [(1, "101"), (2, "102"), (3, "103")])
 async def test_remove_deletes_the_tab_whoever_made_it(world, sheet_id, page):
     await world.svc.remove_sheet(world.hunt, world.puzzle, sheet_id)
     world.gsheet.delete_sheet.assert_awaited_once_with(page, FILE)
     world.sdb.ignore_file_tab.assert_not_called()
     world.sdb.delete.assert_called_once_with(sheet_id)
-
-
-async def test_a_tab_listed_by_itself_can_be_unlinked_but_not_deleted(world):
-    with pytest.raises(RuntimeError, match="^solver_tab$"):
-        await world.svc.remove_sheet(world.hunt, world.puzzle, 3)
-    world.gsheet.delete_sheet.assert_not_awaited()
-    world.sdb.delete.assert_not_called()
-    await world.svc.unlink_sheet(world.hunt, world.puzzle, 3)
-    world.sdb.delete.assert_called_once_with(3)
 
 
 async def test_unlink_refuses_the_matching_tab_and_an_unknown_sheet(world):
@@ -158,7 +150,7 @@ async def test_the_command_unlinks_a_hunt_sheet_outside_a_puzzle():
 
 @pytest.mark.parametrize("command, method, slug, words", [
     ("unlink_sheet", "unlink_sheet_by_index", "matching_sheet", "can't be removed"),
-    ("remove_sheet", "remove_sheet_by_index", "solver_tab", "!unlink_sheet"),
+    ("remove_sheet", "remove_sheet_by_index", "matching_sheet", "can't be removed"),
 ])
 async def test_a_refusal_is_explained(command, method, slug, words):
     puzzle = make_puzzle(id=9)
@@ -232,7 +224,7 @@ async def test_the_hunt_route_unlinks_under_the_hunts_sheet_lock(web):
 
 
 @pytest.mark.parametrize("slug, status", [
-    ("matching_sheet", 400), ("solver_tab", 400), ("sheet_not_found", 404)])
+    ("matching_sheet", 400), ("sheet_not_found", 404)])
 async def test_the_puzzle_routes_name_what_was_refused(web, slug, status):
     web.service.unlink_sheet.side_effect = web.service.remove_sheet.side_effect = RuntimeError(slug)
     for res in (await web.client.post("/api/puzzles/9/sheets/21/unlink"),

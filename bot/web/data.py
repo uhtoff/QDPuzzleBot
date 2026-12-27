@@ -21,7 +21,6 @@ from bot.core.voice import voice_url
 from bot.core.activity_sparkline import hunt_full_chat, squash
 from bot.core.matching import classify_meta
 from bot.store import is_mini_sql, mini_parent_sql
-from bot.core.register_tabs import is_registered
 from bot.core.sheet_location import (
     additional_sheet_location, hunt_sheet_location, puzzle_location, spreadsheet_for,
     spreadsheet_link)
@@ -832,7 +831,7 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
 
     sheet_rows = await fetch_all(
         "SELECT s.id, s.puzzle_id, s.puzzle_name, s.google_page_id, "
-        "s.google_sheet_id, s.on_solved_sheet, s.solver_tab, s.given_matching, s.tab_title "
+        "s.google_sheet_id, s.on_solved_sheet, s.given_matching "
         "FROM additional_sheets s JOIN puzzles ON puzzles.id = s.puzzle_id "
         "WHERE puzzles.hunt_id = %s",
         (hunt_id,),
@@ -846,13 +845,7 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
                     google_sheet_id=s["google_sheet_id"],
                     on_solved_sheet=bool(s["on_solved_sheet"]),
                     google_page_id=s["google_page_id"])).url,
-                # A tab a solver made in the puzzle's file (migration 074): the drawer
-                # offers no remove for it (user, 2026-12-09).
-                "manual": bool(s["solver_tab"]),
-                # ... unless someone matched it to the puzzle by hand: a wrong
-                # match has to be undoable. Removing it only unlists the tab.
-                "registered": is_registered(s["solver_tab"], s["tab_title"], s["puzzle_name"]),
-                # The given answers' matching tab (migration 082): no remove either.
+                # The given answers' matching tab (migration 082): never unlinked or deleted.
                 "matching": bool(s["given_matching"]),
             })
 

@@ -427,16 +427,14 @@ Need a scratch sheet, a grid copy, a second workspace? In the puzzle's drawer, u
 **Sheets**, type a name (optional) and click **Add**. Each extra sheet is listed there with
 a link. Extra sheets can be added while the puzzle is unsolved.
 
-Organisers have two buttons beside each one, and they do the same whether the sheet was made
-here or added by hand and registered (below):
+Organisers have two buttons beside each one, and they do the same whoever made the tab:
 
 - **Unlink** takes it off the list. The tab stays in Google Sheets, and can be registered
   again, for this puzzle or another.
 - **The bin** deletes the tab from Google Sheets, after a confirmation.
 
 A tab you add yourself inside a puzzle's spreadsheet shows up in the list too, within about
-five minutes, marked *manually added*. Those have no buttons: rename or delete the tab
-in Google Sheets and the list follows.
+five minutes. Rename or delete the tab in Google Sheets and the list follows.
 
 A tab added to a spreadsheet that several puzzles share (a group's, or the hunt's) isn't
 listed by itself, because nothing says whose it is. Type `!register_sheet Grid copy` in the

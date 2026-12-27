@@ -2536,7 +2536,7 @@ class Puzzles(commands.Cog):
         Get the number from `!list_sheets`. Run in a puzzle channel to remove one
         of that puzzle's sheets, or anywhere else in the hunt to remove one of the
         hunt's own. Organisers/admins only: **it deletes the Google tab**,
-        including one registered with `!register_sheet`. To take a sheet off the
+        including one somebody added by hand. To take a sheet off the
         list and keep its tab, use `!unlink_sheet`. Alias: `!delete_sheet`."""
         await self._take_sheet(ctx, number, unlink=False)
 
@@ -2584,16 +2584,11 @@ class Puzzles(commands.Cog):
         try:
             await take(hunt, puzzle, number)
         except RuntimeError as exc:
-            if str(exc) == "matching_sheet":
-                return await ctx.send(
-                    ":x: The matching tab belongs to this puzzle's given answers "
-                    "and can't be removed.")
-            if str(exc) == "solver_tab":
-                return await ctx.send(
-                    f":x: {name} was added by hand in this puzzle's own spreadsheet, so I "
-                    f"won't delete it. Delete it there and the list follows, or use "
-                    f"`!unlink_sheet {number}` to take it off the list.")
-            raise
+            if str(exc) != "matching_sheet":
+                raise
+            return await ctx.send(
+                ":x: The matching tab belongs to this puzzle's given answers "
+                "and can't be removed.")
         await self.info(ctx, update=True)
         return await ctx.send(f":white_check_mark: {done} sheet {name} from puzzle{kept}")
 

@@ -2,13 +2,13 @@
 import { DUCK_POND, HUNT_UID } from "./fakeApi";
 import { escape, expect, openBoard, openDrawer, quiet, test } from "./helpers";
 
-const sheet = (id: number, name: string, extra = {}) => ({
-  id, name, page_id: String(id), url: `https://docs.google.com/spreadsheets/d/x/edit#gid=${id}`, manual: false, ...extra,
+const sheet = (id: number, name: string) => ({
+  id, name, page_id: String(id), url: `https://docs.google.com/spreadsheets/d/x/edit#gid=${id}`,
 });
 
 test("a puzzle's sheet: unlink goes at once, the bin asks first", async ({ page, api }) => {
   api.eachCopy(DUCK_POND, (p) => {
-    p.sheets = [sheet(801, "made"), sheet(802, "registered", { manual: true, registered: true }), sheet(803, "spare")];
+    p.sheets = [sheet(801, "made"), sheet(802, "registered"), sheet(803, "spare")];
   });
   await openBoard(page);
   await openDrawer(page, "Duck Pond");

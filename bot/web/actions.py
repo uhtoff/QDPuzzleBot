@@ -533,9 +533,9 @@ async def _take_sheet(puzzle_id, sheet_id, action):
             await _audit(action, puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
             await cog.web_refresh_info(guild, hunt_obj, puzzle)
         except RuntimeError as exc:
-            if str(exc) in ("matching_sheet", "solver_tab"):
-                # There, but not one this can be done to.
-                return jsonify({"error": str(exc)}), 400
+            if str(exc) == "matching_sheet":
+                # The given answers' matching tab goes only with its puzzle.
+                return jsonify({"error": "matching_sheet"}), 400
             return jsonify({"error": _error_slug(exc)}), 404
         except (discord.RateLimited, discord.HTTPException) as exc:
             return _discord_error_response(exc)

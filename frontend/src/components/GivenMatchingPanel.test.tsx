@@ -99,8 +99,8 @@ describe("GivenMatchingPanel (static markup on the given fixture)", () => {
 
   it("Open matching tab links to the puzzle's matching tab, and is absent without one", () => {
     expect(render(fx)).not.toContain("Open matching tab");
-    const sheet: AdditionalSheet = { id: 3, name: "Matching", page_id: "9", url: "https://example.test/m", manual: false, matching: true };
-    const other: AdditionalSheet = { id: 4, name: "Work", page_id: "8", url: "https://example.test/w", manual: true };
+    const sheet: AdditionalSheet = { id: 3, name: "Matching", page_id: "9", url: "https://example.test/m", matching: true };
+    const other: AdditionalSheet = { id: 4, name: "Work", page_id: "8", url: "https://example.test/w" };
     const html = render({ ...fx, sheets: [other, sheet] });
     expect(html).toMatch(/<a[^>]*href="https:\/\/example\.test\/m"[^>]*target="_blank"[^>]*>(?:(?!<\/a>).)*Open matching tab/);
   });

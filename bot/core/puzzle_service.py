@@ -7911,23 +7911,18 @@ class PuzzleService:
 
     @pushes_board()
     async def remove_sheet(self, hunt, puzzle, sheet_id):
-        """Remove an additional sheet by id and delete its Google tab, whether
-        the bot made it or somebody registered it (unlink_sheet keeps the tab).
-        Raises RuntimeError: "sheet_not_found" if absent, "matching_sheet", or
-        "solver_tab" for a tab only listed because it is in the puzzle's own
-        file. Does NOT refresh the pinned info — the edge does."""
+        """Remove an additional sheet by id and delete its Google tab, whoever
+        made it (unlink_sheet keeps the tab). Raises RuntimeError:
+        "sheet_not_found" if absent, or "matching_sheet". Does NOT refresh the
+        pinned info — the edge does."""
         sheet = self._removable_sheet(puzzle, sheet_id)
-        if sheet.solver_tab and not register_tabs.is_registered(
-                sheet.solver_tab, sheet.tab_title, sheet.puzzle_name):
-            raise RuntimeError("solver_tab")
         await self._delete_additional_sheet(hunt, puzzle, sheet, keep_tab=False)
 
     @pushes_board()
     async def unlink_sheet(self, hunt, puzzle, sheet_id):
         """Take an additional sheet off the puzzle's list and keep its Google
         tab, which Find tabs and !register_sheet then offer. Raises as
-        remove_sheet does, except that any solver tab can be unlinked. Does NOT
-        refresh the pinned info — the edge does."""
+        remove_sheet does. Does NOT refresh the pinned info — the edge does."""
         sheet = self._removable_sheet(puzzle, sheet_id)
         await self._delete_additional_sheet(hunt, puzzle, sheet, keep_tab=True)
 

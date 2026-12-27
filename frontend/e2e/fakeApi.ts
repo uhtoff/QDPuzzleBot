@@ -115,7 +115,7 @@ export class FakeApi {
       p.given_answers = GIVEN.map(([answer, placed_on, fn], i) => ({
         id: 2000 + i, answer, position: i + 1, feeds_nothing: !!fn, placed_on: [...placed_on],
       }));
-      p.sheets = [...(p.sheets ?? []), { id: 520, name: "Matching", page_id: "77", url: MATCHING_URL, manual: false, matching: true }];
+      p.sheets = [...(p.sheets ?? []), { id: 520, name: "Matching", page_id: "77", url: MATCHING_URL, matching: true }];
       for (const m of p.mini_puzzles) [m.given_expected, m.given_expected_confirmed] = EXPECTED[m.id];
     });
     this.eachCopy(SWORD, (p) => {
@@ -368,7 +368,7 @@ export class FakeApi {
     const [t] = this.unregisteredTabs.splice(at, 1);
     const sheet = { id: 900 + Number(t.page_id), name: t.title, page_id: t.page_id, url: t.url };
     if (b.puzzle_id === null) this.detail.hunt_sheets.push(sheet);
-    else this.eachCopy(b.puzzle_id as number, (p) => { p.sheets = [...p.sheets, { ...sheet, manual: true, registered: true }]; });
+    else this.eachCopy(b.puzzle_id as number, (p) => { p.sheets = [...p.sheets, sheet]; });
     return json({ ok: true, moved: false, original_left: false, sheet });
   }
 

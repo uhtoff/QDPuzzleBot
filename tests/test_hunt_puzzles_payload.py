@@ -181,24 +181,9 @@ async def test_additional_sheets_attach_to_their_own_puzzle():
 
 
 @pytest.mark.asyncio
-async def test_a_tab_a_solver_made_is_marked_manual():
-    """The drawer hides Remove for a hand-made tab (user, 2026-12-09): one of each,
-    so a flag read off the wrong row, or always set, disagrees."""
-    out, fake = await _run(
-        main=[_row(id=1, name="Alpha")],
-        sheets=[{"id": 7, "puzzle_id": 1, "puzzle_name": "grid", "google_page_id": "P9",
-                 "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 0, "given_matching": 0, "tab_title": None},
-                {"id": 8, "puzzle_id": 1, "puzzle_name": "Scratch", "google_page_id": "P10",
-                 "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 1, "given_matching": 0, "tab_title": None}],
-    )
-    assert [(s["name"], s["manual"]) for s in out[0]["sheets"]] == [("grid", False), ("Scratch", True)]
-    assert any("s.solver_tab" in q for q in fake.queries)
-
-
-@pytest.mark.asyncio
 async def test_the_given_matching_tab_is_flagged_and_only_it():
     """Three tabs: ordinary, solver-made, matching. A flag read from solver_tab
-    (or always set) disagrees; manual stays false for the matching tab."""
+    (or always set) disagrees."""
     out, fake = await _run(
         main=[_row(id=1, name="Alpha")],
         sheets=[{"id": 7, "puzzle_id": 1, "puzzle_name": "grid", "google_page_id": "P9",
@@ -208,8 +193,8 @@ async def test_the_given_matching_tab_is_flagged_and_only_it():
                 {"id": 9, "puzzle_id": 1, "puzzle_name": "Matching", "google_page_id": "P11",
                  "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 0, "given_matching": 1, "tab_title": None}],
     )
-    assert [(s["name"], s["matching"], s["manual"]) for s in out[0]["sheets"]] == [
-        ("grid", False, False), ("Scratch", False, True), ("Matching", True, False)]
+    assert [(s["name"], s["matching"]) for s in out[0]["sheets"]] == [
+        ("grid", False), ("Scratch", False), ("Matching", True)]
     assert any("s.given_matching" in q for q in fake.queries)
 
 

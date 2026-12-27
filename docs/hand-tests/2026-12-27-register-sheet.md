@@ -1,6 +1,6 @@
 # Hand test: registering hand-added tabs
 
-**Status: all passed on test, 2026-12-27** (RS1 to RS15 on `a7ebe8eb`, RS16 to RS21 on `af13d668`). RS16 to RS21 check
+**Status: RS1 to RS21 passed on test, 2026-12-27; RS22 to RS25 NOT RUN** (RS1 to RS15 on `a7ebe8eb`, RS16 to RS21 on `af13d668`). RS16 to RS21 check
 the separate unlink and bin buttons that came out of RS12; when RS12 was run the bin still only took a tab off the list,
 which is now the unlink button.
 
@@ -66,3 +66,11 @@ which is now the unlink button.
   !list_sheets
   !unlink_sheet 1
   ```
+- [ ] **RS22** {do} Pick any unsolved puzzle on test whose drawer says "In a file of its own" (One in HT Tabs becomes one with **Give it its own file again…**). Open that file and add two tabs by hand.
+  ```lines Tab names, in the puzzle's own file
+  doodle
+  spare
+  ```
+- [ ] **RS23** Within about five minutes both are listed in the drawer, with unlink and a bin beside each and no "manually added".
+- [ ] **RS24** Unlink "doodle". It goes from the list and stays in the file. Type something in the file and wait five minutes: "doodle" does not come back. **Find tabs** lists it.
+- [ ] **RS25** Press the bin beside "spare", then **Delete**. The tab goes from the file and does not come back to the list.
