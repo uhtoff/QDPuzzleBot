@@ -6,6 +6,8 @@ builds {website_url}/hunts/<uid>, tolerating a trailing slash on website_url.
 """
 from types import SimpleNamespace
 
+import pytest
+
 from bot.cogs.puzzles import Puzzles
 
 
@@ -14,6 +16,24 @@ def _url(website_url, uid=None, hid=0):
     guild_data = SimpleNamespace(website_url=website_url)
     hunt = SimpleNamespace(uid=uid, id=hid)
     return cog._overview_url(hunt=hunt, guild_data=guild_data)
+
+
+@pytest.fixture
+def own_address(monkeypatch):
+    """Sets the bot's own dashboard address ("" otherwise, from conftest)."""
+    from bot.utils import config
+    return lambda value: monkeypatch.setattr(config, "web_frontend_url", value)
+
+
+@pytest.mark.parametrize("unset", ["", None, "puzz.example.com"])
+def test_a_server_with_no_address_of_its_own_uses_the_bots(own_address, unset):
+    own_address("https://bot.example/")
+    assert _url(unset, uid="ABC123") == "https://bot.example/hunts/ABC123"
+
+
+def test_a_servers_own_address_wins(own_address):
+    own_address("https://bot.example")
+    assert _url("https://puzz.example.com", uid="ABC123") == "https://puzz.example.com/hunts/ABC123"
 
 
 def test_uses_hunts_path_with_uid():

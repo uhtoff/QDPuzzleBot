@@ -19,6 +19,7 @@ from bot.store import PuzzleData
 from bot.cogs.sheet_layout import COMPACT_EXTRA_GEOMETRY, COMPACT_GEOMETRY, HeaderGeometry
 from bot.core.constants import HEADER_COMPACT, HEADER_FULL
 from bot.core.matching import HUNT_LAYOUT, META_BOX_CELL, META_BOX_LABEL, MatchingLayout
+from bot.core.register_tabs import is_registered
 from bot.core.sheet_location import (Link, has_own_file, in_group_file, in_own_file,
                                      new_sheets_get_own_file, spreadsheet_for)
 from bot.core.sheet_tables import (
@@ -1773,13 +1774,15 @@ class GoogleSheets(commands.Cog):
         return None
 
     async def rename_extra_tabs(self, puzzle_data: PuzzleData, old_name: str) -> list:
-        """A renamed puzzle's bot-made extra tabs take its new name. Returns
-        [(sheet, new title)] for the tabs renamed; solver tabs and tabs whose
+        """A renamed puzzle's bot-made extra tabs take its new name, and so do
+        tabs registered to it (register_tabs.is_registered). Returns
+        [(sheet, new title)] for the tabs renamed; other solver tabs and tabs whose
         title no longer follows the pattern are skipped. One read and one batch
         per spreadsheet holding an extra."""
         by_book: dict = {}
         for sheet in puzzle_data.additional_sheets or []:
-            if not sheet.solver_tab:
+            if not sheet.solver_tab or is_registered(
+                    sheet.solver_tab, sheet.tab_title, sheet.puzzle_name):
                 by_book.setdefault(self.spreadsheet_of(sheet), []).append(sheet)
         changed = []
         for spreadsheet_id, sheets in by_book.items():

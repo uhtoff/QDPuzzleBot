@@ -5,7 +5,7 @@ import { applyMarkupChange, mergeFetched, patchMark, pendingMark, pendingToken, 
 import { onAuthLost } from "./queryClient";
 import type { GivenOp } from "./lib/givenMatching";
 import type {
-  HelpingHunt,
+  AdminHunt,
   RoleChoice, ActivityEvent, GivenAnswer, BoardGroup, CanvasRegion, ChatMessage, EvidenceItem, Guild, GuildSettingsPatch, GuildSettingsResponse, HuntCanvas, HuntDetail, HuntList, MarkStyle, MediaMark, PuzzleImage, RegionRole, RegionShape, RollupAnswers, CompleteResult, SetupResult, SetupStatus, TeamHuntDetail, TeamHuntSummary, User } from "./types";
 import type { LoadPanel, LoadServer } from "./lib/loadChart";
 import type { SiteInfo } from "./lib/siteInfo";
@@ -158,6 +158,16 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
       return "You can't add sheets to a solved puzzle.";
     case "sheet_not_found":
       return "That sheet no longer exists — refresh and try again.";
+    case "tab_not_found":
+      return "That tab isn't there any more, or it already belongs to a puzzle.";
+    case "tab_being_edited":
+      return "Someone is typing in that tab, so it was left where it is. Try again in a moment.";
+    case "puzzle_has_no_sheet":
+      return "That puzzle has no sheet of its own yet, so a tab can't be put with it.";
+    case "register_failed":
+      return "Google Sheets refused the change, so the tab was left as it was. Try again shortly.";
+    case "gsheet_unavailable":
+      return "Google Sheets isn't available right now.";
     case "already_own_category":
       return "This meta already has its own Discord category.";
     case "no_template_category":
@@ -463,12 +473,46 @@ export function useAddSheet(uid: string) {
   });
 }
 
-export function useRemoveSheet(uid: string) {
+type ListedSheets = { sheets?: { id: number }[]; mini_puzzles?: ListedSheets[] };
+type SheetsOnBoard = { board?: { puzzles: ListedSheets[] }[]; hunt_sheets?: { id: number }[] };
+
+/** The hunt payload without one sheet, wherever it is listed: a puzzle (which can be in several
+ *  groups), a mini, or the hunt's own working sheets. */
+export function withoutSheet<D extends SheetsOnBoard>(detail: D, sheetId: number): D {
+  const keep = (s: { id: number }) => s.id !== sheetId;
+  const strip = (p: ListedSheets): ListedSheets => ({
+    ...p,
+    ...(p.sheets && { sheets: p.sheets.filter(keep) }),
+    ...(p.mini_puzzles && { mini_puzzles: p.mini_puzzles.map(strip) }),
+  });
+  return {
+    ...detail,
+    ...(detail.board && { board: detail.board.map((g) => ({ ...g, puzzles: g.puzzles.map(strip) })) }),
+    ...(detail.hunt_sheets && { hunt_sheets: detail.hunt_sheets.filter(keep) }),
+  };
+}
+
+/** Take a sheet away: unlink it (off the list, its tab stays) or delete its tab. `puzzleId` null
+ *  is one of the hunt's working sheets. It leaves the list at once; a refusal brings it back. */
+export function useTakeSheet(uid: string) {
   const qc = useQueryClient();
+  const mutationKey = ["takeSheet", uid];
   return useMutation({
-    mutationFn: ({ puzzleId, sheetId }: { puzzleId: number; sheetId: number }) =>
-      apiSend<{ ok: boolean }>(`/api/puzzles/${puzzleId}/sheets/${sheetId}`, "DELETE"),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
+    mutationKey,
+    mutationFn: ({ puzzleId, sheetId, unlink }: { puzzleId: number | null; sheetId: number; unlink: boolean }) => {
+      const path = `/api/${puzzleId === null ? `hunts/${uid}` : `puzzles/${puzzleId}`}/sheets/${sheetId}`;
+      return unlink ? apiSend<{ ok: boolean }>(`${path}/unlink`, "POST") : apiSend<{ ok: boolean }>(path, "DELETE");
+    },
+    onMutate: async ({ sheetId }) => {
+      await qc.cancelQueries({ queryKey: ["hunt", uid] });
+      qc.setQueryData<SheetsOnBoard | undefined>(["hunt", uid], (old) => old && withoutSheet(old, sheetId));
+    },
+    // Here, not in the mutate() call: that one is dropped if the drawer closes first.
+    onError: notifyError,
+    // Refetch once the last one is done, so an earlier reply cannot bring a later one back.
+    onSettled: () => {
+      if (qc.isMutating({ mutationKey }) <= 1) return qc.invalidateQueries({ queryKey: ["hunt", uid] });
+    },
   });
 }
 
@@ -483,11 +527,34 @@ export function useAddHuntSheet(uid: string) {
   });
 }
 
-export function useRemoveHuntSheet(uid: string) {
+/** A tab someone added by hand that belongs to nothing yet. */
+export interface UnregisteredTab {
+  spreadsheet_id: string;
+  page_id: string;
+  title: string;
+  /** Which spreadsheet it is in, in words. */
+  place: string;
+  url: string | null;
+  /** The puzzle its title names, if it clearly names one. */
+  puzzle_id: number | null;
+}
+
+/** On a click only: it reads every spreadsheet the hunt shares between puzzles. */
+export function useFindUnregisteredTabs(uid: string) {
+  return useMutation({
+    mutationFn: () =>
+      apiGet<{ tabs: UnregisteredTab[]; unread: string[] }>(`/api/hunts/${uid}/unregistered-tabs`),
+  });
+}
+
+/** Register one tab to a puzzle, or to the hunt (`puzzleId` null). */
+export function useRegisterTab(uid: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ sheetId }: { sheetId: number }) =>
-      apiSend<{ ok: boolean }>(`/api/hunts/${uid}/sheets/${sheetId}`, "DELETE"),
+    mutationFn: ({ tab, puzzleId }: { tab: UnregisteredTab; puzzleId: number | null }) =>
+      apiSend<{ ok: boolean; moved: boolean; original_left: boolean }>(
+        `/api/hunts/${uid}/unregistered-tabs`, "POST",
+        { spreadsheet_id: tab.spreadsheet_id, page_id: tab.page_id, puzzle_id: puzzleId }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
   });
 }
@@ -1835,36 +1902,36 @@ export function useChangeHuntRole(uid: string) {
   });
 }
 
-// --- Root's Helping page ----------------------------------------------------
+// --- Hunt admin page -----------------------------------------------------------
 
-export function useHelpingHunts(enabled: boolean) {
+export function useAdminHunts(enabled: boolean) {
   return useQuery({
-    queryKey: ["helping"],
-    queryFn: () => apiGet<{ hunts: HelpingHunt[] }>("/api/root/hunts"),
+    queryKey: ["hunt-admin"],
+    queryFn: () => apiGet<{ hunts: AdminHunt[] }>("/api/admin/hunts"),
     enabled,
   });
 }
 
-export function useHelpingRoles(uid: string | null) {
+export function useAdminHuntRoles(uid: string | null) {
   return useQuery({
-    queryKey: ["helping-roles", uid],
-    queryFn: () => apiGet<{ roles: RoleChoice[] }>(`/api/root/hunts/${uid}/roles`),
+    queryKey: ["hunt-admin-roles", uid],
+    queryFn: () => apiGet<{ roles: RoleChoice[] }>(`/api/admin/hunts/${uid}/roles`),
     enabled: uid !== null,
     staleTime: 0,
   });
 }
 
-export type HelpingAction =
+export type HuntAdminAction =
   | { kind: "role"; uid: string; roleId: string }
   | { kind: "archive"; uid: string; archived: boolean }
   | { kind: "hubArchive"; uid: string; confirmName: string }
   | { kind: "delete"; uid: string; confirmName: string };
 
-export function useHelpingAction() {
+export function useHuntAdminAction() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (a: HelpingAction) => {
-      const base = `/api/root/hunts/${a.uid}`;
+    mutationFn: (a: HuntAdminAction) => {
+      const base = `/api/admin/hunts/${a.uid}`;
       type Result = { failed_count?: number; posted?: boolean };
       if (a.kind === "role") return apiSend<Result>(`${base}/role`, "POST", { role_id: a.roleId });
       if (a.kind === "archive") return apiSend<Result>(`${base}/archive`, "POST", { archived: a.archived });
@@ -1874,7 +1941,7 @@ export function useHelpingAction() {
       return apiSend<Result>(base, "DELETE", { confirm_name: a.confirmName });
     },
     onSettled: () => {
-      qc.invalidateQueries({ queryKey: ["helping"] });
+      qc.invalidateQueries({ queryKey: ["hunt-admin"] });
       qc.invalidateQueries({ queryKey: ["hunts"] });
     },
   });

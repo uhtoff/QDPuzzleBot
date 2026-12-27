@@ -209,6 +209,27 @@ production breakage the tests were reporting. So:
 - The given-answers dialog's interaction (taps, row menu, Escape layering, the over-fill question, failures, live
   updates, the phone sheet) is covered in `frontend/e2e/given-*.e2e.ts`.
 
+### Hand tests
+
+Scripts live in `docs/hand-tests/`; build and read them with the global `hand-test` skill. Pins:
+
+- **The page:** <https://claude.ai/artifact/HWeG1z2XEGcifSWdmexB5Z> ("Puzzbot Hand-Test Run"). Reuse it, with a new
+  `--run` each time. Runs before 2026-12-27b saved to a flat `results` collection.
+- **Agents have no access to the test or live database.** The user runs SQL as root on `dedivps` (`sudo -i`), pasted
+  whole; test is `puzzbot_new_test`, live is `puzzbot_new`:
+
+  ```bash
+  MYSQL_PWD="$(cat /etc/psa/.psa.shadow)" mysql -u admin -t puzzbot_new_test <<'SQL'
+  SELECT 'expect 0: ...' AS `check`;
+  SELECT COUNT(*) AS n FROM ...;
+  SQL
+  ```
+
+  Run the queries against the local `puzzlebot_test` first, to check that they execute.
+- **Most setup can't be SQL here.** Hunts, groups and puzzles need their Discord channels and Google files, and server
+  settings are cached by the bot, so make them with bot commands in `discord` blocks (one command per message). SQL suits
+  checking that the setup worked.
+
 ## Linting
 
 ```bash
@@ -279,7 +300,7 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   a `given_matching` extra (`_extra_takes_header`), as they skip a solver's tab, because its rows
   1-2 are formulas. It follows the puzzle (rename: `rename_extra_tabs`; solve: moves with the
   puzzle's tabs, so its page id changes) and is deleted with it. Never removable:
-  `remove_sheet` raises `RuntimeError("matching_sheet")` (bang refusal line, web 400
+  `remove_sheet` and `unlink_sheet` raise `RuntimeError("matching_sheet")` (bang refusal line, web 400
   `matching_sheet`, no remove control in the drawer: `sheets[].matching` in the payload).
 - **Refresh** (`refresh_given_matching_tab`): scheduled, never awaited, by `schedule_given_matching`
   from the given seams (`add_given_answers`, `edit_`/`remove_given_answer`, place / unplace /
@@ -296,6 +317,14 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   `!rebuild_matching` is the one awaiting caller and therefore has no `with_puzzle_mutex`. Making
   the tab blocks other commands on that puzzle for a few seconds, once per puzzle. It is listed
   among the deliberate lock-order exceptions in the `bot/core/locks.py` docstring.
+- **Registered tabs** (`!register_sheet`, Manage → Unregistered tabs; spec 2026-12-27). A hand-added tab
+  in a SHARED spreadsheet, matched to a puzzle or the hunt by a person: an `additional_sheets` row with
+  `solver_tab = 1`, told from one the poller listed by `register_tabs.is_registered` (its title carries
+  the puzzle's name, its own name does not), so it follows a rename and can be unlisted. Both edges go
+  through `sheet_ops.register_tab` (`register_lock(hunt)` first, then the puzzle's lock). **An extra sheet
+  is always in its puzzle's spreadsheet, a hunt working sheet always in the hunt's main one**: a solve
+  writes a puzzle's tab and its extras in one request, so a tab from elsewhere is copied there and the
+  original deleted last. Tab ids repeat between spreadsheets: compare them per spreadsheet.
 - **Ask the puzzle's file, not the hunt's mode** (sheet engine stage 2, 2026-12-24). `hunt.sheet_mode` is
   only the default for where a NEW sheet goes; a hunt can hold tabs of its own spreadsheet and puzzles with
   files. How one puzzle's sheet behaves is asked through `bot/core/sheet_location.py`: `in_own_file(hunt,
@@ -440,6 +469,15 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   request fails the fold raises `discord_error` with the earlier channels already moved; a second try moves
   the rest. A fold into a split or about-to-split destination still places channels one
   at a time, but waits for the cache to show each move before the next (`_wait_until_left`).
+- **Finished categories go last in their hunt's block** (user, 2026-12-27; `bot/core/category_order.py`): a group's
+  category whose target puzzles are all solved moves to the end of the places THAT hunt holds, never to the end
+  of the server, so hunts sharing a server stay in blocks and voice stays last. The main category and a
+  targetless group never count as finished. Anything new that changes a target or whether it is solved calls
+  `category_order.schedule(guild, hunt)`.
+  **Each hunt on a shared server is one block, its voice categories last** (user, 2026-12-27): a new hunt goes below
+  every hunt there and above hand-made categories under those (`place_new_hunt`), a new voice category at the end of
+  its own hunt (`place_new_voice`), and `!reconcile` brings home one that another hunt has come between
+  (`settle_voice`). Archived hunts still in the server count as blocks.
 - **A promoted tab stays in the file it is in** (user, 2026-12-25): making a puzzle a target never moves its
   sheet. In a group's file the new group joins that file; a tab of the hunt's spreadsheet stays there and its
   group has no file (a file of its own is an OFFER: `sheet_ops.group_own_file`, after an extract).

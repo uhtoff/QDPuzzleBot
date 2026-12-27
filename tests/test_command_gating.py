@@ -163,6 +163,7 @@ EXPECTED = [
     ("reconcile", "organiser"),
     ("refresh_pins", "organiser"),
     ("remove_sheet", "organiser"),     # D6: was anyone; it deletes the Google tab
+    ("unlink_sheet", "organiser"),
     ("rename_group", "organiser"),
     ("rename_puzzle", "organiser"),
     ("new_group", "organiser"),        # D2: was anyone; creating a tag group. Was round (still an alias)
@@ -173,6 +174,7 @@ EXPECTED = [
     # --- Anyone: ungated on purpose, and pinned here so that dropping a gate
     # onto one of these, or off one of the tiers above, has to be written down.
     ("add_mini", "anyone"),
+    ("register_sheet", "anyone"),      # like add_sheet; it deletes nothing
     ("add_sheet", "anyone"),           # Create area; only removal is gated
     ("answers", "anyone"),
     ("feeders", "anyone"),

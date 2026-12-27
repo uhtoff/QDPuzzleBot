@@ -1,3 +1,4 @@
+import type { ComponentProps } from "react";
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MantineProvider } from "@mantine/core";
@@ -44,6 +45,8 @@ describe("MatchingPanel (static markup on the spec fixture)", () => {
   it("header shows the hunt totals", () => {
     expect(text).toContain("Still needed 8"); // Fire 1, Water 5, Sun 2 (listed since ruling 1e)
     expect(text).toContain("Unassigned 4");
+    // It starts on Non-target puzzles, so an unplaced meta answer is neither counted nor listed.
+    expect(text).not.toContain("M1 target");
   });
   it("metas list shows assigned+pending, expected guess, and over", () => {
     expect(text).toContain("3 +1");
@@ -58,17 +61,22 @@ describe("MatchingPanel (static markup on the spec fixture)", () => {
 
   // The layout approved from a mock-up (ruling 1f, 2026-12-11).
   it("the Metas chip is replaced by a Show control over the answers list", () => {
-    expect(text).toContain("Unassigned All Feeds nothing Show All puzzles Target puzzles Other puzzles");
+    expect(text).toContain("Unassigned All Feeds nothing Show Non-target puzzles Target puzzles All puzzles");
   });
-  it("a target puzzle's row carries a target tag naming its group", () => {
+  it("a target puzzle's row carries a target tag naming its group, once Show lets it in", () => {
     const puzzles = fixturePuzzles().map((p) => (p.id === 100 ? { ...p, answers: [...p.answers, ans(13, "ASH")] } : p));
-    const withAsh = renderToStaticMarkup(
+    const render = (show?: ComponentProps<typeof MatchingPanel>["show"]) => renderToStaticMarkup(
       <QueryClientProvider client={new QueryClient()}>
         <MantineProvider>
-          <MatchingPanel detail={{ hunt: { uid: "h1" }, board: fixtureBoard(puzzles) } as unknown as HuntDetail} uid="h1" layout="desktop" />
+          <MatchingPanel detail={{ hunt: { uid: "h1" }, board: fixtureBoard(puzzles) } as unknown as HuntDetail} uid="h1" layout="desktop" show={show} />
         </MantineProvider>
       </QueryClientProvider>,
     );
+    // Left out of the list and the number to begin with.
+    expect(textOf(render())).not.toContain("ASH");
+    expect(textOf(render())).toContain("Unassigned 4");
+    const withAsh = render(["all", () => {}]);
+    expect(textOf(withAsh)).toContain("Unassigned 5");
     expect(textOf(withAsh)).toContain("M1 target ASH");
     expect(withAsh).toContain('title="Target of Fire"');
     // An ordinary puzzle's row has none.

@@ -293,6 +293,15 @@ async def test_a_relative_dashboard_url_is_not_set_as_the_title_link():
     assert channel.send.await_args.kwargs["embed"].url is None
 
 
+async def test_a_server_with_no_website_url_still_gets_the_dashboard_link(monkeypatch):
+    from bot.utils import config
+    monkeypatch.setattr(config, "web_frontend_url", SITE)
+    embed = (await _sent("send_initial_hunt_channel_messages", hunt=_hunt(),
+                         guild_data=SimpleNamespace(website_url="")))[0]
+    assert embed.url == BOARD
+    assert f"[Dashboard]({BOARD})" in _field(embed, "Hunt")
+
+
 async def test_dashboard_is_the_first_link_on_every_welcome():
     hunt = await hunt_embed()
     assert _field(hunt, "Hunt").splitlines()[1].startswith(f"[Dashboard]({BOARD}) · ")

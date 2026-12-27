@@ -55,6 +55,20 @@ def _no_background_emoji_copy(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_background_category_order(monkeypatch):
+    """Keep a solve or a change of target from leaving a task that looks at the
+    categories three seconds later, after the test's mocks are gone. A test that
+    cares reads `category_order.schedule` (this mock); tests/test_category_order.py
+    runs the real one."""
+    from bot.core import category_order
+
+    monkeypatch.setattr(category_order, "schedule", MagicMock(name="schedule"))
+    # These read every hunt on the server from the database.
+    for name in ("place_new_hunt", "place_new_voice"):
+        monkeypatch.setattr(category_order, name, AsyncMock(name=name))
+
+
+@pytest.fixture(autouse=True)
 def _fresh_lock_registries(monkeypatch):
     """Empty the module-level asyncio lock registries, and replace the two
     single module-level locks, before every test.
@@ -77,6 +91,7 @@ def _fresh_lock_registries(monkeypatch):
 
     for registry in (locks._PUZZLE_LOCKS, locks._ROLLUP_LOCKS, locks._HUNT_CREATE_LOCKS,
                      locks._GROUP_LOCKS, locks._HUNT_SHEET_LOCKS, locks._SHEET_FILE_LOCKS,
+                     locks._REGISTER_LOCKS,
                      team_invites._delivery_locks):
         registry.clear()
     monkeypatch.setattr(category_layout, "layout_lock", asyncio.Lock())
@@ -409,3 +424,11 @@ def make_cog(puzzle=None, hunt=None):
     # must return awaitables even when a test doesn't care about them.
     cog.service.refresh_informs_targets = AsyncMock()
     return cog
+
+
+@pytest.fixture(autouse=True)
+def _no_dashboard_address(monkeypatch):
+    """The dashboard address in this machine's config.json must not decide a
+    test: links are off unless the test sets an address."""
+    from bot.utils import config
+    monkeypatch.setattr(config, "web_frontend_url", "")

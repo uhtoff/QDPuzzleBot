@@ -65,6 +65,22 @@ async def test_create_hunt_commits_core_fields():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("solve_category,made", [(False, [111]), (True, [111, 112])])
+async def test_create_hunt_places_every_category_it_made(solve_category, made):
+    """Below the other hunts on the server: tests/test_category_order.py."""
+    from bot.core import category_order
+    svc, guild = _create_service(), _create_guild()
+    guild.create_category = AsyncMock(side_effect=[MagicMock(id=111), MagicMock(id=112)])
+    with patch("bot.core.puzzle_service.HuntJsonDb") as hdb, \
+            patch("bot.core.puzzle_service.SOLVE_CATEGORY", solve_category):
+        hdb.check_duplicates.return_value = False
+        await svc.create_hunt(guild, name="H", url="https://h/", start_timestamp=0)
+    category_order.place_new_hunt.assert_awaited_once()
+    where, categories = category_order.place_new_hunt.await_args.args
+    assert where is guild and [c.id for c in categories] == made
+
+
+@pytest.mark.asyncio
 async def test_create_hunt_adds_scheme_to_bare_url():
     """A bare hostname (no https://) breaks Discord's [text](url) markdown —
     it silently shows the raw brackets instead of rendering a link — so a

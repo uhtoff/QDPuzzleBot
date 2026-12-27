@@ -1,27 +1,29 @@
 import { useState } from "react";
 import { Alert, Badge, Button, Center, Group, Loader, Stack, Table, Text, TextInput, Title } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { useHelpingAction, useHelpingHunts, useHelpingRoles, type HelpingAction } from "../api";
+import { useHuntAdminAction, useAdminHunts, useAdminHuntRoles, useMe, type HuntAdminAction } from "../api";
 import { ChangeRoleModal } from "../components/ChangeRoleModal";
 import { TypedConfirmModal } from "../components/TypedConfirmModal";
 import { roleErrorMessage } from "../lib/roleErrors";
-import type { HelpingHunt } from "../types";
+import type { AdminHunt } from "../types";
 
-type Pending = { kind: "role" | "archive" | "delete"; hunt: HelpingHunt };
+type Pending = { kind: "role" | "archive" | "delete"; hunt: AdminHunt };
 
 /**
- * Root's page for fixing a hunt it is not on the team of: team role, archive,
- * delete. It shows nothing about a hunt's puzzles but their number.
+ * For fixing a hunt you are not on the team of: team role, archive, delete. The
+ * server decides which hunts are listed (all for root; otherwise those whose server
+ * or hub you are an admin on). It shows nothing about a hunt's puzzles but their number.
  */
-export default function Helping() {
-  const hunts = useHelpingHunts(true);
-  const act = useHelpingAction();
+export default function HuntAdmin() {
+  const isRoot = useMe().data?.is_root ?? false;
+  const hunts = useAdminHunts(true);
+  const act = useHuntAdminAction();
   const [pending, setPending] = useState<Pending | null>(null);
   const [filter, setFilter] = useState("");
-  const roles = useHelpingRoles(pending?.kind === "role" ? pending.hunt.uid : null);
+  const roles = useAdminHuntRoles(pending?.kind === "role" ? pending.hunt.uid : null);
   const close = () => setPending(null);
 
-  const run = (action: HelpingAction, done: string) =>
+  const run = (action: HuntAdminAction, done: string) =>
     act.mutate(action, {
       onSuccess: (data) => {
         close();
@@ -55,9 +57,12 @@ export default function Helping() {
 
   return (
     <Stack gap="md">
-      <Title order={3}>Helping</Title>
+      <Title order={3}>Hunt admin</Title>
       <Text size="sm" c="dimmed">
-        Every hunt on every server. Changes made here are posted to that server's bot channel, and
+        {isRoot
+          ? "Every hunt on every server."
+          : "Every hunt on the servers you are an admin on, and on the team servers of a hub you are an admin on."}{" "}
+        Changes made here are posted to that server's bot channel, and
         don't add you to any team.
       </Text>
       <TextInput label="Find a hunt or server" value={filter} onChange={(e) => setFilter(e.currentTarget.value)} />
@@ -88,7 +93,8 @@ export default function Helping() {
                       : setPending({ kind: "role", hunt: h })}>
                       Change role
                     </Button>
-                    <Button size="xs" variant="default" onClick={() => setPending({ kind: "archive", hunt: h })}>
+                    {/* One width for both words, so the columns of buttons line up. */}
+                    <Button size="xs" variant="default" w={92} onClick={() => setPending({ kind: "archive", hunt: h })}>
                       {h.archived ? "Unarchive" : "Archive"}
                     </Button>
                     <Button size="xs" variant="light" color="red" onClick={() => setPending({ kind: "delete", hunt: h })}>
@@ -101,6 +107,9 @@ export default function Helping() {
           </Table.Tbody>
         </Table>
       </Table.ScrollContainer>
+      {rows.length === 0 && (
+        <Text size="sm" c="dimmed">{wanted ? "No hunt or server matches." : "There are no hunts you can administer."}</Text>
+      )}
 
       <ChangeRoleModal
         opened={pending?.kind === "role"}

@@ -47,7 +47,7 @@ from bot.core.sheet_location import (DEFAULT_SHEET_MODE, SHEET_MODES, additional
 import bot.core.discord_channels as _channels
 from bot.core.hub_archive_run import archive_summary as _archive_summary, run_archive_to_hub
 from bot.core import matching
-from bot.core.refusals import (MINI_REFUSALS, below_minis_message, fold_sheets_summary,
+from bot.core.refusals import (REGISTER_REFUSALS, MINI_REFUSALS, below_minis_message, fold_sheets_summary,
                                 sheet_move_refusal)
 from bot.core import sheet_ops
 from bot.core import category_layout, hunt_archive, media_gc, mod_invite, multi_team, role_panel, server_setup, team_invites
@@ -152,7 +152,7 @@ _UNSTORED_SETTING_KEYS = {
         "mini_group_id": "It's worked out from the puzzle's `subpuzzle` tag, not a setting.",
         "tags": "Use `!feeds` / `!informs` / `!groups_with` / `!remove_from`.",
         "tag_edges": "Use `!feeds` / `!informs` / `!groups_with` / `!remove_from`.",
-        "additional_sheets": "Use `!add_sheet` / `!remove_sheet`.",
+        "additional_sheets": "Use `!add_sheet` / `!remove_sheet` / `!unlink_sheet`.",
         "answers": "Use `!solve` / `!partial` / `!add_answer` / `!change_solution` / `!remove_answer`.",
         "answers_dirty": "It's internal bookkeeping for answer writes, not a setting.",
         "given_answers": "A puzzle's given answers are managed by their own commands, not a setting.",
@@ -2328,6 +2328,90 @@ class Puzzles(commands.Cog):
         await self.info(ctx, update=True)
         return None
 
+    # No mutex decorator: sheet_ops.register_tab takes the locks, the hunt's
+    # register lock before the puzzle's, and the menu below waits for a person.
+    @commands.command()
+    async def register_sheet(self, ctx, *, name: str = ""):
+        """*Make a tab someone added by hand one of this puzzle's sheets.*
+
+        Usage: `!register_sheet` · `!register_sheet <tab name>`
+        Example: `!register_sheet Grid copy`
+        Run in a puzzle's channel: the tab becomes one of its sheets and is
+        renamed "Grid copy (Puzzle)". Run anywhere else in the hunt to make it
+        one of the hunt's working sheets. With no name it offers the tabs nobody
+        has registered. A tab in another spreadsheet is moved beside its puzzle,
+        so **its link changes**. A tab added to a puzzle's own spreadsheet is
+        listed by itself within a few minutes."""
+        puzzle = self.get_puzzle(ctx)
+        hunt = self.get_hunt(ctx)
+        if hunt is None:
+            return await ctx.send(
+                ":x: This channel isn't part of a hunt, so there are no tabs to register.")
+        quiet = discord.AllowedMentions.none()
+        try:
+            tabs, unread = await self.service.find_unregistered_tabs(hunt, puzzle)
+        except RuntimeError as exc:
+            if str(exc) not in REGISTER_REFUSALS:
+                raise
+            return await ctx.send(f":x: {REGISTER_REFUSALS[str(exc)]}")
+        missed = (f"\n:warning: I couldn't read {', '.join(unread)}." if unread else "")
+        if not tabs:
+            return await ctx.send(f":x: There are no unregistered tabs.{missed}", allowed_mentions=quiet)
+
+        wanted = name.strip().strip('"').strip()
+        matches = [t for t in tabs if t.title.strip().casefold() == wanted.casefold()]
+        if len(matches) == 1:
+            tab = matches[0]
+        else:
+            if matches:
+                lead = f"More than one tab is called **{wanted}**. Which one?"
+            elif wanted:
+                lead = f"No unregistered tab is called **{wanted}**. Is it one of these?"
+            else:
+                lead = (f"Which tab belongs to **{puzzle.name}**?" if puzzle is not None
+                        else f"Which tab is a working sheet of **{hunt.name}**?")
+            tab = await self._pick_tab(ctx, lead, matches or tabs, missed)
+            if tab is None:
+                return None
+        try:
+            done = await sheet_ops.register_tab(
+                self.service, ctx.guild, hunt, puzzle.id if puzzle is not None else None,
+                tab.spreadsheet_id, tab.page_id, added_by=ctx.author.display_name)
+        except RuntimeError as exc:
+            if str(exc) not in REGISTER_REFUSALS:
+                raise
+            return await ctx.send(f":x: {REGISTER_REFUSALS[str(exc)]}")
+        # The service announces it in the puzzle's channel (or the hunt's), so
+        # reply only from elsewhere, or when something is left to do by hand.
+        lines = []
+        home = puzzle.channel_id if puzzle is not None else hunt.channel_id
+        if ctx.channel.id != home:
+            lines.append(f":white_check_mark: Registered **{done.sheet.puzzle_name}**: {done.url}")
+        if done.original_left:
+            lines.append(f":warning: I couldn't delete the old copy of **{tab.title}** in "
+                         f"{tab.place}. Please delete it by hand.")
+        if lines:
+            await ctx.send("\n".join(lines), allowed_mentions=quiet)
+        return None
+
+    async def _pick_tab(self, ctx, lead, tabs, footnote=""):
+        """Offer *tabs* (register_tabs.FoundTab) as buttons; the one clicked, or
+        None when cancelled or timed out. A message holds 25 buttons."""
+        shown = tabs[:20]
+        view = ChoiceView(ctx.author.id, [
+            *((str(i), f"{t.title} · {t.place}"[:80], discord.ButtonStyle.primary)
+              for i, t in enumerate(shown)),
+            ("cancel", "Cancel", discord.ButtonStyle.secondary)], timeout=60.0)
+        more = (f"\n…and {len(tabs) - len(shown)} more: use `!register_sheet <tab name>`."
+                if len(tabs) > len(shown) else "")
+        view.message = await ctx.send(f"{lead}{more}{footnote}"[:1900], view=view,
+                                      allowed_mentions=discord.AllowedMentions.none())
+        await view.wait()
+        if view.value in (None, "cancel"):
+            await ctx.send(":x: Cancelled. Nothing was registered.")
+            return None
+        return shown[int(view.value)]
+
     # -- The deliberate sheet moves (sheet engine stage 4) -----------------------
     #
     # No with_puzzle_mutex on these: bot/core/sheet_ops.py takes the locks (the
@@ -2445,18 +2529,38 @@ class Puzzles(commands.Cog):
     @with_puzzle_mutex(wait=True)
     @with_hunt_sheet_mutex()
     async def remove_sheet(self, ctx, number: int):
-        """*Remove an additional sheet by its number, from this puzzle or the hunt.*
+        """*Delete an additional sheet by its number, from this puzzle or the hunt.*
 
         Usage: `!remove_sheet number`
         Example: `!remove_sheet 2`
         Get the number from `!list_sheets`. Run in a puzzle channel to remove one
         of that puzzle's sheets, or anywhere else in the hunt to remove one of the
-        hunt's own. Organisers/admins only — it deletes the Google tab, so it is
-        gated like the other deletes; `!add_sheet` stays open. A tab solvers made
-        in the puzzle's own file is only taken off the list: the tab stays. Alias:
-        `!delete_sheet`."""
+        hunt's own. Organisers/admins only: **it deletes the Google tab**,
+        including one somebody added by hand. To take a sheet off the
+        list and keep its tab, use `!unlink_sheet`. Alias: `!delete_sheet`."""
+        await self._take_sheet(ctx, number, unlink=False)
+
+    @commands.command()
+    @is_organiser()
+    @with_puzzle_mutex(wait=True)
+    @with_hunt_sheet_mutex()
+    async def unlink_sheet(self, ctx, number: int):
+        """*Take an additional sheet off the list and keep its Google tab.*
+
+        Usage: `!unlink_sheet number`
+        Example: `!unlink_sheet 2`
+        Get the number from `!list_sheets`. Run in a puzzle channel for one of
+        that puzzle's sheets, or anywhere else in the hunt for one of the hunt's
+        own. `!register_sheet` can list the tab again, for this puzzle or another.
+        Organisers/admins only. To delete the tab too, use `!remove_sheet`."""
+        await self._take_sheet(ctx, number, unlink=True)
+
+    async def _take_sheet(self, ctx, number, *, unlink):
+        """The body of !remove_sheet and !unlink_sheet, which hold the locks."""
         puzzle = self.get_puzzle(ctx)
         hunt = self.get_hunt(ctx)
+        done = "Unlinked" if unlink else "Removed"
+        kept = ". Its tab is still in the spreadsheet." if unlink else " and deleted its tab."
 
         if puzzle is None:
             if hunt is None:
@@ -2468,15 +2572,17 @@ class Puzzles(commands.Cog):
                 return await ctx.send(
                     f":x: No hunt sheet #{number}. Use !list_sheets to see them.")
             name = sheets[number - 1].puzzle_name
-            await self.service.remove_hunt_sheet_by_index(hunt, number)
-            return await ctx.send(
-                f":white_check_mark: Removed sheet {name} from the hunt.")
+            take = (self.service.unlink_hunt_sheet_by_index if unlink
+                    else self.service.remove_hunt_sheet_by_index)
+            await take(hunt, number)
+            return await ctx.send(f":white_check_mark: {done} sheet {name} from the hunt{kept}")
 
         if number < 1 or number > len(puzzle.additional_sheets):
             return await ctx.send(f":x: No additional sheet #{number}. Use !list_sheets to see them.")
-        sheet = puzzle.additional_sheets[number - 1]
+        name = puzzle.additional_sheets[number - 1].puzzle_name
+        take = self.service.unlink_sheet_by_index if unlink else self.service.remove_sheet_by_index
         try:
-            await self.service.remove_sheet_by_index(hunt, puzzle, number)
+            await take(hunt, puzzle, number)
         except RuntimeError as exc:
             if str(exc) != "matching_sheet":
                 raise
@@ -2484,8 +2590,7 @@ class Puzzles(commands.Cog):
                 ":x: The matching tab belongs to this puzzle's given answers "
                 "and can't be removed.")
         await self.info(ctx, update=True)
-        kept = " (its tab stays in the sheet)" if sheet.solver_tab else ""
-        return await ctx.send(f":white_check_mark: Removed sheet {sheet.puzzle_name} from puzzle{kept}.")
+        return await ctx.send(f":white_check_mark: {done} sheet {name} from puzzle{kept}")
 
     @commands.command(aliases=['canvases'])
     async def canvas(self, ctx, arg: Optional[str] = None):
@@ -2544,7 +2649,7 @@ class Puzzles(commands.Cog):
         Example: `!list_sheets`
         Run in a puzzle channel for that puzzle's sheets, or anywhere else in the
         hunt for the hunt's own. Alias: `!list_additional_sheets`. Numbers feed
-        `!remove_sheet`."""
+        `!remove_sheet` and `!unlink_sheet`."""
         puzzle = self.get_puzzle(ctx)
         hunt = self.get_hunt(ctx)
 
@@ -5414,7 +5519,7 @@ class Puzzles(commands.Cog):
     @staticmethod
     def _welcome_embed(title, url, description, colour) -> discord.Embed:
         """Embed whose title is ``title`` linked to ``url``. Discord rejects a
-        relative embed url (website_url unset), so only an absolute one is set."""
+        relative embed url (no dashboard address set), so only an absolute one is set."""
         embed = discord.Embed(title=(title or "")[:EMBED_TITLE_LIMIT], description=description,
                               colour=colour)
         if Puzzles._is_absolute(url):
@@ -5455,7 +5560,7 @@ class Puzzles(commands.Cog):
 
         files_mode = new_sheets_get_own_file(hunt)
         sheet_label = "Reference sheet" if files_mode else "Google Sheet"
-        # Without website_url the dashboard link would be relative (unclickable).
+        # With no dashboard address at all the link would be relative (unclickable).
         links = [f"[Dashboard]({dashboard})"] if self._is_absolute(dashboard) else []
         if hunt.url:
             links.append(f"[Hunt website]({urls.normalize_external_url(hunt.url)})")
@@ -5633,7 +5738,7 @@ class Puzzles(commands.Cog):
             return None
         if guild_data is None and ctx is not None:
             guild_data = self.get_guild_data(ctx)
-        base = (getattr(guild_data, "website_url", "") or "").rstrip("/")
+        base = urls.dashboard_base(getattr(guild_data, "website_url", ""))
         if not base:
             return None
         other = sum(len(e) for e in embed_list)
@@ -6179,7 +6284,7 @@ class Puzzles(commands.Cog):
         assert hunt is not None  # callers always pass it; default is keyword-style only
         if guild_data is None:
             guild_data = self.get_guild_data(ctx)
-        base = (getattr(guild_data, "website_url", "") or "").rstrip("/")
+        base = urls.dashboard_base(getattr(guild_data, "website_url", ""))
         return f"{base}/hunts/{hunt.uid or hunt.id}"
 
     async def _present_answer_write(self, ctx, puzzle, *, was_solved: bool, mode: str,
@@ -8147,7 +8252,7 @@ class Puzzles(commands.Cog):
         self.reminder_index = 0
         guild_data = self.get_guild_data(ctx)
         self.reminder_help = self._reminder_help_message(
-            getattr(guild_data, "website_url", "") or "",
+            urls.dashboard_base(getattr(guild_data, "website_url", "")),
             self._overview_url(ctx, hunt=hunt, guild_data=guild_data))
         # NOTE: reminder_loop is a single tasks.Loop per cog instance, not
         # per-guild -- restarting it repoints every guild's reminders at

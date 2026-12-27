@@ -61,7 +61,7 @@ import { canMakeTarget, makeTargetErrorOutcome, makeTargetLabel, makeTargetToast
 import { MakeTargetModal, type OldTarget } from "./MakeTargetModal";
 import { AddToGroupPicker } from "./AddToGroupPicker";
 import { MatchingPanel } from "./MatchingPanel";
-import { huntTotals, overfillFor, overfillPrompt, panelPuzzles, type PendingOp } from "../lib/matching";
+import { DEFAULT_SCOPE, huntTotals, overfillFor, overfillPrompt, panelPuzzles, type PendingOp, type RowScope } from "../lib/matching";
 import { loadMatchingOpen, saveMatchingOpen } from "../lib/matchingOpen";
 import { AnswerChip, type AnswerOps } from "./AnswerChip";
 import { ConfirmModal } from "./ConfirmModal";
@@ -797,7 +797,12 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
     setMatchingOpen(next);
     saveMatchingOpen(next);
   };
-  const totals = useMemo(() => huntTotals(detail.board, panelPuzzles(detail.board)), [detail.board]);
+  // The panel's Show control, held here so the button and the panel give the same number.
+  const matchingShow = useState<RowScope>(DEFAULT_SCOPE);
+  const totals = useMemo(
+    () => huntTotals(detail.board, panelPuzzles(detail.board), matchingShow[0]),
+    [detail.board, matchingShow[0]],
+  );
   const slideOutOpen = !isNarrow && matchingOpen;
   const narrowMatching = isNarrow && narrowTab === "matching";
   // Single lifted Add/Move picker shared across all cards on the board.
@@ -1339,12 +1344,12 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
           {`Matching ${matchingOpen ? "◂" : "▸"} ${totals.unassigned} unassigned · ${totals.stillNeeded} needed`}
         </Button>
       )}
-      {narrowMatching && <MatchingPanel detail={detail} uid={uid} layout="phone" />}
+      {narrowMatching && <MatchingPanel detail={detail} uid={uid} layout="phone" show={matchingShow} />}
       <Box style={{ display: narrowMatching ? "none" : "flex", alignItems: "flex-start", gap: 12 }}>
         <Transition mounted={slideOutOpen} transition="slide-right" duration={150}>
           {(styles) => (
             <Box style={{ ...styles, width: 760, flexShrink: 0, border: "1px solid var(--mantine-color-gray-3)", borderRadius: 4 }}>
-              <MatchingPanel detail={detail} uid={uid} layout="desktop" />
+              <MatchingPanel detail={detail} uid={uid} layout="desktop" show={matchingShow} />
             </Box>
           )}
         </Transition>

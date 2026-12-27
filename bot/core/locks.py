@@ -83,6 +83,10 @@ _GROUP_LOCKS = defaultdict(asyncio.Lock)
 # reusing it would make adding a scratch sheet block someone creating a puzzle.
 _HUNT_SHEET_LOCKS = defaultdict(asyncio.Lock)
 
+# One asyncio.Lock per HUNT id, so one hand-added tab cannot be registered to two
+# puzzles at once: their puzzle locks are different, and each would see it free.
+_REGISTER_LOCKS = defaultdict(asyncio.Lock)
+
 # One asyncio.Lock per SPREADSHEET id, so only one tab at a time moves INTO a
 # shared spreadsheet (a group's file, or the hunt's own). Each move works out
 # where its block goes from the tabs as they are and then copies them in one
@@ -275,6 +279,15 @@ async def hunt_sheet_lock(hunt_id):
     both, so there is no lock-ordering cycle to reason about.
     """
     async with _HUNT_SHEET_LOCKS[hunt_id]:
+        yield
+
+
+@asynccontextmanager
+async def register_lock(hunt_id):
+    """Serialize registering hand-added tabs in one hunt (sheet_ops.register_tab,
+    its only user). ORDER: this lock FIRST, then the puzzle's or the hunt sheet
+    lock; nothing that holds either ever asks for this one, so there is no cycle."""
+    async with _REGISTER_LOCKS[hunt_id]:
         yield
 
 

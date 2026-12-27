@@ -40,13 +40,14 @@ import {
   useDeleteMinis,
   useDeletePuzzle,
   useEraseNote,
-  useRemoveSheet,
+  useTakeSheet,
   useRenamePuzzle,
   useSetPuzzleLink,
   useUpdatePuzzle,
 } from "../api";
 import { PriorityCell, SolveModal, StatusCell, TypeCell } from "./PuzzleEditCells";
 import { ConfirmModal } from "./ConfirmModal";
+import { DeleteSheetModal, SheetActions } from "./SheetActions";
 import { DiscordMarkdown } from "./DiscordMarkdown";
 import { useChannelClashPrompt } from "./ChannelClashPrompt";
 import { GivenAnswersSection } from "./GivenAnswersSection";
@@ -111,6 +112,7 @@ export function PuzzleDrawer({ puzzle, parent = null, onOpenPuzzle, detail, voic
   const [addMiniOpen, setAddMiniOpen] = useState(false);
   const [deleteMinisOpen, setDeleteMinisOpen] = useState(false);
   const [eraseIndex, setEraseIndex] = useState<number | null>(null);
+  const [deleteSheet, setDeleteSheet] = useState<{ id: number; name: string } | null>(null);
   const canManage = detail.hunt.can_manage;
   const sheetUrl = puzzle?.sheet_url ?? null;
   const puzzleUrl = puzzle?.url ?? null;
@@ -125,7 +127,7 @@ export function PuzzleDrawer({ puzzle, parent = null, onOpenPuzzle, detail, voic
   const update = useUpdatePuzzle(uid);
   const setLink = useSetPuzzleLink(uid);
   const addSheet = useAddSheet(uid);
-  const removeSheet = useRemoveSheet(uid);
+  const takeSheet = useTakeSheet(uid);
   const rename = useRenamePuzzle(uid);
   const channelClash = useChannelClashPrompt();
   const createVoice = useCreatePuzzleVoice(uid);
@@ -245,7 +247,7 @@ export function PuzzleDrawer({ puzzle, parent = null, onOpenPuzzle, detail, voic
     <Drawer
       opened={puzzle !== null}
       onClose={onClose}
-      closeOnEscape={!childModalOpen && !matchingOpen}
+      closeOnEscape={!childModalOpen && !matchingOpen && deleteSheet === null}
       position="right"
       size="md"
       title={
@@ -515,25 +517,14 @@ export function PuzzleDrawer({ puzzle, parent = null, onOpenPuzzle, detail, voic
                       {s.name}
                     </Text>
                   )}
-                  {/* A solver's own tab has no remove, just a note (user, 2026-12-09). */}
-                  {s.manual && (
-                    <Text size="xs" c="dimmed" style={{ whiteSpace: "nowrap" }}>
-                      manually added
-                    </Text>
-                  )}
-                  {/* Organiser-tier on the server: it deletes the Google tab. */}
-                  {editable && canManage && !s.manual && !s.matching && (
-                    <ActionIcon
-                      variant="subtle"
-                      color="red"
-                      onClick={() =>
-                        removeSheet.mutate({ puzzleId: puzzle.id, sheetId: s.id }, { onError: notifyError })
-                      }
-                      loading={removeSheet.isPending}
-                      aria-label="Remove sheet"
-                    >
-                      <IconTrash size={14} />
-                    </ActionIcon>
+                  {/* Organiser-tier on the server. The same pair whoever made the tab
+                      (user, 2026-12-27). */}
+                  {editable && canManage && !s.matching && (
+                    <SheetActions
+                      name={s.name}
+                      onUnlink={() => takeSheet.mutate({ puzzleId: puzzle.id, sheetId: s.id, unlink: true })}
+                      onDelete={() => setDeleteSheet(s)}
+                    />
                   )}
                 </Group>
               );
@@ -633,6 +624,12 @@ export function PuzzleDrawer({ puzzle, parent = null, onOpenPuzzle, detail, voic
             message="Delete this note?"
             confirmLabel="Delete"
             confirmColor="red"
+          />
+
+          <DeleteSheetModal
+            sheet={deleteSheet}
+            onClose={() => setDeleteSheet(null)}
+            onConfirm={(sheetId) => takeSheet.mutate({ puzzleId: puzzle.id, sheetId, unlink: false })}
           />
 
           <SolveModal

@@ -29,7 +29,6 @@ const sheet = (id: number, name: string, extra: Record<string, unknown> = {}) =>
   name,
   page_id: `P${id}`,
   url: `https://example.test/${id}`,
-  manual: false,
   ...extra,
 });
 
@@ -58,25 +57,21 @@ function render(sheets: unknown[]): string {
   ).replace(/<style[^>]*>.*?<\/style>/g, "");
 }
 
-// How many remove controls the whole sheets list renders.
-const removeCount = (html: string) => (html.match(/aria-label="Remove sheet"/g) ?? []).length;
+// The sheets with an unlink button and those with a bin, in list order.
+const offered = (html: string, what: "Unlink" | "Delete") =>
+  [...html.matchAll(new RegExp(`aria-label="${what} sheet ([^"]*)"`, "g"))].map((m) => m[1]);
+const both = (html: string) => [offered(html, "Unlink"), offered(html, "Delete")];
 
 describe("PuzzleDrawer sheets list", () => {
-  it("offers remove on an ordinary sheet", () => {
-    const html = render([sheet(1, "Scratch")]);
-    expect(html).toContain("Scratch");
-    expect(removeCount(html)).toBe(1);
+  it("offers unlink and delete on an ordinary sheet", () => {
+    expect(both(render([sheet(1, "Scratch")]))).toEqual([["Scratch"], ["Scratch"]]);
   });
-  it("offers no remove on the matching tab, only on the ordinary sheet beside it", () => {
+  it("offers neither on the matching tab, only on the ordinary sheet beside it", () => {
     const html = render([sheet(1, "Scratch"), sheet(2, "Matching", { matching: true })]);
     expect(html).toContain("Matching");
-    expect(html).toContain("Scratch");
-    expect(removeCount(html)).toBe(1);
-    // The one remove control belongs to Scratch, which comes first.
-    expect(html.indexOf('aria-label="Remove sheet"')).toBeGreaterThan(html.indexOf("Scratch"));
-    expect(html.indexOf('aria-label="Remove sheet"')).toBeLessThan(html.indexOf("Matching"));
+    expect(both(html)).toEqual([["Scratch"], ["Scratch"]]);
   });
-  it("still offers remove when matching is absent (an older payload)", () => {
-    expect(removeCount(render([sheet(1, "A"), sheet(2, "B")]))).toBe(2);
+  it("still offers both when matching is absent (an older payload)", () => {
+    expect(both(render([sheet(1, "A"), sheet(2, "B")]))).toEqual([["A", "B"], ["A", "B"]]);
   });
 });

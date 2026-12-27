@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { BoardGroup, GivenAnswer, MiniPuzzle, Puzzle } from "../types";
 import {
+  DEFAULT_SCOPE, scopeFor,
   allMatchRows, applyPending, buildRows, canUnassign, givenCount, inverseGroupOps, memberCount, plainGroups, checkExpectedInput, effectiveExpected, expectMinimum, formatExpected, formatNeed, groupCount, huntTotals, inverseOps,
   expectEditAction, isOnMeta, isOverfill, listedMetas, memberBadge, miniBadges, metaKind, miniTotal, overfillFor, overfillPrompt, opFor, panelPuzzles, reconcileSelection,
   canAlsoFeed, removeOps, retagParams, selectionHint, tapResult,
@@ -226,6 +227,13 @@ describe("buildRows", () => {
     expect(keys(others.answers)).toContain("a:1:1");
     // No scope and scope "all" are the same list.
     expect(keys(buildRows(p, { ...opts({ kind: "all" }), scope: "all" }).answers)).toEqual(keys(buildRows(p, opts({ kind: "all" })).answers));
+  });
+  it("Show narrows Unassigned and All; a list opened from a count shows every row it counted", () => {
+    expect(DEFAULT_SCOPE).toBe("others");
+    expect(scopeFor({ kind: "unassigned" }, "others")).toBe("others");
+    expect(scopeFor({ kind: "all" }, "targets")).toBe("targets");
+    expect(scopeFor({ kind: "feedsNothing" }, "others")).toBe("all");
+    expect(scopeFor({ kind: "meta", groupId: FIRE }, "others")).toBe("all");
   });
   it("a meta's unplaced answer is Unassigned and counted; a feeds-nothing one is under Feeds nothing", () => {
     // Fully the same as any puzzle (ruling 1c, 2026-12-11; was: never Unassigned).

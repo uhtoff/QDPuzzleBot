@@ -1,5 +1,8 @@
 # Root "Helping" page: fix a team role, archive, delete
 
+**Superseded in part 2026-12-27:** the page is now **Hunt admin** at `/admin/hunts`, and is no longer root
+only. Who reaches which hunt: `2026-12-27-hunt-admin-access-design.md`. The rest still holds.
+
 Date: 2026-12-26 · Status: approved and built 2026-12-26. A first slice of
 `2026-11-30-helper-access-design-notes.md`, whose other parts stay unbuilt.
 

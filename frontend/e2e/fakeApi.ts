@@ -115,7 +115,7 @@ export class FakeApi {
       p.given_answers = GIVEN.map(([answer, placed_on, fn], i) => ({
         id: 2000 + i, answer, position: i + 1, feeds_nothing: !!fn, placed_on: [...placed_on],
       }));
-      p.sheets = [...(p.sheets ?? []), { id: 520, name: "Matching", page_id: "77", url: MATCHING_URL, manual: false, matching: true }];
+      p.sheets = [...(p.sheets ?? []), { id: 520, name: "Matching", page_id: "77", url: MATCHING_URL, matching: true }];
       for (const m of p.mini_puzzles) [m.given_expected, m.given_expected_confirmed] = EXPECTED[m.id];
     });
     this.eachCopy(SWORD, (p) => {
@@ -353,6 +353,25 @@ export class FakeApi {
     return json({ error: "not_mocked" }, 404);
   }
 
+  /** Hand-added tabs nobody has registered (GET/POST /hunts/<uid>/unregistered-tabs). */
+  unregisteredTabs: { spreadsheet_id: string; page_id: string; title: string; place: string; url: string; puzzle_id: number | null }[] = [];
+
+  /** Set: the answer to every unlink or delete of a sheet. */
+  sheetRefusal: Reply | null = null;
+
+  /** register_tab (bot/web/actions.py): the tab leaves the list and joins the puzzle's sheets,
+   *  or the hunt's. */
+  private registerTab(b: Record<string, unknown>): Reply {
+    const at = this.unregisteredTabs.findIndex((t) => t.spreadsheet_id === b.spreadsheet_id && t.page_id === b.page_id);
+    if (!("puzzle_id" in b)) return json({ error: "bad_request" }, 400);
+    if (at < 0) return json({ error: "tab_not_found" }, 409);
+    const [t] = this.unregisteredTabs.splice(at, 1);
+    const sheet = { id: 900 + Number(t.page_id), name: t.title, page_id: t.page_id, url: t.url };
+    if (b.puzzle_id === null) this.detail.hunt_sheets.push(sheet);
+    else this.eachCopy(b.puzzle_id as number, (p) => { p.sheets = [...p.sheets, sheet]; });
+    return json({ ok: true, moved: false, original_left: false, sheet });
+  }
+
   /** A picture the fake hunt holds: given bytes, or named by an evidence item or puzzle image. */
   private knownMedia(id: number): boolean {
     return this.media.has(id)
@@ -398,6 +417,7 @@ export class FakeApi {
       if (p === "/api/auth/me") return json({ authenticated: true, user: fx.me, ...(this.uploadMaxBytes != null ? { upload_max_bytes: this.uploadMaxBytes } : {}) });
       if (p === "/api/hunts") return json(fx.hunts);
       if (p === `/api/hunts/${HUNT_UID}`) return json(this.detail);
+      if (p === `/api/hunts/${HUNT_UID}/unregistered-tabs`) return json({ tabs: clone(this.unregisteredTabs), unread: [] });
       if (p === "/api/guilds") return json({ guilds: fx.guilds });
       if (p === "/api/evidence") return json(clone(this.evidence));
       if (/^\/api\/hunts\/[^/]+\/canvases$/.test(p)) return json({ canvases: [] });
@@ -413,6 +433,15 @@ export class FakeApi {
       if (/^\/api\/rollups\/\d+\/answers$/.test(p)) return json({ mode: "round", answers: [] });
       if (/^\/api\/avatars\/\w+\.svg$/.test(p)) return { status: 404, body: {} };
       return null;
+    }
+    if (method === "POST" && p === `/api/hunts/${HUNT_UID}/unregistered-tabs`) return this.registerTab(b);
+    // Deleting a sheet and unlinking one: off the list either way (the tab itself is not faked).
+    if ((m = p.match(/^\/api\/(puzzles|hunts)\/([\w-]+)\/sheets\/(\d+)(\/unlink)?$/)) && method === (m[4] ? "POST" : "DELETE")) {
+      if (this.sheetRefusal) return this.sheetRefusal;
+      const keep = (x: { id: number }) => x.id !== +m![3];
+      if (m[1] === "hunts") this.detail.hunt_sheets = this.detail.hunt_sheets.filter(keep);
+      else this.eachCopy(+m[2], (pz) => { pz.sheets = pz.sheets.filter(keep); });
+      return json({ ok: true });
     }
     if (method === "POST" && (m = p.match(/^\/api\/puzzles\/(\d+)\/images$/)) && typeof b.media_id === "number" && this.media.has(b.media_id)) {
       const list = this.puzzleImages.get(+m[1]) ?? [];

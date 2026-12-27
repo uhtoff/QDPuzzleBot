@@ -6,9 +6,8 @@ itself is already deployed and running — that is the README's
 per *bot instance*, not per server. Everything here is done once per *Discord server*.
 
 One bot instance serves many servers, so running **a server per hunt** means running this
-list per hunt. Two steps in it are manual and nothing in the code performs them — step 4
-(pin the authorisation roles) and step 5 (the hunt role overwrite). Both are easy to miss
-and neither fails loudly.
+list per hunt. One step in it is manual and nothing in the code performs it: step 4 (pin the
+authorisation roles). It is easy to miss and does not fail loudly.
 
 ---
 
@@ -93,23 +92,24 @@ Notes:
   single-team servers; M9 in the 2026-08-07 review) and pinning an organiser role by id is
   what shuts it.
 
-## 5. Create the hunt, then set the role overwrite by hand — **also manual**
+## 5. Create the hunt, gated to the team role
 
 ```
 !hunt hunt-name:https://hunt.example.com, Team A
 ```
 
-The trailing `, Team A` gates the hunt to that team role (`!set_hunt_role hunt-name, Team A`
-sets it afterwards).
+The trailing `, Team A` gates the hunt to that team role; `!set_hunt_role hunt-name, Team A`
+sets it afterwards, or changes it. The role is made if the server has none of that name, and
+you are asked first if it does.
 
-**Then, manually, in Discord:** set the team role's permission overwrite on the hunt's
-**initial category**. Nothing in the bot does this. Every later category the bot creates
-`clone()`s that first one, and channels inherit from their category, so the whole hunt
-inherits whatever you set here — and if you set nothing, the whole hunt is ungated in
-Discord no matter what `role_id` says on the dashboard.
+The bot sets the Discord permissions itself: `@everyone` can't see the hunt's categories and
+channels, the team role can. Every later category the bot creates copies the first one, so
+there is nothing to set by hand.
 
-Because it is a one-time manual seam, searching the code for where the overwrite gets
-applied turns up nothing and looks like a missing implementation. It is not.
+- **You** are added to the role. Give it to everyone else on the team yourself.
+- If you can't be added to the role and nobody else has it, the hunt is **not** gated, because
+  nobody could see it. Usually the bot's own role is below the team role: move it up in Server
+  Settings → Roles, then run `!set_hunt_role`.
 
 ## 6. Hunt settings
 
@@ -129,8 +129,8 @@ spreadsheet fast.
 - `!show_auth_roles` (or **Server settings** on the dashboard) → both tiers
   *pinned by id*.
 - `!show_settings` → bot channel and Drive ids as intended.
-- The team role's overwrite is on the hunt category (step 5), and someone *without* the
-  role genuinely cannot see it.
+- The hunt is gated in Discord (step 5): someone *without* the team role genuinely cannot
+  see its channels.
 - Log in to the dashboard as a normal team member and confirm the hunt is visible, and as
   someone outside the team and confirm it is not.
 - `!reconcile` (report mode, no `apply`) → no surprises.

@@ -35,14 +35,14 @@ reading all of them. Tiers nest — `ORGANISER_ROLES` includes the admin role na
 
 | Tier | Area | Commands |
 |---|---|---|
-| **Anyone** | Create | `!puzzle` (`!p`) · `!add_mini` · `!add_sheet` |
+| **Anyone** | Create | `!puzzle` (`!p`) · `!add_mini` · `!add_sheet` · `!register_sheet` |
 | | Solve | `!solve` (`!s`) · `!backsolve` (`!bs`) · `!unsolve` (`!u`) · `!mark_as_complete` · `!add_answer` · `!change_solution` · `!partial` (`!ps`) · `!answers` · `!feeders` · `!remove_answer` · `!solve_mini` · `!unsolve_mini` · `!add_given` · `!edit_given` · `!remove_given` · `!given` |
 | | Tag | `!feeds` · `!feeds_only` · `!informs` · `!informs_only` · `!groups_with` · `!groups_only_with` · `!remove_from` · `!feeds_nothing` · `!feeds_something` |
 | | Annotate | `!note` · `!erase_note` · `!clue` · `!clues` · `!link` · `!status` · `!priority` · `!type` |
 | | Voice | `!voice` (`!vc`) |
 | | Read | `!info` · `!list_puzzles` (`!list`) · `!list_minis` · `!list_additional_sheets` · `!canvas` · `!info_bot` · `!invite` · `!starttime` · `!uptime` · `!ipn` |
 | **Organisers/admins** | Create groups | `!new_group` (`!r`, `!mp`, `!metapuzzle`, `!capstone`, `!cs`, `!runaround`, `!ra`, `!group`, `!g`) |
-| | Rename & delete | `!rename_puzzle` · `!rename_group` · `!delete_puzzle` · `!delete_group` · `!delete_mini` · `!delete_minis` · `!remove_sheet` |
+| | Rename & delete | `!rename_puzzle` · `!rename_group` · `!delete_puzzle` · `!delete_group` · `!delete_mini` · `!delete_minis` · `!remove_sheet` · `!unlink_sheet` |
 | | Restructure | `!convert_to_meta` · `!convert_to_capstone` · `!convert_to_runaround` · `!convert_to_metapuzzle` · `!convert_to_group` · `!convert_to_puzzle` · `!make_target` · `!sync` |
 | | Category layout | `!extract_target_to_category` · `!consolidate_to` · `!backfill_glyphs` · `!absorb_category` · `!move_to_top` · `!move_to_bottom` · `!move_to_solved` · `!tidy_category` |
 | | Sheets | `!move_sheet_to` · `!own_file` · `!collect_sheets` |
@@ -165,8 +165,8 @@ people are disconnected instead). An unsolve during that warning keeps the chann
 dashboard shows how many people are in each voice channel, and the puzzle drawer has the same
 create/join controls.
 
-A voice category copies the hunt category's permissions at the moment it is created, so set the
-hunt role overwrite on the hunt category before turning on voice. Automatic per-puzzle voice
+A voice category copies the hunt category's permissions at the moment it is created, so gate the
+hunt to its team role before turning on voice. Automatic per-puzzle voice
 channels stop when the server is within 25 channels of Discord's 500-channel limit (`!voice`
 still works). Archiving or deleting a hunt removes its voice channels and voice categories;
 deleting a puzzle or a group removes the deleted puzzles' voice channels at once.
@@ -257,8 +257,10 @@ which puzzle it belongs to.
 | Command | Aliases | Arguments | Does |
 |---|---|---|---|
 | `!add_sheet` | | `sheet-name` | Add an extra working sheet. In a puzzle channel it belongs to that puzzle (which must be unsolved); anywhere else in the hunt it belongs to the hunt. |
+| `!register_sheet` | | `[tab name]` | Make a tab someone added by hand one of this puzzle's sheets, renamed "name (Puzzle)"; anywhere else in the hunt, one of the hunt's working sheets. For the spreadsheets several puzzles share: a tab added to a puzzle's own spreadsheet is listed by itself within a few minutes. With no name, or one that fits no tab or several, it offers the tabs as buttons. A tab in a different spreadsheet from its puzzle is moved beside it, so **its link changes**; refused while someone is typing in it. Works on solved puzzles. Dashboard: **Manage → Maintenance → Unregistered tabs** (organisers). |
 | `!list_sheets` | `!list_additional_sheets` | — | List the puzzle's sheets, or the hunt's own, with links and numbers. A puzzle with given answers lists its **Matching** tab here too. |
-| `!remove_sheet` | `!delete_sheet` | `number` | Remove a sheet by its number, from this puzzle or from the hunt. **Organisers/admins only** — it deletes the Google tab. It refuses a puzzle's **matching tab** (the sheet a puzzle with given answers keeps for sorting them): ":x: The matching tab belongs to this puzzle's given answers and can't be removed." That tab goes only with its puzzle. |
+| `!remove_sheet` | `!delete_sheet` | `number` | Remove a sheet by its number, from this puzzle or from the hunt. **Organisers/admins only** — it deletes the Google tab, including one somebody added by hand; `!unlink_sheet` keeps it. It refuses a puzzle's **matching tab** (the sheet a puzzle with given answers keeps for sorting them): ":x: The matching tab belongs to this puzzle's given answers and can't be removed." That tab goes only with its puzzle. |
+| `!unlink_sheet` | — | `number` | Take a sheet off the list by its number, for this puzzle or the hunt, and keep its Google tab. `!register_sheet` can list it again, for this puzzle or another. **Organisers/admins only**. It refuses the matching tab, as `!remove_sheet` does. |
 
 ## Canvas
 

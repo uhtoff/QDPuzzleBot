@@ -27,7 +27,7 @@ from bot.core.answers import (
 )
 from bot.core.given import GivenOnMini
 from bot.store.answer_data import AnswerData
-from bot.core import category_layout, drive_sharing, file_tabs, hunt_archive, media_gc, mod_invite, role_gate, sheet_location, sheet_moves, sheet_ops, voice
+from bot.core import category_layout, category_order, drive_sharing, file_tabs, hunt_archive, media_gc, mod_invite, register_tabs, role_gate, sheet_location, sheet_moves, sheet_ops, voice
 from bot.core.placements import (
     answer_state, auto_place, effective_placements, eligible_targets, every_answer_has_a_meta,
     is_multi_answer, place, place_all, place_on_join, set_answer_feeds_nothing, set_puzzle_feeds_nothing, unplace, unplace_all,
@@ -1424,6 +1424,15 @@ class PuzzleService:
 
         if do_discord:
             await self._apply_channel_placements(guild, placements, report)
+            try:
+                if await category_order.settle(guild, hunt, apply=apply):
+                    report.add("category_order", hunt.name, "finished categories go last")
+                if await category_order.settle_voice(guild, hunt, apply=apply):
+                    report.add("voice_category_order", hunt.name,
+                               "voice goes at the end of its own hunt")
+            except Exception as error:  # noqa: BLE001
+                logger.exception("reconcile: could not order the categories")
+                report.add_failure("category order", error)
         if do_sheets:
             await self._reconcile_group_file_folders(hunt, files_check, report, apply=apply)
             self._report_overdue_sheet_moves(hunt, puzzles, report)
@@ -1559,6 +1568,23 @@ class PuzzleService:
         "Meta Matching", "Unassigned Feeders (old)",
     })
 
+    def _is_structural_title(self, title) -> bool:
+        """A template or bot tab not tracked by a page id (e.g. REFERENCE)."""
+        return title in self.RESERVED_TAB_TITLES or bool(self.OLD_MATCHING_TITLE.match(title))
+
+    def _hunt_level_pages(self, hunt) -> tuple:
+        """The tabs of *hunt* that are accounted for but are no puzzle's: (tab ids
+        in its main spreadsheet: its loose sheets, !add_sheet outside a puzzle, and
+        the bot's own tabs; tab ids of "Moved" notes and old tabs the worker has
+        still to remove, in any spreadsheet). Raises if either cannot be read."""
+        pages = {str(s.google_page_id) for s in SheetsJsonDb.get_by_hunt(hunt.id)
+                 if s.google_page_id}
+        pages |= {str(page) for page in (
+            getattr(hunt, "unassigned_sheet_page_id", None),
+            getattr(hunt, "matching_sheet_page_id", None),
+            getattr(hunt, "evidence_sheet_page_id", None)) if page is not None}
+        return pages, set(self._pending_stub_places(hunt)[1])
+
     async def _collect_orphan_tabs(self, hunt, puzzles, report):
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is None:
@@ -1573,31 +1599,15 @@ class PuzzleService:
             for sheet in getattr(puzzle, "additional_sheets", None) or []:
                 if sheet.google_page_id:
                     valid.add(str(sheet.google_page_id))
-        # The hunt's own loose sheets (!add_sheet outside a puzzle) are tabs
-        # here too. Leaving them out reported them as orphans, and
-        # `apply orphans` deleted them. If they cannot be read, scan nothing:
-        # a missing exclusion would offer them for deletion.
+        # Leaving out the hunt's loose sheets once reported them as orphans, and
+        # `apply orphans` deleted them. If these cannot be read, scan nothing:
+        # a missing exclusion would offer a tab in use for deletion.
         try:
-            loose = SheetsJsonDb.get_by_hunt(hunt.id)
+            hunt_pages, stubs = self._hunt_level_pages(hunt)
         except Exception:  # noqa: BLE001
-            logger.exception("reconcile: could not load the hunt's sheets for orphan scan")
+            logger.exception("reconcile: could not read the hunt's own tabs for orphan scan")
             return
-        for sheet in loose:
-            if sheet.google_page_id:
-                valid.add(str(sheet.google_page_id))
-        # A stub left by a move in the last hour is the worker's to remove. As
-        # with the loose sheets: if they cannot be read, scan nothing.
-        try:
-            valid.update(self._pending_stub_places(hunt)[1])
-        except Exception:  # noqa: BLE001
-            logger.exception("reconcile: could not read pending stubs for orphan scan")
-            return
-        # Bot-managed structural tabs tracked on the hunt are never orphans.
-        for page_id in (getattr(hunt, "unassigned_sheet_page_id", None),
-                        getattr(hunt, "matching_sheet_page_id", None),
-                        getattr(hunt, "evidence_sheet_page_id", None)):
-            if page_id is not None:
-                valid.add(str(page_id))
+        valid |= hunt_pages | stubs
         try:
             sheets = (await gsheet_cog.sheet_list(spreadsheet))["sheets"]
         except Exception:  # noqa: BLE001
@@ -1608,8 +1618,7 @@ class PuzzleService:
             if props.get("hidden"):
                 continue
             title = props.get("title", "")
-            # Skip template/structural tabs not tracked by a page id (e.g. REFERENCE).
-            if title in self.RESERVED_TAB_TITLES or self.OLD_MATCHING_TITLE.match(title):
+            if self._is_structural_title(title):
                 continue
             sheet_id = props.get("sheetId")
             if str(sheet_id) in valid:
@@ -2956,6 +2965,7 @@ class PuzzleService:
         pin (its channel is about to be deleted)."""
         puzzle.is_target = False
         PuzzleJsonDb.commit(puzzle)
+        category_order.schedule(guild, hunt)
         if refresh_own:
             await self._refresh_channel_glyph(guild, hunt, puzzle)
             await self.notifier.refresh_info(guild, hunt, puzzle)
@@ -3037,6 +3047,7 @@ class PuzzleService:
             puzzle.add_tag(tag_group.id)
             await self._make_target_in_place(hunt, puzzle, tag_group)
             await self._group_gained_target(hunt, tag_group)
+            category_order.schedule(guild, hunt)
         else:
             # Already grouped — just update type (the tab is already structured).
             tag_group.type = new_type
@@ -3227,6 +3238,7 @@ class PuzzleService:
 
         summary = await self._attach_target(hunt, tag_group, puzzle, new_type,
                                             re_edge=re_edge, gained_target=True)
+        category_order.schedule(guild, hunt)
         return tag_group, summary
 
     def check_group_target(self, tag_group, puzzle, *, new_type=None, old_target="keep"):
@@ -3466,6 +3478,7 @@ class PuzzleService:
         if guild is not None:
             await self._place_make_target_channels(
                 guild, hunt, tag_group, puzzle, old if old_target == "remove" else None)
+        category_order.schedule(guild, hunt)
 
         # 10. Tidy the primary category so the new target is pinned on top and
         # the old one drops among the puzzles. Best-effort; a split round's
@@ -3640,6 +3653,7 @@ class PuzzleService:
         PuzzleJsonDb.delete(target.id)
         tag_group.target_puzzle_id = 0
         TagGroupJsonDb.commit(tag_group)
+        category_order.schedule(guild, hunt)
         if other_fed_group_ids:
             await self.refresh_targets(
                 hunt, [TagGroupJsonDb.get_by_attr(id=gid) for gid in other_fed_group_ids])
@@ -3966,6 +3980,8 @@ class PuzzleService:
         await self._refresh_links_to_moved(hunt, puzzle, moved_from)
         if sheet_location.in_group_file(puzzle):
             await self._settle_group_file_folder(hunt, puzzle.google_sheet_id)
+        if puzzle.is_target:
+            category_order.schedule(guild, hunt)
         return failed_group_ids, failed_puzzle_ids
 
     # -- The solve delay (sheet engine stage 0) ---------------------------------
@@ -5535,6 +5551,8 @@ class PuzzleService:
             TagGroupJsonDb.commit(hidden)
         if sheet_location.in_group_file(puzzle):
             await self._settle_group_file_folder(hunt, puzzle.google_sheet_id)
+        if puzzle.is_target:
+            category_order.schedule(guild, hunt)
         return failed_group_ids, failed_puzzle_ids
 
     @pushes_board(matching=True)
@@ -6245,6 +6263,7 @@ class PuzzleService:
                                          tag_group.category_id)
 
         TagGroupJsonDb.delete(tag_group.id)
+        category_order.schedule(guild, hunt)
         await self.refresh_header_links(hunt, orphaned_feeders, reload=True)
         if group_file and group_file not in deleted_files \
                 and sheet_location.groups_get_files(hunt):
@@ -6888,13 +6907,15 @@ class PuzzleService:
                 logger.exception("sync_file_tabs: pin refresh failed for puzzle %s", puzzle.id)
         return list(changed.values())
 
-    async def _delete_additional_sheet(self, hunt, puzzle, sheet):
-        """Delete an additional sheet's Google tab (best-effort) and its DB row,
-        and drop it from the in-memory puzzle. Shared by the web + Discord removal
-        edges. A solver tab keeps its Google tab: it is only unlisted, and
-        remembered so the tab poller does not list it again."""
+    async def _delete_additional_sheet(self, hunt, puzzle, sheet, *, keep_tab=None):
+        """Delete an additional sheet's DB row and drop it from the in-memory
+        puzzle. Its Google tab is deleted too (best-effort), or with *keep_tab*
+        only unlisted, and remembered so the tab poller does not list it again.
+        Left as None (the puzzle itself is going), a tab the bot made goes and
+        one a person made stays."""
         gsheet_cog = self._gsheet_cog(hunt)
-        if sheet.solver_tab:
+        if sheet.solver_tab if keep_tab is None else keep_tab:
+            # ("" is the hunt's own spreadsheet: the poller never reads that.)
             SheetsJsonDb.ignore_file_tab(sheet.google_sheet_id, sheet.google_page_id)
         elif gsheet_cog is not None:
             try:
@@ -7251,6 +7272,7 @@ class PuzzleService:
             src = category_layout._category_by_id(guild, cid)
             if src is not None:
                 category_layout.maybe_consolidate_category(guild, src)
+        category_order.schedule(guild, hunt)
         return new_category
 
     def _channels_to_consolidate(self, guild, hunt, meta):
@@ -7889,23 +7911,47 @@ class PuzzleService:
 
     @pushes_board()
     async def remove_sheet(self, hunt, puzzle, sheet_id):
-        """Remove an additional sheet by id. Raises RuntimeError("sheet_not_found")
-        if absent. Does NOT refresh the pinned info — the edge does."""
+        """Remove an additional sheet by id and delete its Google tab, whoever
+        made it (unlink_sheet keeps the tab). Raises RuntimeError:
+        "sheet_not_found" if absent, or "matching_sheet". Does NOT refresh the
+        pinned info — the edge does."""
+        sheet = self._removable_sheet(puzzle, sheet_id)
+        await self._delete_additional_sheet(hunt, puzzle, sheet, keep_tab=False)
+
+    @pushes_board()
+    async def unlink_sheet(self, hunt, puzzle, sheet_id):
+        """Take an additional sheet off the puzzle's list and keep its Google
+        tab, which Find tabs and !register_sheet then offer. Raises as
+        remove_sheet does. Does NOT refresh the pinned info — the edge does."""
+        sheet = self._removable_sheet(puzzle, sheet_id)
+        await self._delete_additional_sheet(hunt, puzzle, sheet, keep_tab=True)
+
+    @staticmethod
+    def _removable_sheet(puzzle, sheet_id):
+        """The puzzle's additional sheet with that id, or RuntimeError."""
         sheet = next((s for s in puzzle.additional_sheets if s.id == sheet_id), None)
         if sheet is None:
             raise RuntimeError("sheet_not_found")
-        if isinstance(sheet, AdditionalSheetData) and sheet.given_matching:
+        if sheet.given_matching:
             # The given answers' matching tab goes only with its puzzle.
             raise RuntimeError("matching_sheet")
-        await self._delete_additional_sheet(hunt, puzzle, sheet)
+        return sheet
+
     async def remove_sheet_by_index(self, hunt, puzzle, index):
         """Remove an additional sheet by 1-based index. Raises IndexError if out of bounds.
         Converts the index to a sheet id and delegates to remove_sheet."""
-        sheets = puzzle.additional_sheets
+        await self.remove_sheet(hunt, puzzle, self._sheet_at(puzzle.additional_sheets, index).id)
+
+    async def unlink_sheet_by_index(self, hunt, puzzle, index):
+        """unlink_sheet by 1-based index. Raises IndexError if out of bounds."""
+        await self.unlink_sheet(hunt, puzzle, self._sheet_at(puzzle.additional_sheets, index).id)
+
+    @staticmethod
+    def _sheet_at(sheets, index):
+        """The sheet at a 1-based !list_sheets number, or IndexError."""
         if index < 1 or index > len(sheets):
             raise IndexError(f"Sheet index {index} out of range (1–{len(sheets)})")
-        sheet_id = sheets[index - 1].id
-        await self.remove_sheet(hunt, puzzle, sheet_id)
+        return sheets[index - 1]
 
     @syncs_sheet_files()
     async def create_hunt_solved_sheet(self, hunt) -> str:
@@ -7986,7 +8032,8 @@ class PuzzleService:
         await self._refresh_hunt_pin(hunt)
         return sheet
 
-    async def _announce_sheet(self, channel_id, name, url, added_by, *, thread_id=None) -> None:
+    async def _announce_sheet(self, channel_id, name, url, added_by, *, thread_id=None,
+                              note="") -> None:
         """Best-effort: tell *channel_id* a bot-made sheet exists, with its link
         and who added it. Shared by the bang and web paths of both puzzle extras
         and hunt sheets (solver tabs the poller registers are not announced)."""
@@ -7999,6 +8046,8 @@ class PuzzleService:
             text += f": {url}"
         if thread_id:
             text += f" · discuss in <#{thread_id}>"
+        if note:
+            text += f"\n{note}"
         try:
             await channel.send(text, allowed_mentions=discord.AllowedMentions.none())
         except Exception:
@@ -8051,16 +8100,215 @@ class PuzzleService:
         except Exception:
             logger.exception("Could not refresh the pin of hunt %s", hunt.id)
 
+    # -- Tabs people added by hand to a shared spreadsheet (register_tabs) --------
+
+    def _tab_places(self, hunt, puzzles, puzzle=None) -> dict:
+        """{spreadsheet id: its name in words} of the spreadsheets that can hold a
+        tab nobody has registered: *puzzle*'s own (when given, first), the
+        hunt's, the solved one, the groups' files, and a puzzle's own file once
+        a tab was taken off its list. The poller lists the other own files."""
+        groups: dict = {}
+        for group in TagGroupJsonDb.get_all(hunt.id):
+            if group.google_sheet_id:
+                groups.setdefault(group.google_sheet_id, []).append(group.name)
+        own = {p.google_sheet_id: f"{p.name}'s file" for p in puzzles
+               if sheet_location.has_own_file(p)}
+        unlisted = SheetsJsonDb.files_with_ignored_tabs(own)
+        places = {hunt.google_sheet_id: "the hunt's spreadsheet",
+                  hunt.solved_sheet_id: "the solved spreadsheet"}
+        for row in SheetFilesDb.group_files(hunt.id):
+            names = groups.get(row["spreadsheet_id"])
+            places[row["spreadsheet_id"]] = f"{' / '.join(names)}'s file" if names else "a group's file"
+        places.update({sid: name for sid, name in own.items() if sid in unlisted})
+        if puzzle is not None:
+            home = sheet_location.puzzle_location(hunt, puzzle).spreadsheet_id
+            places = {home: places.get(home) or own.get(home) or "this puzzle's file", **places}
+        return {sid: name for sid, name in places.items() if sid}
+
+    def _pages_in_use(self, hunt, puzzles) -> tuple:
+        """({spreadsheet id: tab ids in use}, tab ids in use in any spreadsheet).
+        Raises if any record cannot be read: a tab in use must never be offered."""
+        known = register_tabs.known_pages(hunt, puzzles)
+        hunt_pages, stubs = self._hunt_level_pages(hunt)
+        known[hunt.google_sheet_id] |= hunt_pages
+        for row in SheetFilesDb.group_files(hunt.id):
+            if row["notes_page_id"]:
+                known[row["spreadsheet_id"]].add(str(row["notes_page_id"]))
+        return known, stubs
+
+    def _free_tabs(self, hunt, spreadsheet_id, sheets, in_use) -> list:
+        """The (tab id, title) of each tab in *sheets* that is nobody's."""
+        known, stubs = in_use
+        free = []
+        for sheet in sheets:
+            props = sheet["properties"]
+            page, title = str(props.get("sheetId", 0)), props.get("title", "")
+            if props.get("hidden") or self._is_structural_title(title):
+                continue
+            if page in known[spreadsheet_id] or page in stubs:
+                continue
+            if spreadsheet_id == hunt.solved_sheet_id and (page, title) == ("0", "Sheet1"):
+                continue        # the blank tab Google made the solved spreadsheet with
+            free.append((page, title))
+        return free
+
+    async def find_unregistered_tabs(self, hunt, puzzle=None) -> tuple:
+        """The tabs of *hunt*'s shared spreadsheets that belong to nothing: (a list
+        of register_tabs.FoundTab, the names of spreadsheets that could not be
+        read). One Google read per spreadsheet, so only ever when asked. With
+        *puzzle*, its own spreadsheet is included and comes first."""
+        gsheet_cog = self._gsheet_cog(hunt)
+        if gsheet_cog is None:
+            raise RuntimeError("gsheet_unavailable")
+        puzzles = PuzzleJsonDb.get_all_from_hunt(hunt.id)
+        names = [(p.id, p.name) for p in puzzles]
+        in_use = self._pages_in_use(hunt, puzzles)
+        places = self._tab_places(hunt, puzzles, puzzle)
+        few = asyncio.Semaphore(5)      # a groups hunt can have twenty files
+
+        async def read(spreadsheet_id):
+            async with few:
+                try:
+                    return (await gsheet_cog.sheet_list(spreadsheet_id))["sheets"]
+                except Exception:  # noqa: BLE001
+                    logger.exception("could not list the tabs of %s (%s)",
+                                     spreadsheet_id, places[spreadsheet_id])
+                    return None
+
+        listings = await asyncio.gather(*(read(sid) for sid in places))
+        unread = [place for place, sheets in zip(places.values(), listings) if sheets is None]
+        tabs = [register_tabs.FoundTab(spreadsheet_id, page, title, place,
+                                       register_tabs.suggest_puzzle(title, names))
+                for (spreadsheet_id, place), sheets in zip(places.items(), listings)
+                for page, title in self._free_tabs(hunt, spreadsheet_id, sheets or [], in_use)]
+        return tabs, unread
+
+    @pushes_board()
+    async def register_tab(self, guild, hunt, puzzle, spreadsheet_id, page_id, *, added_by=""):
+        """Make a tab nobody has registered one of *puzzle*'s sheets, titled
+        "name (Puzzle)", or a hunt working sheet when *puzzle* is None. It is a
+        solver tab: the bot never writes its cells. It must be in the same
+        spreadsheet as its puzzle (a solve writes to them in one request), so
+        one from elsewhere is copied there and the original deleted last.
+
+        The caller holds the locks (sheet_ops.register_tab). Checks again that
+        the tab is free. Raises RuntimeError(slug), refusals.REGISTER_REFUSALS."""
+        gsheet_cog = self._gsheet_cog(hunt)
+        if gsheet_cog is None:
+            raise RuntimeError("gsheet_unavailable")
+        if puzzle is not None and not puzzle.google_page_id:
+            raise RuntimeError("puzzle_has_no_sheet")
+        puzzles = PuzzleJsonDb.get_all_from_hunt(hunt.id)
+        place = self._tab_places(hunt, puzzles, puzzle).get(spreadsheet_id)
+        if place is None:
+            raise RuntimeError("tab_not_found")
+        in_use = self._pages_in_use(hunt, puzzles)
+        sheets = (await gsheet_cog.sheet_list(spreadsheet_id))["sheets"]
+        title = dict(self._free_tabs(hunt, spreadsheet_id, sheets, in_use)).get(str(page_id))
+        if title is None:
+            raise RuntimeError("tab_not_found")
+
+        if puzzle is None:
+            home, wanted, colour = hunt.google_sheet_id, title, False
+            sheet = AdditionalSheetData(hunt_id=hunt.id, puzzle_name=title, solver_tab=True)
+        else:
+            home = gsheet_cog.spreadsheet_of(puzzle)
+            base = register_tabs.base_title(title, [p.name for p in puzzles])
+            wanted, colour = gsheet_cog._extra_tab_title(base, puzzle.name), bool(puzzle.solved)
+            sheet = AdditionalSheetData(
+                puzzle_id=puzzle.id, puzzle_name=base, solver_tab=True,
+                google_sheet_id=puzzle.google_sheet_id or "",
+                on_solved_sheet=bool(puzzle.on_solved_sheet))
+
+        page, moved, original_left = int(page_id), home != spreadsheet_id, False
+        if moved:
+            original_left = await self._bring_tab_home(
+                gsheet_cog, puzzle, sheet, page, spreadsheet_id, home, wanted, colour)
+        else:
+            requests = []
+            if wanted != title:
+                wanted = gsheet_cog._unique_name(wanted, [
+                    s["properties"]["title"] for s in sheets
+                    if str(s["properties"].get("sheetId", 0)) != str(page)])
+                requests.append(gsheet_cog._sheet_props_request(page, "title", wanted))
+            if colour:
+                requests.append(gsheet_cog.change_tab_colour("green", page))
+            if requests:
+                await gsheet_cog.batch_update({"requests": requests}, spreadsheet_id=home)
+            sheet.google_page_id, sheet.tab_title = str(page), wanted
+            SheetsJsonDb.commit(sheet)
+
+        note = f"It was moved here from {place}, so its link is new." if moved else ""
+        if puzzle is None:
+            url = hunt_sheet_location(hunt, sheet.google_page_id).url
+            await self._open_hunt_sheet_thread(hunt, sheet)
+            await self._announce_sheet(hunt.channel_id, sheet.puzzle_name, url, added_by,
+                                       thread_id=sheet.thread_id, note=note)
+            await self._refresh_hunt_pin(hunt)
+        else:
+            puzzle.additional_sheets.append(sheet)
+            url = additional_sheet_location(hunt, sheet).url
+            await self._announce_sheet(puzzle.channel_id, sheet.puzzle_name, url, added_by, note=note)
+            try:
+                await self.notifier.refresh_info(guild, hunt, puzzle)
+            except Exception:
+                logger.exception("register_tab: pin refresh failed for puzzle %s", puzzle.id)
+        return register_tabs.Registered(sheet, url, moved, original_left)
+
+    async def _bring_tab_home(self, gsheet_cog, puzzle, sheet, page, from_id, home, title,
+                              colour) -> bool:
+        """Move tab *page* of *from_id* into spreadsheet *home* as *title*, beside
+        *puzzle*'s tab, and save *sheet* pointing at it. Order: copy, check that
+        nobody typed in the original meanwhile, save the row, delete the
+        original. Any failure before the row is saved removes the copy, so the
+        original is what is left. Returns True if the original stayed behind."""
+        before = await gsheet_cog.tab_fingerprints(from_id, [page])
+        index = (None if puzzle is None
+                 else await gsheet_cog.get_puzzle_sheet_index(puzzle, home) + 1)
+        new_page = await gsheet_cog.copy_tab(page, title, from_id, home, index=index)
+        try:
+            if colour:
+                await gsheet_cog.batch_update(
+                    {"requests": [gsheet_cog.change_tab_colour("green", new_page)]},
+                    spreadsheet_id=home)
+            sheet.google_page_id = str(new_page)
+            sheet.tab_title = await gsheet_cog.get_page_name_by_id(new_page, home) or title
+            if puzzle is None:
+                sheet.puzzle_name = sheet.tab_title
+            # Last before the save, so the gap a keystroke could fall in is short.
+            if await gsheet_cog.tab_fingerprints(from_id, [page]) != before:
+                raise RuntimeError("tab_being_edited")
+            SheetsJsonDb.commit(sheet)
+        except Exception:
+            await gsheet_cog._remove_copy(new_page, home, page)
+            raise
+        try:
+            await gsheet_cog.delete_sheet_tab(page, from_id)
+        except Exception:
+            logger.exception("register_tab: could not delete the original tab %s of %s",
+                             page, from_id)
+            return True
+        return False
+
     def get_hunt_sheets(self, hunt):
         """The hunt's own working sheets, ordered as !list_sheets numbers them."""
         return SheetsJsonDb.get_by_hunt(hunt.id)
 
     @pushes_board()
     async def remove_hunt_sheet(self, hunt, sheet_id):
-        """Remove one of the hunt's own working sheets by id. Raises
-        RuntimeError("sheet_not_found") if absent.
+        """Remove one of the hunt's own working sheets by id and delete its
+        Google tab, whoever made it. Raises RuntimeError("sheet_not_found") if
+        absent."""
+        await self._drop_hunt_sheet(hunt, sheet_id, keep_tab=False)
 
-        Not _delete_additional_sheet: that reads puzzle.solved to pick the
+    @pushes_board()
+    async def unlink_hunt_sheet(self, hunt, sheet_id):
+        """Take one of the hunt's own working sheets off the list and keep its
+        Google tab. Raises RuntimeError("sheet_not_found") if absent."""
+        await self._drop_hunt_sheet(hunt, sheet_id, keep_tab=True)
+
+    async def _drop_hunt_sheet(self, hunt, sheet_id, *, keep_tab):
+        """Not _delete_additional_sheet: that reads puzzle.solved to pick the
         spreadsheet and mutates puzzle.additional_sheets, and a hunt sheet has
         neither a puzzle nor a solved state.
         """
@@ -8069,7 +8317,7 @@ class PuzzleService:
         if sheet is None:
             raise RuntimeError("sheet_not_found")
         gsheet_cog = self._gsheet_cog(hunt)
-        if gsheet_cog is not None:
+        if gsheet_cog is not None and not keep_tab:
             try:
                 # None -> live: a hunt sheet is never on the solved spreadsheet.
                 await gsheet_cog.delete_sheet(sheet.google_page_id, spreadsheet_id=None)
@@ -8086,9 +8334,13 @@ class PuzzleService:
         """Remove one of the hunt's own sheets by its 1-based !list_sheets number.
         Raises IndexError if out of bounds."""
         sheets = SheetsJsonDb.get_by_hunt(hunt.id)
-        if index < 1 or index > len(sheets):
-            raise IndexError(f"Sheet index {index} out of range (1–{len(sheets)})")
-        await self.remove_hunt_sheet(hunt, sheets[index - 1].id)
+        await self.remove_hunt_sheet(hunt, self._sheet_at(sheets, index).id)
+
+    async def unlink_hunt_sheet_by_index(self, hunt, index):
+        """unlink_hunt_sheet by its 1-based !list_sheets number. Raises
+        IndexError if out of bounds."""
+        sheets = SheetsJsonDb.get_by_hunt(hunt.id)
+        await self.unlink_hunt_sheet(hunt, self._sheet_at(sheets, index).id)
 
     # -------------------------------------------------------------------------
     # Create helpers (M3.5) — canonical paths used by bang + web edges
@@ -10321,12 +10573,13 @@ class PuzzleService:
         text_channel = await guild.create_text_channel(
             "general", category=category, reason="bot-hunt-general", position=0
         )
+        made = [category]
         if SOLVE_CATEGORY:
-            await guild.create_category(
+            made.append(await guild.create_category(
                 category_layout.solved_category_name(name),
                 position=max(len(guild.categories) - 2, 0),
                 overwrites=overwrites,
-            )
+            ))
         else:
             # One past "general", which was just created and so may not be in
             # the brand-new category's cache yet (positions are guild-wide).
@@ -10334,6 +10587,7 @@ class PuzzleService:
                 SOLVE_DIVIDER, category=category, reason="bot-round",
                 position=text_channel.position + 1,
             )
+        await category_order.place_new_hunt(guild, made)
 
         gsheet_cog = self._gsheet_cog(None)
         google_sheet_id = ""

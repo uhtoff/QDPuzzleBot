@@ -134,7 +134,7 @@ class TestRemoveSheetCommand:
         hunt = make_hunt(id=10)
         cog = make_cog(puzzle=None, hunt=hunt)
         cog.environment = {}
-        sheet = SimpleNamespace(id=4, puzzle_name="alt text")
+        sheet = SimpleNamespace(id=4, puzzle_name="alt text", solver_tab=False)
         cog.service.get_hunt_sheets = MagicMock(return_value=[sheet])
         cog.service.remove_hunt_sheet_by_index = AsyncMock()
         ctx = make_ctx()
@@ -160,13 +160,18 @@ class TestRemoveSheetCommand:
         cog = make_cog(puzzle=None, hunt=make_hunt(id=10))
         cog.environment = {}
         cog.service.get_hunt_sheets = MagicMock(return_value=[
-            SimpleNamespace(id=7, puzzle_name="first"),
-            SimpleNamespace(id=2, puzzle_name="second"),
+            SimpleNamespace(id=7, puzzle_name="first", solver_tab=False),
+            SimpleNamespace(id=2, puzzle_name="second", solver_tab=True),
         ])
         cog.service.remove_hunt_sheet_by_index = AsyncMock()
         ctx = make_ctx()
         await Puzzles.remove_sheet(cog, ctx, 2)
         assert "second" in ctx.send.await_args[0][0]
+        # Registered by hand or made by the bot, the tab goes and the reply says so.
+        assert "deleted its tab" in ctx.send.await_args[0][0]
+        await Puzzles.remove_sheet(cog, ctx, 1)
+        assert "first" in ctx.send.await_args[0][0]
+        assert "deleted its tab" in ctx.send.await_args[0][0]
 
 
 class TestListSheetsCommand:

@@ -30,6 +30,16 @@ def _stub_matching_refresh():
         yield
 
 
+@pytest.fixture(autouse=True)
+def category_settle(monkeypatch):
+    """The category order step reads the database itself and is covered by
+    tests/test_category_order.py; here it finds nothing to move."""
+    settle = AsyncMock(return_value=False)
+    monkeypatch.setattr("bot.core.category_order.settle", settle)
+    monkeypatch.setattr("bot.core.category_order.settle_voice", AsyncMock(return_value=False))
+    return settle
+
+
 def _service(notifier=None):
     bot = MagicMock()
     bot.get_cog.return_value = None  # no GoogleSheets cog in channel tests
@@ -2190,3 +2200,36 @@ def test_the_slash_reconcile_offers_the_part_as_an_optional_choice():
     params = {p.name: p for p in Puzzles.reconcile.app_command.parameters}
     assert [c.value for c in params["part"].choices] == ["discord", "sheets"]
     assert params["part"].required is False
+
+
+@pytest.mark.parametrize("apply", [False, True])
+def test_the_discord_half_reports_and_orders_finished_categories(apply, category_settle):
+    category_settle.return_value = True
+    report, _, _ = _run_split("discord", apply=apply)
+    assert "category_order" in _kinds(report)
+    assert category_settle.await_args.kwargs == {"apply": apply}
+
+
+def test_the_sheets_half_leaves_the_category_order_alone(category_settle):
+    category_settle.return_value = True
+    report, _, _ = _run_split("sheets", apply=True)
+    assert "category_order" not in _kinds(report)
+    category_settle.assert_not_awaited()
+
+
+@pytest.mark.parametrize("part,apply,looks", [("discord", False, 1), ("discord", True, 1), ("sheets", True, 0)])
+def test_the_discord_half_reports_and_brings_back_a_strayed_voice_category(monkeypatch, part, apply, looks):
+    voice = AsyncMock(return_value=True)
+    monkeypatch.setattr("bot.core.category_order.settle_voice", voice)
+    report = _run_engine(part, apply=apply)[0]
+    assert [a.kind for a in report.actions].count("voice_category_order") == looks
+    assert voice.await_count == looks
+    if looks:
+        assert voice.await_args.kwargs == {"apply": apply}
+
+
+def test_a_refused_category_order_is_reported_and_the_run_goes_on(category_settle):
+    category_settle.side_effect = RuntimeError("Missing Permissions")
+    report, _, _ = _run_split("discord", apply=True)
+    assert ("category order", "Missing Permissions") in report.failures
+    assert report.orphan_channels == [(222, "stray")]

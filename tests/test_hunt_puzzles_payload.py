@@ -172,7 +172,7 @@ async def test_additional_sheets_attach_to_their_own_puzzle():
     out, _ = await _run(
         main=[_row(id=1, name="Alpha"), _row(id=2, name="Beta")],
         sheets=[{"id": 7, "puzzle_id": 2, "puzzle_name": "grid", "google_page_id": "P9",
-                "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 0, "given_matching": 0}],
+                "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 0, "given_matching": 0, "tab_title": None}],
     )
 
     by_id = {p["id"]: p for p in out}
@@ -181,35 +181,20 @@ async def test_additional_sheets_attach_to_their_own_puzzle():
 
 
 @pytest.mark.asyncio
-async def test_a_tab_a_solver_made_is_marked_manual():
-    """The drawer hides Remove for a hand-made tab (user, 2026-12-09): one of each,
-    so a flag read off the wrong row, or always set, disagrees."""
-    out, fake = await _run(
-        main=[_row(id=1, name="Alpha")],
-        sheets=[{"id": 7, "puzzle_id": 1, "puzzle_name": "grid", "google_page_id": "P9",
-                 "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 0, "given_matching": 0},
-                {"id": 8, "puzzle_id": 1, "puzzle_name": "Scratch", "google_page_id": "P10",
-                 "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 1, "given_matching": 0}],
-    )
-    assert [(s["name"], s["manual"]) for s in out[0]["sheets"]] == [("grid", False), ("Scratch", True)]
-    assert any("s.solver_tab" in q for q in fake.queries)
-
-
-@pytest.mark.asyncio
 async def test_the_given_matching_tab_is_flagged_and_only_it():
     """Three tabs: ordinary, solver-made, matching. A flag read from solver_tab
-    (or always set) disagrees; manual stays false for the matching tab."""
+    (or always set) disagrees."""
     out, fake = await _run(
         main=[_row(id=1, name="Alpha")],
         sheets=[{"id": 7, "puzzle_id": 1, "puzzle_name": "grid", "google_page_id": "P9",
-                 "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 0, "given_matching": 0},
+                 "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 0, "given_matching": 0, "tab_title": None},
                 {"id": 8, "puzzle_id": 1, "puzzle_name": "Scratch", "google_page_id": "P10",
-                 "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 1, "given_matching": 0},
+                 "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 1, "given_matching": 0, "tab_title": None},
                 {"id": 9, "puzzle_id": 1, "puzzle_name": "Matching", "google_page_id": "P11",
-                 "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 0, "given_matching": 1}],
+                 "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 0, "given_matching": 1, "tab_title": None}],
     )
-    assert [(s["name"], s["matching"], s["manual"]) for s in out[0]["sheets"]] == [
-        ("grid", False, False), ("Scratch", False, True), ("Matching", True, False)]
+    assert [(s["name"], s["matching"]) for s in out[0]["sheets"]] == [
+        ("grid", False), ("Scratch", False), ("Matching", True)]
     assert any("s.given_matching" in q for q in fake.queries)
 
 
@@ -238,7 +223,7 @@ async def test_a_row_referencing_an_absent_puzzle_is_ignored():
         minis=[{"id": 2, "name": "Orphan", "solved": 0, "solution": None,
                 "channel_id": None, "mini_of": 999}],
         sheets=[{"id": 7, "puzzle_id": 999, "puzzle_name": "x", "google_page_id": "P",
-                "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 0, "given_matching": 0}],
+                "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 0, "given_matching": 0, "tab_title": None}],
         rollups=[{"target_puzzle_id": 999, "last_ok": 0, "last_error": "e"}],
     )
 
@@ -306,9 +291,9 @@ async def test_an_extra_sheet_uses_its_own_solved_flag_not_its_puzzles():
         main=[_row(id=1), _row(id=2, on_solved_sheet=1)],
         sheets=[
             {"id": 7, "puzzle_id": 1, "puzzle_name": "a", "google_page_id": "X1",
-             "google_sheet_id": "", "on_solved_sheet": 1, "solver_tab": 0, "given_matching": 0},
+             "google_sheet_id": "", "on_solved_sheet": 1, "solver_tab": 0, "given_matching": 0, "tab_title": None},
             {"id": 8, "puzzle_id": 2, "puzzle_name": "b", "google_page_id": "X2",
-             "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 0, "given_matching": 0},
+             "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 0, "given_matching": 0, "tab_title": None},
         ],
     )
     by_id = {p["id"]: p for p in out}
@@ -518,9 +503,9 @@ async def test_an_extra_sheet_attaches_to_the_child_it_belongs_to():
         main=[_row(id=1, name="Parent")],
         minis=[_child(id=2, name="One"), _child(id=3, name="Two")],
         sheets=[{"id": 7, "puzzle_id": 1, "puzzle_name": "parent scratch", "google_page_id": "P9",
-                 "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 0, "given_matching": 0},
+                 "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 0, "given_matching": 0, "tab_title": None},
                 {"id": 8, "puzzle_id": 3, "puzzle_name": "child scratch", "google_page_id": "P10",
-                 "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 0, "given_matching": 0}],
+                 "google_sheet_id": "", "on_solved_sheet": 0, "solver_tab": 0, "given_matching": 0, "tab_title": None}],
     )
     one, two = out[0]["mini_puzzles"]
     assert [s["name"] for s in out[0]["sheets"]] == ["parent scratch"]

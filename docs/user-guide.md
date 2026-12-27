@@ -425,19 +425,34 @@ guess is wrong, fix it either way:
 
 Need a scratch sheet, a grid copy, a second workspace? In the puzzle's drawer, under
 **Sheets**, type a name (optional) and click **Add**. Each extra sheet is listed there with
-a link. Extra sheets can be added while the puzzle is unsolved. Removing one deletes it
-from Google Sheets, so that is left to organisers.
+a link. Extra sheets can be added while the puzzle is unsolved.
+
+Organisers have two buttons beside each one, and they do the same whoever made the tab:
+
+- **Unlink** takes it off the list. The tab stays in Google Sheets, and can be registered
+  again, for this puzzle or another.
+- **The bin** deletes the tab from Google Sheets, after a confirmation.
 
 A tab you add yourself inside a puzzle's spreadsheet shows up in the list too, within about
-five minutes, marked *manually added*. Those have no remove button: rename or delete the tab
-in Google Sheets and the list follows.
+five minutes. Rename or delete the tab in Google Sheets and the list follows.
+
+A tab added to a spreadsheet that several puzzles share (a group's, or the hunt's) isn't
+listed by itself, because nothing says whose it is. Type `!register_sheet Grid copy` in the
+puzzle's channel: the tab is renamed *Grid copy (Puzzle Name)* and joins the puzzle's list,
+and from then on it turns green and moves with its puzzle. With no name, the bot offers the
+tabs it doesn't know. If the tab was in a different spreadsheet from the puzzle it is moved
+there, so its link changes. An organiser can do several at once
+(see [Maintenance](#maintenance)). If a tab was matched to the wrong puzzle, an organiser can
+unlink it and register it again.
 
 Sheets that belong to no puzzle (something found in the hunt's alt text before you know
 which puzzle it is for) go under **Hunt working sheets**, in the hunt info line at the top
-of the board.
+of the board, with the same two buttons.
 
 *From Discord:* `!add_sheet grid-copy` in the puzzle's channel (anywhere else in the hunt
-it makes a hunt working sheet); `!list_sheets` lists them.
+it makes a hunt working sheet); `!list_sheets` lists them with their numbers. Organisers:
+`!unlink_sheet 2` takes number 2 off the list and keeps its tab; `!remove_sheet 2` deletes
+the tab, without asking first.
 
 ### Renaming and deleting a puzzle
 
@@ -954,9 +969,10 @@ answer yet) beside a table of metas showing how many answers each has
   **Unassigned** until you place it (on a metameta, or on its own meta to make it feed
   itself) or mark it **Feeds nothing**, and an unsolved meta that feeds nothing yet is
   listed under *Unsolved puzzles* the same way. These rows carry a small **target** tag.
-  **Show** narrows the list to **Target puzzles** or **Other puzzles**, with whichever
-  chip is selected, and the **Unassigned** number at the top follows it: choose **Other
-  puzzles** to leave metas' answers out of the count for now.
+  **Show** starts on **Non-target puzzles**, which leaves them out; choose **Target
+  puzzles** to see only them, or **All puzzles** for both. The **Unassigned** number at the
+  top follows it. A list opened from a meta's **Assigned** count, or under **Feeds
+  nothing**, always shows every row.
 - **Which metas are listed.** Every meta that takes feeding answers, metametas included.
   The coloured bar at the left of each row is the same colour as its card on the board,
   and a metameta says so under its name. Capstones and runarounds are not listed: they
@@ -1811,6 +1827,10 @@ usually also type as a command.
 - Every puzzle gets **its own text channel** in its group's category. Meta channels carry
   an emoji (🧩 metapuzzle, 🧩🧩 a meta of metas, 👑 capstone, 🏃 runaround).
 - Solved puzzles sink below a `———solved———` divider in their category.
+- When every target puzzle in a group's category is solved, the whole category moves to the end
+  of the hunt's categories, just above its voice channels, even if some feeders are still
+  unsolved. Reopening the target brings it back up. A group with no target stays put. On a hunt that
+  was already under way, **Reconcile** puts the finished ones last.
 - A mini is a thread in its puzzle's channel.
 - When a category fills up (Discord allows 50 channels in one), the bot makes room by
   itself, so creating puzzles keeps working.
@@ -2000,8 +2020,9 @@ under **Feeds Nothing**.
 ### Matching, beside the board
 
 The **Matching** button above the board (it reads something like *Matching ▸ 3 unassigned
-· 5 needed*) slides the [Matching panel](#the-matching-view) out beside the columns, and
-remembers whether you left it open. While it is open, the Unassigned Feeders and Feeds
+· 5 needed*, counting what the panel's **Show** is set to) slides the
+[Matching panel](#the-matching-view) out beside the columns, and remembers whether you left
+it open. While it is open, the Unassigned Feeders and Feeds
 Nothing columns step aside, since the panel lists the same things. On a phone it is a
 **Matching | Board** switch at the top instead.
 
@@ -2130,11 +2151,17 @@ canvas, and can rename or delete one. Everyone can draw regions on it.
 The **Manage** view's **Maintenance** section repairs things. Organisers who aren't admins
 see only this section and the **Canvas view** switch.
 
+- **Unregistered tabs** is for tabs people added by hand to a spreadsheet that several
+  puzzles share. **Find tabs** lists the ones that belong to nothing yet, each with a link
+  and the spreadsheet it is in. Choose the puzzle each belongs to (it is filled in already
+  when the tab's name contains the puzzle's), or **The hunt** to make it a hunt working
+  sheet, then press **Register**. Rows with nothing chosen are left alone.
 - **Reconcile Discord ↔ Database** is a self-repair pass: it finds missing channels,
   sheets and tabs and puts them right, refreshes the roll-up tables, the Meta Matching tab
   and the **Feeds:** links, and in a files-mode hunt puts misplaced or misnamed puzzle
   files back. **Report (dry run)** shows what it would do; **Apply fixes** does it.
-  Deleting leftovers that belong to nothing is a separate step that asks you to type
+  Deleting leftovers that belong to nothing (tabs too, so register any worth keeping first)
+  is a separate step that asks you to type
   `delete orphans`. It can do just one half: choose **Discord only** or **Sheets only**
   before pressing Report or Apply (**Both** is the default). Discord only checks channels
   and categories and makes no Google Sheets calls, so it is the one to use when the Sheets
@@ -2252,6 +2279,19 @@ channels: inside one it changes that hunt's settings instead). For the emoji, on
 `!show_setup_emoji`, `!set_setup_emoji name, name, …` (a name the hub doesn't have is
 refused, so a typo can't be saved) and `!set_setup_emoji_fill 40`; on a team server,
 `!copy_emoji`.
+
+### Hunt admin
+
+Avatar menu → **Hunt admin** lists every hunt on the servers you are an admin on, and on the
+team servers of any hub you are an admin on, **including hunts you aren't on the team of**.
+Use it to put right a hunt you can't open: a wrong team role, for example.
+
+- It shows each hunt's name, server, team role and number of puzzles, and nothing about the
+  puzzles themselves, so it won't spoil a hunt for you.
+- **Change role**, **Archive** and **Delete** do what the same buttons in **Manage** do, but
+  **Change role** here doesn't add you to the team.
+- Every change is posted to that server's bot channel with your name.
+- Archiving a team server's hunt copies it to the hub, so you need to be an admin on the hub.
 
 ### Voice for the whole hunt
 

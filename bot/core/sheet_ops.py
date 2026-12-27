@@ -23,8 +23,12 @@ been deleted, or have another file, by the time a puzzle's turn comes.
 """
 import logging
 
+from googleapiclient.errors import HttpError
+
 from bot.core import sheet_location
-from bot.core.locks import puzzle_lock, puzzles_lock, sheet_file_lock, with_minis_lock_ids
+from bot.core.locks import (
+    hunt_sheet_lock, puzzle_lock, puzzles_lock, register_lock, sheet_file_lock, with_minis_lock_ids,
+)
 from bot.store import PuzzleJsonDb, TagGroupJsonDb
 
 logger = logging.getLogger(__name__)
@@ -347,3 +351,26 @@ async def form_group_file(service, hunt, group_id) -> dict:
     except Exception:
         logger.exception("group %s did not get its file", group_id)
         return _refuse("error")
+
+
+async def register_tab(service, guild, hunt, puzzle_id, spreadsheet_id, page_id, *, added_by=""):
+    """Register a hand-added tab as one of puzzle *puzzle_id*'s sheets, or as a
+    hunt working sheet when that is None. The hunt's register lock comes first,
+    then the puzzle's (or the hunt's sheet lock). Returns PuzzleService's
+    register_tabs.Registered; raises RuntimeError(slug) for a refusal
+    (refusals.REGISTER_REFUSALS)."""
+    try:
+        async with register_lock(hunt.id):
+            if puzzle_id is None:
+                async with hunt_sheet_lock(hunt.id):
+                    return await service.register_tab(
+                        guild, hunt, None, spreadsheet_id, page_id, added_by=added_by)
+            async with puzzle_lock(puzzle_id):
+                puzzle = PuzzleJsonDb.get_by_attr(id=puzzle_id)
+                if puzzle is None or puzzle.hunt_id != hunt.id:
+                    raise RuntimeError("puzzle_not_found")
+                return await service.register_tab(
+                    guild, hunt, puzzle, spreadsheet_id, page_id, added_by=added_by)
+    except HttpError as exc:
+        logger.exception("register_tab: Google refused tab %s of %s", page_id, spreadsheet_id)
+        raise RuntimeError("register_failed") from exc

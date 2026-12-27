@@ -88,3 +88,16 @@ def fold_sheets_summary(result: dict) -> str:
     lines.extend(f":warning: **{f['name']}**'s sheet was not moved. "
                  f"{sheet_move_refusal(f['reason'])}" for f in result["failed"])
     return "\n".join(lines)
+
+
+# Why a hand-added tab was not registered (sheet_ops.register_tab).
+REGISTER_REFUSALS = {
+    "tab_not_found": "That tab isn't there any more, or it already belongs to a puzzle.",
+    "tab_being_edited": "Someone is typing in that tab, so it was left where it is. "
+                        "Try again in a moment.",
+    "puzzle_not_found": "That puzzle no longer exists.",
+    "puzzle_has_no_sheet": "This puzzle has no sheet of its own yet, so a tab can't be put with it.",
+    "register_failed": "Google Sheets refused the change, so the tab was left as it was. "
+                       "Try again shortly.",
+    "gsheet_unavailable": "Google Sheets isn't available right now.",
+}

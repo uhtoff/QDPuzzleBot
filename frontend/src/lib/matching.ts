@@ -473,6 +473,14 @@ export interface MatchRow {
 /** The Show control: every row, a target puzzle's rows only, or the others only. */
 export type RowScope = "all" | "targets" | "others";
 
+/** What Show starts on, and what the Matching button counts (user, 2026-12-27). */
+export const DEFAULT_SCOPE: RowScope = "others";
+
+/** The scope a filter's list uses. Show narrows Unassigned and All only: a meta's Assigned count
+ *  and the Feeds nothing count open a list of every row they counted, metas' answers included. */
+export const scopeFor = (filter: RowFilter, scope: RowScope): RowScope =>
+  filter.kind === "unassigned" || filter.kind === "all" ? scope : "all";
+
 const inScope = (r: MatchRow, scope?: RowScope): boolean =>
   scope === undefined || scope === "all" || (scope === "targets") === r.isMeta;
 

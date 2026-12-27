@@ -1,29 +1,53 @@
-"""Root's Helping page: fix any hunt's team role, archive it or delete it
-without being on its team (spec 2026-12-26-root-helping-page-design).
+"""The Hunt admin page: fix a hunt's team role, archive it or delete it without
+being on its team (specs 2026-12-26-root-helping-page-design and
+2026-12-27-hunt-admin-access-design).
 
-Separate routes on purpose: ``hunt_visible`` is untouched, so root gains no
-board, chat or extension data. Nothing here returns a puzzle, group or category
-name; failures are counts. Every route answers 404 to anyone who is not root.
-Each change is posted to the server's bot channel, even one everyone can see;
-``posted`` in the reply says whether that worked.
+Root reaches every hunt; anyone else reaches those whose own server, or whose hub,
+they are an admin on (``_may_administer``). Separate routes on purpose:
+``hunt_visible`` is untouched, so nobody gains board, chat or extension data.
+Nothing here returns a puzzle, group or category name; failures are counts. A hunt
+you may not administer answers exactly as one that doesn't exist. Each change is
+posted to the server's bot channel, even one everyone can see; ``posted`` in the
+reply says whether that worked.
 """
 import discord
 from quart import Blueprint, jsonify, request
 
-from bot.core import hub_channel
+from bot.core import hub_channel, role_panel
+from bot.core.role_gate import ADMIN_ROLES
 
 from . import actions, data
-from .auth import current_user, login_required
-from .load import root_required
+from .auth import current_user, is_root, login_required, user_can_manage
 from .typed_app import bot_app, puzzles_cog
 
-helping_bp = Blueprint("helping", __name__, url_prefix="/api/root")
+hunt_admin_bp = Blueprint("hunt_admin", __name__, url_prefix="/api/admin")
 
 
-@helping_bp.route("/hunts")
-@root_required
+async def _may_administer(snowflake, roster_role_id, asked=None) -> bool:
+    """Whether the signed-in user may administer a hunt on server *snowflake*:
+    root, or an admin on that server or on the hunt's hub, the server holding its
+    hub role. *asked* remembers the answer per server across a list of hunts."""
+    user = current_user()
+    assert user is not None  # every calling route is behind @login_required
+    if is_root(user):
+        return True
+    asked = {} if asked is None else asked
+    servers = [int(snowflake)] if snowflake else []
+    if roster_role_id:
+        hub_role = role_panel.find_roster_role(bot_app().bot, int(roster_role_id))
+        if hub_role is not None:
+            servers.append(hub_role.guild.id)
+    for server in servers:
+        if server not in asked:
+            asked[server] = await user_can_manage(user["id"], server, roles=ADMIN_ROLES)
+        if asked[server]:
+            return True
+    return False
+
+
+@hunt_admin_bp.route("/hunts")
 @login_required
-async def helping_hunts():
+async def hunt_admin_list():
     rows = await data.fetch_all(
         "SELECT hunts.uid, hunts.name, hunts.role_id, hunts.archived, "
         "hunts.roster_role_id, guilds.guild_id AS guild_snowflake, "
@@ -31,8 +55,11 @@ async def helping_hunts():
         "FROM `hunts` JOIN `guilds` ON hunts.guild_id = guilds.id "
         "ORDER BY hunts.archived ASC, hunts.id DESC")
     out = []
+    asked: dict[int, bool] = {}
     for row in rows:
         if not row["uid"]:
+            continue
+        if not await _may_administer(row["guild_snowflake"], row["roster_role_id"], asked):
             continue
         guild = bot_app().bot.get_guild(int(row["guild_snowflake"]))
         role_id = int(row["role_id"] or 0)
@@ -51,20 +78,22 @@ async def helping_hunts():
 
 
 async def _hunt(uid):
-    """(hunt, guild or None, guild snowflake, None), or a refusal in the last."""
+    """(hunt, guild or None, guild snowflake, None), or a refusal in the last:
+    404 when there is no such hunt or the user may not administer it."""
     from bot.store import HuntJsonDb
 
     row = await data.get_hunt_by_uid(uid)
     hunt_obj = HuntJsonDb.get_by_attr(id=row["id"]) if row else None
-    if hunt_obj is None:
+    snowflake = ((await data.get_guilds_map()).get(row["guild_id"], {}).get("guild_snowflake")
+                 if row else None)
+    if hunt_obj is None or not await _may_administer(snowflake, hunt_obj.roster_role_id):
         return None, None, None, (jsonify({"error": "hunt_not_found"}), 404)
-    snowflake = (await data.get_guilds_map()).get(row["guild_id"], {}).get("guild_snowflake")
     guild = bot_app().bot.get_guild(int(snowflake)) if snowflake else None
     return hunt_obj, guild, snowflake, None
 
 
 async def _note(guild, hunt_name, what) -> bool:
-    """Tell the server what root did from outside the hunt. Returns whether it
+    """Tell the server what was done from outside the hunt. Returns whether it
     was posted; never raises."""
     if guild is None:
         return False
@@ -84,10 +113,9 @@ async def _note_success(response, guild, hunt, what):
     return jsonify({**await reply.get_json(), "posted": posted}), status
 
 
-@helping_bp.route("/hunts/<uid>/roles")
-@root_required
+@hunt_admin_bp.route("/hunts/<uid>/roles")
 @login_required
-async def helping_roles(uid):
+async def hunt_admin_roles(uid):
     hunt_obj, guild, _snowflake, refused = await _hunt(uid)
     if refused:
         return refused
@@ -97,10 +125,9 @@ async def helping_roles(uid):
     return jsonify({"roles": actions.role_choices(cog, guild, hunt_obj)})
 
 
-@helping_bp.route("/hunts/<uid>/role", methods=["POST"])
-@root_required
+@hunt_admin_bp.route("/hunts/<uid>/role", methods=["POST"])
 @login_required
-async def helping_set_role(uid):
+async def hunt_admin_set_role(uid):
     hunt_obj, guild, snowflake, refused = await _hunt(uid)
     if refused:
         return refused
@@ -110,23 +137,22 @@ async def helping_set_role(uid):
         return jsonify({"error": "bot_unavailable"}), 503
     body = await request.get_json(silent=True) or {}
     role_id = str(body.get("role_id") or "")
-    # actor None: root is never added to the team it is helping.
+    # actor None: whoever does this from here is never added to the team.
     failed, refused = await actions.regate_from_body(cog, guild, hunt_obj, role_id, None)
     if refused is not None:
         return refused
     assert failed is not None
     actions._notify_board(hunt_obj.uid, snowflake)
-    await actions._audit("set_hunt_role", hunt_uid=uid, detail=f"root role_id={role_id}")
+    await actions._audit("set_hunt_role", hunt_uid=uid, detail=f"hunt_admin role_id={role_id}")
     role = guild.get_role(int(role_id))
     posted = await _note(guild, hunt_obj.name,
                          f"changed the team role to **{role.name if role else role_id}** on")
     return jsonify({"ok": True, "failed_count": len(failed), "posted": posted})
 
 
-@helping_bp.route("/hunts/<uid>/archive", methods=["POST"])
-@root_required
+@hunt_admin_bp.route("/hunts/<uid>/archive", methods=["POST"])
 @login_required
-async def helping_archive(uid):
+async def hunt_admin_archive(uid):
     hunt_obj, guild, snowflake, refused = await _hunt(uid)
     if refused:
         return refused
@@ -136,10 +162,9 @@ async def helping_archive(uid):
                                "archived" if hunt_obj.archived else "unarchived")
 
 
-@helping_bp.route("/hunts/<uid>/archive-to-hub", methods=["POST"])
-@root_required
+@hunt_admin_bp.route("/hunts/<uid>/archive-to-hub", methods=["POST"])
 @login_required
-async def helping_archive_to_hub(uid):
+async def hunt_admin_archive_to_hub(uid):
     hunt_obj, guild, _snowflake, refused = await _hunt(uid)
     if refused:
         return refused
@@ -151,10 +176,9 @@ async def helping_archive_to_hub(uid):
     return await _note_success(response, guild, hunt_obj, "started archiving to the hub")
 
 
-@helping_bp.route("/hunts/<uid>", methods=["DELETE"])
-@root_required
+@hunt_admin_bp.route("/hunts/<uid>", methods=["DELETE"])
 @login_required
-async def helping_delete(uid):
+async def hunt_admin_delete(uid):
     hunt_obj, guild, _snowflake, refused = await _hunt(uid)
     if refused:
         return refused

@@ -146,8 +146,6 @@ export interface AdditionalSheet {
   page_id: string | null;
   /** Full link, built by the server from the sheet's own location. */
   url: string | null;
-  /** A tab a solver made by hand in the puzzle's file: listed, never removed from here. */
-  manual: boolean;
   /** The puzzle's given-answers matching tab: listed, never removed from here. */
   matching?: boolean;
 }
@@ -602,8 +600,8 @@ export interface RoleChoice {
   members: number;
 }
 
-/** One hunt on root's Helping page: nothing about its puzzles but their number. */
-export interface HelpingHunt {
+/** One hunt on the Hunt admin page: nothing about its puzzles but their number. */
+export interface AdminHunt {
   uid: string;
   name: string;
   server: string | null;

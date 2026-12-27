@@ -178,19 +178,21 @@ export function AppShellLayout({ user, children }: { user: User; children: React
                   <Menu.Divider />
                 </>
               )}
-              {user.is_root && (
+              {(user.is_root || (isAdminSomewhere && viewAs === "admin")) && (
                 <>
-                  <Menu.Item
-                    leftSection={<IconChartLine size={16} />}
-                    onClick={() => navigate("/root/load")}
-                  >
-                    Load
-                  </Menu.Item>
+                  {user.is_root && (
+                    <Menu.Item
+                      leftSection={<IconChartLine size={16} />}
+                      onClick={() => navigate("/root/load")}
+                    >
+                      Load
+                    </Menu.Item>
+                  )}
                   <Menu.Item
                     leftSection={<IconLifebuoy size={16} />}
-                    onClick={() => navigate("/root/hunts")}
+                    onClick={() => navigate("/admin/hunts")}
                   >
-                    Helping
+                    Hunt admin
                   </Menu.Item>
                   <Menu.Divider />
                 </>

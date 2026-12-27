@@ -403,6 +403,15 @@ class MySQLHuntJsonDb(_MySQLBaseDb):
         )
         return [HuntData.import_dict(r) for r in rows]
 
+    def get_all_for_guild(self, guild_snowflake: int) -> List[HuntData]:
+        """Every hunt homed on *guild_snowflake*, archived or not."""
+        rows = self._fetch_all(
+            "SELECT hunts.* FROM `hunts` JOIN `guilds` ON hunts.guild_id = guilds.id "
+            "WHERE guilds.guild_id = %s ORDER BY hunts.id ASC",
+            (int(guild_snowflake),),
+        )
+        return [HuntData.import_dict(r) for r in rows]
+
     def get_all_active_with_guild(self) -> list[tuple[HuntData, int]]:
         """[(hunt, guild_snowflake)] for every non-archived hunt across all guilds."""
         rows = self._fetch_all(
@@ -993,6 +1002,16 @@ class MySQLAdditionalSheetsDb(_MySQLBaseDb):
             (str(spreadsheet_id),),
         )
         return {str(r["google_page_id"]) for r in rows}
+
+    def files_with_ignored_tabs(self, spreadsheet_ids) -> set:
+        """Those of *spreadsheet_ids* a tab was once taken off the list in."""
+        ids = [str(i) for i in spreadsheet_ids if i]
+        if not ids:
+            return set()
+        rows = self._fetch_all(
+            "SELECT DISTINCT google_sheet_id FROM ignored_file_tabs WHERE google_sheet_id IN ("
+            + ", ".join(["%s"] * len(ids)) + ")", tuple(ids))
+        return {r["google_sheet_id"] for r in rows}
 
 
 class MySQLRollupJsonDb(_MySQLBaseDb):

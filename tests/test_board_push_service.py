@@ -18,14 +18,14 @@ from tests.conftest import make_puzzle, make_round
 # mutation silently shipping without a board push, or a decorator being dropped.
 # Add a method here when (and only when) it mutates board-visible state.
 EXPECTED_PUSH_METHODS = {
-    "add_hunt_sheet",
+    "add_hunt_sheet", "register_tab",
     "add_note", "add_partial", "add_sheet", "add_solution", "bulk_re_edge",
     "change_solution", "consolidate_to", "convert_tag_group_type",
     "convert_to_puzzle", "convert_to_type",
     "create_mini", "create_puzzle", "create_tag_group", "delete_hunt",
     "delete_puzzle", "delete_round", "edit_answer", "erase_note", "extract_target_to_category",
     "log_clues", "make_group_target", "place_answer", "regate_hunt",
-    "remove_hunt_sheet", "add_given_answers", "edit_given_answer", "remove_given_answer",
+    "remove_hunt_sheet", "unlink_hunt_sheet", "unlink_sheet", "add_given_answers", "edit_given_answer", "remove_given_answer",
     "place_given_answer", "unplace_given_answer", "clear_given_placements",
     "set_given_feeds_nothing", "set_given_expected",
     "remove_answer", "delete_minis", "remove_sheet", "rename_group", "rename_puzzle",
@@ -179,7 +179,7 @@ async def test_remove_sheet_emits_board_changed():
     notifier = _notifier()
     svc = _svc(notifier)
     hunt = _hunt()
-    sheet = MagicMock()
+    sheet = MagicMock(solver_tab=False, given_matching=False)
     sheet.id = 99
     sheet.google_page_id = "gp1"
     puzzle = make_puzzle(id=1, hunt_id=10)
