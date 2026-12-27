@@ -209,6 +209,27 @@ production breakage the tests were reporting. So:
 - The given-answers dialog's interaction (taps, row menu, Escape layering, the over-fill question, failures, live
   updates, the phone sheet) is covered in `frontend/e2e/given-*.e2e.ts`.
 
+### Hand tests
+
+Scripts live in `docs/hand-tests/`; build and read them with the global `hand-test` skill. Pins:
+
+- **The page:** <https://claude.ai/artifact/HWeG1z2XEGcifSWdmexB5Z> ("Puzzbot Hand-Test Run"). Reuse it, with a new
+  `--run` each time. Runs before 2026-12-27b saved to a flat `results` collection.
+- **Agents have no access to the test or live database.** The user runs SQL as root on `dedivps` (`sudo -i`), pasted
+  whole; test is `puzzbot_new_test`, live is `puzzbot_new`:
+
+  ```bash
+  MYSQL_PWD="$(cat /etc/psa/.psa.shadow)" mysql -u admin -t puzzbot_new_test <<'SQL'
+  SELECT 'expect 0: ...' AS `check`;
+  SELECT COUNT(*) AS n FROM ...;
+  SQL
+  ```
+
+  Run the queries against the local `puzzlebot_test` first, to check that they execute.
+- **Most setup can't be SQL here.** Hunts, groups and puzzles need their Discord channels and Google files, and server
+  settings are cached by the bot, so make them with bot commands in `discord` blocks (one command per message). SQL suits
+  checking that the setup worked.
+
 ## Linting
 
 ```bash
