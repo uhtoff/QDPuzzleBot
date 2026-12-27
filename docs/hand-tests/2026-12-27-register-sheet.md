@@ -1,6 +1,6 @@
 # Hand test: registering hand-added tabs
 
-**Status: RS1 to RS21 passed on test, 2026-12-27; RS22 to RS25 NOT RUN** (RS1 to RS15 on `a7ebe8eb`, RS16 to RS21 on `af13d668`). RS16 to RS21 check
+**Status: all passed on test, 2026-12-27** (RS22 to RS25 on `e17dd416`; RS1 to RS15 on `a7ebe8eb`, RS16 to RS21 on `af13d668`). RS16 to RS21 check
 the separate unlink and bin buttons that came out of RS12; when RS12 was run the bin still only took a tab off the list,
 which is now the unlink button.
 

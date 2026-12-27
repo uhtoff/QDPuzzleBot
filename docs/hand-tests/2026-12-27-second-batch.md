@@ -1,7 +1,6 @@
 # Hand test: the second batch of 27 December 2026
 
-**Status: all passed, 2026-12-27.** FC12 to FC17 on the user's word (not ticked on the page); HA4's output was as
-expected. On **test** (puzzbot.com) only, never live. Staging `a7ebe8eb`, no migration; FC12 to FC17, RS16 to
+**Status: all passed, 2026-12-27.** Every check is ticked on the page. On **test** (puzzbot.com) only, never live. Staging `a7ebe8eb`, no migration; FC12 to FC17, RS16 to
 RS21 and SM3 need the fixes that followed it.
 
 Run it from the tick-list page, <https://claude.ai/artifact/HWeG1z2XEGcifSWdmexB5Z>: run id `2026-12-27b`, built from
