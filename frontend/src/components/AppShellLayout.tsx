@@ -190,7 +190,7 @@ export function AppShellLayout({ user, children }: { user: User; children: React
                     leftSection={<IconLifebuoy size={16} />}
                     onClick={() => navigate("/root/hunts")}
                   >
-                    Helping
+                    Hunt admin
                   </Menu.Item>
                   <Menu.Divider />
                 </>

@@ -210,7 +210,7 @@ def create_app(bot):
     from .google_auth import google_auth_bp
     from .api import api_bp
     from .actions import actions_bp
-    from .helping import helping_bp
+    from .hunt_admin import hunt_admin_bp
     from .load import load_bp
 
     app = BotQuart(__name__)
@@ -229,7 +229,7 @@ def create_app(bot):
     app.register_blueprint(api_bp)
     app.register_blueprint(actions_bp)
     app.register_blueprint(load_bp)
-    app.register_blueprint(helping_bp)
+    app.register_blueprint(hunt_admin_bp)
     _register_spa(app)
 
     # Phase B: register WebNotifier as a board-push sink on the service's composite.

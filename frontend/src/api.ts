@@ -5,7 +5,7 @@ import { applyMarkupChange, mergeFetched, patchMark, pendingMark, pendingToken, 
 import { onAuthLost } from "./queryClient";
 import type { GivenOp } from "./lib/givenMatching";
 import type {
-  HelpingHunt,
+  AdminHunt,
   RoleChoice, ActivityEvent, GivenAnswer, BoardGroup, CanvasRegion, ChatMessage, EvidenceItem, Guild, GuildSettingsPatch, GuildSettingsResponse, HuntCanvas, HuntDetail, HuntList, MarkStyle, MediaMark, PuzzleImage, RegionRole, RegionShape, RollupAnswers, CompleteResult, SetupResult, SetupStatus, TeamHuntDetail, TeamHuntSummary, User } from "./types";
 import type { LoadPanel, LoadServer } from "./lib/loadChart";
 import type { SiteInfo } from "./lib/siteInfo";
@@ -1877,35 +1877,35 @@ export function useChangeHuntRole(uid: string) {
   });
 }
 
-// --- Root's Helping page ----------------------------------------------------
+// --- Root's Hunt admin page ----------------------------------------------------
 
-export function useHelpingHunts(enabled: boolean) {
+export function useAdminHunts(enabled: boolean) {
   return useQuery({
-    queryKey: ["helping"],
-    queryFn: () => apiGet<{ hunts: HelpingHunt[] }>("/api/root/hunts"),
+    queryKey: ["hunt-admin"],
+    queryFn: () => apiGet<{ hunts: AdminHunt[] }>("/api/root/hunts"),
     enabled,
   });
 }
 
-export function useHelpingRoles(uid: string | null) {
+export function useAdminHuntRoles(uid: string | null) {
   return useQuery({
-    queryKey: ["helping-roles", uid],
+    queryKey: ["hunt-admin-roles", uid],
     queryFn: () => apiGet<{ roles: RoleChoice[] }>(`/api/root/hunts/${uid}/roles`),
     enabled: uid !== null,
     staleTime: 0,
   });
 }
 
-export type HelpingAction =
+export type HuntAdminAction =
   | { kind: "role"; uid: string; roleId: string }
   | { kind: "archive"; uid: string; archived: boolean }
   | { kind: "hubArchive"; uid: string; confirmName: string }
   | { kind: "delete"; uid: string; confirmName: string };
 
-export function useHelpingAction() {
+export function useHuntAdminAction() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (a: HelpingAction) => {
+    mutationFn: (a: HuntAdminAction) => {
       const base = `/api/root/hunts/${a.uid}`;
       type Result = { failed_count?: number; posted?: boolean };
       if (a.kind === "role") return apiSend<Result>(`${base}/role`, "POST", { role_id: a.roleId });
@@ -1916,7 +1916,7 @@ export function useHelpingAction() {
       return apiSend<Result>(base, "DELETE", { confirm_name: a.confirmName });
     },
     onSettled: () => {
-      qc.invalidateQueries({ queryKey: ["helping"] });
+      qc.invalidateQueries({ queryKey: ["hunt-admin"] });
       qc.invalidateQueries({ queryKey: ["hunts"] });
     },
   });

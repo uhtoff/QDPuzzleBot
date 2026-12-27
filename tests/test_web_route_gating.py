@@ -202,7 +202,7 @@ PUBLIC = {
 # a new one cannot land ungated and vanish into an unnamed residue: adding a
 # route means choosing a list, which is the decision this file exists to force.
 UNGATED_REMAINDER = [
-    # Root's Helping page: no role tier, @root_required instead (404 to others),
+    # Root's Hunt admin page: no role tier, @root_required instead (404 to others),
     # pinned by test_every_root_route_carries_root_required.
     ("DELETE", "/root/hunts/<uid>"),
     ("GET", "/root/hunts"),

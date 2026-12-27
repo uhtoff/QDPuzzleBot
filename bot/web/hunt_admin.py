@@ -1,4 +1,4 @@
-"""Root's Helping page: fix any hunt's team role, archive it or delete it
+"""Root's Hunt admin page: fix any hunt's team role, archive it or delete it
 without being on its team (spec 2026-12-26-root-helping-page-design).
 
 Separate routes on purpose: ``hunt_visible`` is untouched, so root gains no
@@ -17,13 +17,13 @@ from .auth import current_user, login_required
 from .load import root_required
 from .typed_app import bot_app, puzzles_cog
 
-helping_bp = Blueprint("helping", __name__, url_prefix="/api/root")
+hunt_admin_bp = Blueprint("hunt_admin", __name__, url_prefix="/api/root")
 
 
-@helping_bp.route("/hunts")
+@hunt_admin_bp.route("/hunts")
 @root_required
 @login_required
-async def helping_hunts():
+async def hunt_admin_list():
     rows = await data.fetch_all(
         "SELECT hunts.uid, hunts.name, hunts.role_id, hunts.archived, "
         "hunts.roster_role_id, guilds.guild_id AS guild_snowflake, "
@@ -84,10 +84,10 @@ async def _note_success(response, guild, hunt, what):
     return jsonify({**await reply.get_json(), "posted": posted}), status
 
 
-@helping_bp.route("/hunts/<uid>/roles")
+@hunt_admin_bp.route("/hunts/<uid>/roles")
 @root_required
 @login_required
-async def helping_roles(uid):
+async def hunt_admin_roles(uid):
     hunt_obj, guild, _snowflake, refused = await _hunt(uid)
     if refused:
         return refused
@@ -97,10 +97,10 @@ async def helping_roles(uid):
     return jsonify({"roles": actions.role_choices(cog, guild, hunt_obj)})
 
 
-@helping_bp.route("/hunts/<uid>/role", methods=["POST"])
+@hunt_admin_bp.route("/hunts/<uid>/role", methods=["POST"])
 @root_required
 @login_required
-async def helping_set_role(uid):
+async def hunt_admin_set_role(uid):
     hunt_obj, guild, snowflake, refused = await _hunt(uid)
     if refused:
         return refused
@@ -123,10 +123,10 @@ async def helping_set_role(uid):
     return jsonify({"ok": True, "failed_count": len(failed), "posted": posted})
 
 
-@helping_bp.route("/hunts/<uid>/archive", methods=["POST"])
+@hunt_admin_bp.route("/hunts/<uid>/archive", methods=["POST"])
 @root_required
 @login_required
-async def helping_archive(uid):
+async def hunt_admin_archive(uid):
     hunt_obj, guild, snowflake, refused = await _hunt(uid)
     if refused:
         return refused
@@ -136,10 +136,10 @@ async def helping_archive(uid):
                                "archived" if hunt_obj.archived else "unarchived")
 
 
-@helping_bp.route("/hunts/<uid>/archive-to-hub", methods=["POST"])
+@hunt_admin_bp.route("/hunts/<uid>/archive-to-hub", methods=["POST"])
 @root_required
 @login_required
-async def helping_archive_to_hub(uid):
+async def hunt_admin_archive_to_hub(uid):
     hunt_obj, guild, _snowflake, refused = await _hunt(uid)
     if refused:
         return refused
@@ -151,10 +151,10 @@ async def helping_archive_to_hub(uid):
     return await _note_success(response, guild, hunt_obj, "started archiving to the hub")
 
 
-@helping_bp.route("/hunts/<uid>", methods=["DELETE"])
+@hunt_admin_bp.route("/hunts/<uid>", methods=["DELETE"])
 @root_required
 @login_required
-async def helping_delete(uid):
+async def hunt_admin_delete(uid):
     hunt_obj, guild, _snowflake, refused = await _hunt(uid)
     if refused:
         return refused

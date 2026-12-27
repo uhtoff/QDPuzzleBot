@@ -1,4 +1,4 @@
-"""Root's Helping routes: what they return, who reaches them, what they change."""
+"""Root's Hunt admin routes: what they return, who reaches them, what they change."""
 import re
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch

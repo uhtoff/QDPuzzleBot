@@ -605,8 +605,8 @@ export interface RoleChoice {
   members: number;
 }
 
-/** One hunt on root's Helping page: nothing about its puzzles but their number. */
-export interface HelpingHunt {
+/** One hunt on root's Hunt admin page: nothing about its puzzles but their number. */
+export interface AdminHunt {
   uid: string;
   name: string;
   server: string | null;
