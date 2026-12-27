@@ -301,6 +301,17 @@ async def sheet_file_lock(spreadsheet_id):
 
 
 @asynccontextmanager
+async def group_file_lock(group_id):
+    """Hold while a plain group's spreadsheet is made, so two first moves into
+    the group make one file. A LEAF: taken inside PuzzleService
+    (_make_plain_group_file), by callers that may hold puzzle locks or none,
+    and nothing under it takes another lock, so it cannot join a cycle. Its key
+    can never be a spreadsheet id, so it shares that registry."""
+    async with _SHEET_FILE_LOCKS[("group", group_id)]:
+        yield
+
+
+@asynccontextmanager
 async def rollup_lock(round_id):
     """Hold the per-round roll-up lock so only one writer touches a given meta
     sheet at a time, waiting if another holder has it.

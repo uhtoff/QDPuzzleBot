@@ -37,7 +37,7 @@ from bot.store.puzzle_data import PuzzleData, AdditionalSheetData
 from bot.store.rollup_data import RollupData
 from bot.store.tag_group_data import MINIMETA_GROUP_TYPE, TagGroupData
 from bot.store.hunt_data import HuntData
-from bot.core.locks import rollup_lock, puzzle_lock
+from bot.core.locks import group_file_lock, rollup_lock, puzzle_lock
 from bot.core.team_name import clean_team_name
 from bot.core.errors import ChannelNameClash, SheetRefreshError
 from bot.core.sheet_tables import (
@@ -1290,8 +1290,11 @@ class PuzzleService:
             logger.exception("reconcile: could not read overdue sheet moves")
 
     async def _reconcile_group_file_folders(self, hunt, files_check, report, *, apply) -> None:
-        """Each group's file is in the folder sheet_files says it is in (the
-        Solved folder once every group in it has a solved target). Only a file
+        """Each group's file is in the Solved folder once every group in it has
+        a solved target, else in the hunt's. Decided from the targets as they
+        are, not from sheet_files' record, which is wrong when a solve's own
+        move (_settle_group_file_folder) half failed; apply puts the record
+        right too. A file no group names is judged by the record. Only a file
         seen in the OTHER of the hunt's two folders is moved; one in neither
         listing is left alone."""
         if not files_check:
@@ -1309,15 +1312,20 @@ class PuzzleService:
             if entry is None:
                 continue
             name, folder = entry
-            want = hunt.solved_folder_id if row["in_solved_folder"] else hunt.drive_folder_id
-            if folder == want:
-                continue
             try:
-                report.actions.append(ReconcileAction(
-                    "file_move", name or row["spreadsheet_id"],
-                    "a group's file, in the wrong folder"))
-                if apply:
-                    await gsheet_cog.move_file(row["spreadsheet_id"], want, folder)
+                recorded = bool(row["in_solved_folder"])
+                solved = self._group_file_is_solved(hunt, row["spreadsheet_id"])
+                if solved is None:
+                    solved = recorded
+                want = hunt.solved_folder_id if solved else hunt.drive_folder_id
+                if folder != want:
+                    report.actions.append(ReconcileAction(
+                        "file_move", name or row["spreadsheet_id"],
+                        "a group's file, in the wrong folder"))
+                    if apply:
+                        await gsheet_cog.move_file(row["spreadsheet_id"], want, folder)
+                if apply and solved != recorded:
+                    SheetFilesDb.set_in_solved_folder(hunt.id, row["spreadsheet_id"], solved)
             except Exception as error:  # noqa: BLE001
                 logger.exception("reconcile: could not move group file %s",
                                  row["spreadsheet_id"])
@@ -4827,9 +4835,23 @@ class PuzzleService:
         puzzles then become tabs after it. Returns ensure_group_file's shape:
         {"ok": True, "file_id", "made": True, "joined": False}, or a refusal
         ("no_folder": the hunt has no Drive folder; "sheets_error": the file
-        could not be made, and nothing is left behind)."""
+        could not be made, and nothing is left behind; "no_group": it has been
+        deleted). One at a time per group: whoever waited gets the file the
+        other made ("made": False)."""
         if not hunt.drive_folder_id:
             return {"ok": False, "reason": "no_folder"}
+        async with group_file_lock(group.id):
+            fresh = TagGroupJsonDb.get_by_attr(id=group.id)
+            if fresh is None:
+                return {"ok": False, "reason": "no_group"}
+            if fresh.google_sheet_id:
+                group.google_sheet_id = fresh.google_sheet_id
+                return {"ok": True, "file_id": fresh.google_sheet_id, "made": False,
+                        "joined": False}
+            return await self._make_plain_group_file_locked(hunt, group)
+
+    async def _make_plain_group_file_locked(self, hunt, group) -> dict:
+        """_make_plain_group_file's work, under the group's file lock."""
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is None:
             return {"ok": False, "reason": "sheets_error"}
@@ -4983,6 +5005,15 @@ class PuzzleService:
             await gsheet_cog.move_tabs_to_index(puzzle.google_sheet_id, followers,
                                                 index + own)
 
+    @staticmethod
+    def _group_file_is_solved(hunt, file_id) -> "bool | None":
+        """Does a group's file belong in the Solved folder: does EVERY group
+        whose file it is have a solved target? None when no group names it."""
+        groups = TagGroupJsonDb.groups_of_file(hunt.id, file_id)
+        targets = [PuzzleJsonDb.get_by_attr(id=g.target_puzzle_id) if g.target_puzzle_id
+                   else None for g in groups]
+        return all(t is not None and t.solved for t in targets) if targets else None
+
     async def _settle_group_file_folder(self, hunt, file_id) -> None:
         """Put a group's file in the folder its state calls for: the Solved
         folder once EVERY group whose file it is has a solved target, the
@@ -4995,10 +5026,7 @@ class PuzzleService:
             row = SheetFilesDb.row_of(hunt.id, file_id)
             if not row or row["kind"] != sheet_location.FILE_GROUP:
                 return
-            groups = TagGroupJsonDb.groups_of_file(hunt.id, file_id)
-            targets = [PuzzleJsonDb.get_by_attr(id=g.target_puzzle_id) if g.target_puzzle_id
-                       else None for g in groups]
-            want = bool(targets) and all(t is not None and t.solved for t in targets)
+            want = bool(self._group_file_is_solved(hunt, file_id))
             if bool(row["in_solved_folder"]) == want:
                 return
             gsheet_cog = self._gsheet_cog(hunt)

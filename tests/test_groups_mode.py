@@ -1053,6 +1053,7 @@ async def test_a_plain_groups_file_is_made_with_a_notes_tab_named_after_the_grou
     svc._gsheet_cog = MagicMock(return_value=cog)
     with patch(f"{SERVICE}.SheetFilesDb") as files, patch(f"{SERVICE}.TagGroupJsonDb") as gdb, \
             patch(f"{SERVICE}.PuzzleJsonDb"):
+        gdb.get_by_attr.return_value = plain
         result = await svc.ensure_group_file(hunt, plain)
 
         assert result == {"ok": True, "file_id": "NEWGROUPFILE", "made": True, "joined": False}
@@ -1068,6 +1069,42 @@ async def test_a_plain_groups_file_is_made_with_a_notes_tab_named_after_the_grou
 
 
 @pytest.mark.asyncio
+async def test_two_first_moves_into_a_plain_group_make_one_file():
+    """Each holds its own copy of the group, read before either file existed."""
+    svc, hunt = _service(), _hunt()
+    cog, saved = _file_cog(), {"file": ""}
+
+    async def slow_file(*_args):
+        for _ in range(5):
+            await asyncio.sleep(0)
+        return f"FILE{cog.new_empty_file.await_count}", [{"sheetId": 1}]
+    cog.new_empty_file.side_effect = slow_file
+    svc._gsheet_cog = MagicMock(return_value=cog)
+    first, second = _plain(), _plain()
+    with patch(f"{SERVICE}.SheetFilesDb"), patch(f"{SERVICE}.TagGroupJsonDb") as gdb, \
+            patch(f"{SERVICE}.PuzzleJsonDb"):
+        gdb.get_by_attr.side_effect = lambda id: _plain(saved["file"])
+        gdb.set_file.side_effect = lambda _id, file_id: saved.update(file=file_id)
+        results = await asyncio.gather(svc.ensure_group_file(hunt, first),
+                                       svc.ensure_group_file(hunt, second))
+    cog.new_empty_file.assert_awaited_once()
+    cog.create_blank_tab.assert_awaited_once()
+    assert [r["file_id"] for r in results] == ["FILE1", "FILE1"]
+    assert [r["made"] for r in results] == [True, False]
+    assert (first.google_sheet_id, second.google_sheet_id) == ("FILE1", "FILE1")
+
+
+@pytest.mark.asyncio
+async def test_a_plain_group_deleted_meanwhile_gets_no_file():
+    svc, cog = _service(), _file_cog()
+    svc._gsheet_cog = MagicMock(return_value=cog)
+    with patch(f"{SERVICE}.TagGroupJsonDb") as gdb, patch(f"{SERVICE}.PuzzleJsonDb"):
+        gdb.get_by_attr.return_value = None
+        assert await svc.ensure_group_file(_hunt(), _plain()) == {"ok": False, "reason": "no_group"}
+    cog.new_empty_file.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_a_plain_groups_file_that_cannot_be_finished_is_not_left_behind():
     svc, hunt, plain = _service(), _hunt(), _plain()
     cog = _file_cog()
@@ -1075,6 +1112,7 @@ async def test_a_plain_groups_file_that_cannot_be_finished_is_not_left_behind():
     svc._gsheet_cog = MagicMock(return_value=cog)
     with patch(f"{SERVICE}.SheetFilesDb") as files, patch(f"{SERVICE}.TagGroupJsonDb") as gdb, \
             patch(f"{SERVICE}.PuzzleJsonDb"):
+        gdb.get_by_attr.return_value = plain
         assert await svc.ensure_group_file(hunt, plain) == {"ok": False, "reason": "sheets_error"}
         cog.delete_file.assert_awaited_once_with("NEWGROUPFILE")
         files.make_group.assert_not_called()
