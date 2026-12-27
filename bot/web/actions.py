@@ -37,7 +37,7 @@ from bot.core import multi_team, role_gate, setup_emoji, template_link, usage, v
 from bot.core.constants import HEADER_STYLES
 from bot.core.team_name import TeamNameTooLong, clean_team_name
 from bot.core.refusals import MINI_REFUSALS, below_minis_message, evidence_target_refusal
-from bot.core.sheet_location import (SHEET_MODES, additional_sheet_location,
+from bot.core.sheet_location import (DEFAULT_SHEET_MODE, SHEET_MODES, additional_sheet_location,
                                      hunt_sheet_location, mode_uses_folder, spreadsheet_link)
 from bot.store import GuildSettingsDb, HuntJsonDb, HuntInviteDb, HuntAccessLogDb, MultiTeamDb
 from bot.web import team_access
@@ -3606,7 +3606,7 @@ async def post_guild_setup(guild_id):
     for key in ("create_solved_sheet", "send_invites", "multi_team"):
         if not isinstance(body.get(key, False), bool):
             return jsonify({"error": "bad_value", "field": key}), 400
-    sheet_mode = body.get("sheet_mode", "files")
+    sheet_mode = body.get("sheet_mode", DEFAULT_SHEET_MODE)
     if sheet_mode not in SHEET_MODES:
         return jsonify({"error": "bad_sheet_mode"}), 400
     if mode_uses_folder(sheet_mode) and body.get("create_solved_sheet", False):
