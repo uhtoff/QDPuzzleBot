@@ -79,6 +79,9 @@ describe("PuzzleDrawer sheets list", () => {
     ]);
     expect(html).toContain("scratch");
     expect(both(html)).toEqual([["Grid copy"], ["Grid copy"]]);
+    // The note stands in for the buttons, so only the one without them has it.
+    expect(html.match(/manually added/g)).toHaveLength(1);
+    expect(html.indexOf("manually added")).toBeLessThan(html.indexOf("Grid copy"));
   });
   it("still offers both when matching is absent (an older payload)", () => {
     expect(both(render([sheet(1, "A"), sheet(2, "B")]))).toEqual([["A", "B"], ["A", "B"]]);

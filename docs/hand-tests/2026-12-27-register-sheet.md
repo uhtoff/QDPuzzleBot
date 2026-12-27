@@ -1,8 +1,8 @@
 # Hand test: registering hand-added tabs
 
-**Status: RS1 to RS15 passed on test, 2026-12-27.** RS16 to RS21 are NOT RUN: they check the separate unlink and bin
-buttons that came out of RS12, and need the version with them on test. (In RS12 the bin still only took a tab off the
-list; that is now the unlink button.) RS18 to RS20 delete real tabs, so do those first if time is short.
+**Status: all passed on test, 2026-12-27** (RS1 to RS15 on `a7ebe8eb`, RS16 to RS21 on `af13d668`). RS16 to RS21 check
+the separate unlink and bin buttons that came out of RS12; when RS12 was run the bin still only took a tab off the list,
+which is now the unlink button.
 
 - [ ] **RS1** {do} Make the hunt, unless FC10 already did.
   ```discord In your test server's bot channel

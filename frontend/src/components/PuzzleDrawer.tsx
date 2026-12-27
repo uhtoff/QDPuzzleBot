@@ -517,8 +517,9 @@ export function PuzzleDrawer({ puzzle, parent = null, onOpenPuzzle, detail, voic
                       {s.name}
                     </Text>
                   )}
-                  {/* A solver's own tab has no remove, just a note (user, 2026-12-09). */}
-                  {s.manual && (
+                  {/* A tab listed from the puzzle's own file has no buttons (user, 2026-12-09); the note
+                      says why. A registered one is like any other sheet (user, 2026-12-27). */}
+                  {s.manual && !s.registered && (
                     <Text size="xs" c="dimmed" style={{ whiteSpace: "nowrap" }}>
                       manually added
                     </Text>
