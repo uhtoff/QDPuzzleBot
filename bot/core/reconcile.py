@@ -22,7 +22,7 @@ RECONCILE_PARTS = (PART_ALL, PART_DISCORD, PART_SHEETS)
 class ReconcileAction:
     kind: str          # e.g. "channel_create", "channel_relink", "channel_move",
                        # "channel_rename", "tab_create", "tab_rename",
-                       # "round_category_broken"; files mode: "file_create",
+                       # "round_category_broken", "category_order"; files mode: "file_create",
                        # "file_move", "file_rename"
     target: str        # human label (puzzle/round name)
     detail: str = ""   # extra context for the report line

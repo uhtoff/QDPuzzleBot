@@ -1821,6 +1821,10 @@ usually also type as a command.
 - Every puzzle gets **its own text channel** in its group's category. Meta channels carry
   an emoji (🧩 metapuzzle, 🧩🧩 a meta of metas, 👑 capstone, 🏃 runaround).
 - Solved puzzles sink below a `———solved———` divider in their category.
+- When every target puzzle in a group's category is solved, the whole category moves to the end
+  of the hunt's categories, just above its voice channels, even if some feeders are still
+  unsolved. Reopening the target brings it back up. A group with no target stays put. On a hunt that
+  was already under way, **Reconcile** puts the finished ones last.
 - A mini is a thread in its puzzle's channel.
 - When a category fills up (Discord allows 50 channels in one), the bot makes room by
   itself, so creating puzzles keeps working.

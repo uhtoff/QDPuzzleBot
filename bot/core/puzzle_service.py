@@ -27,7 +27,7 @@ from bot.core.answers import (
 )
 from bot.core.given import GivenOnMini
 from bot.store.answer_data import AnswerData
-from bot.core import category_layout, drive_sharing, file_tabs, hunt_archive, media_gc, mod_invite, register_tabs, role_gate, sheet_location, sheet_moves, sheet_ops, voice
+from bot.core import category_layout, category_order, drive_sharing, file_tabs, hunt_archive, media_gc, mod_invite, register_tabs, role_gate, sheet_location, sheet_moves, sheet_ops, voice
 from bot.core.placements import (
     answer_state, auto_place, effective_placements, eligible_targets, every_answer_has_a_meta,
     is_multi_answer, place, place_all, place_on_join, set_answer_feeds_nothing, set_puzzle_feeds_nothing, unplace, unplace_all,
@@ -1424,6 +1424,12 @@ class PuzzleService:
 
         if do_discord:
             await self._apply_channel_placements(guild, placements, report)
+            try:
+                if await category_order.settle(guild, hunt, apply=apply):
+                    report.add("category_order", hunt.name, "finished categories go last")
+            except Exception as error:  # noqa: BLE001
+                logger.exception("reconcile: could not order the categories")
+                report.add_failure("category order", error)
         if do_sheets:
             await self._reconcile_group_file_folders(hunt, files_check, report, apply=apply)
             self._report_overdue_sheet_moves(hunt, puzzles, report)
@@ -2956,6 +2962,7 @@ class PuzzleService:
         pin (its channel is about to be deleted)."""
         puzzle.is_target = False
         PuzzleJsonDb.commit(puzzle)
+        category_order.schedule(guild, hunt)
         if refresh_own:
             await self._refresh_channel_glyph(guild, hunt, puzzle)
             await self.notifier.refresh_info(guild, hunt, puzzle)
@@ -3037,6 +3044,7 @@ class PuzzleService:
             puzzle.add_tag(tag_group.id)
             await self._make_target_in_place(hunt, puzzle, tag_group)
             await self._group_gained_target(hunt, tag_group)
+            category_order.schedule(guild, hunt)
         else:
             # Already grouped — just update type (the tab is already structured).
             tag_group.type = new_type
@@ -3227,6 +3235,7 @@ class PuzzleService:
 
         summary = await self._attach_target(hunt, tag_group, puzzle, new_type,
                                             re_edge=re_edge, gained_target=True)
+        category_order.schedule(guild, hunt)
         return tag_group, summary
 
     def check_group_target(self, tag_group, puzzle, *, new_type=None, old_target="keep"):
@@ -3466,6 +3475,7 @@ class PuzzleService:
         if guild is not None:
             await self._place_make_target_channels(
                 guild, hunt, tag_group, puzzle, old if old_target == "remove" else None)
+        category_order.schedule(guild, hunt)
 
         # 10. Tidy the primary category so the new target is pinned on top and
         # the old one drops among the puzzles. Best-effort; a split round's
@@ -3640,6 +3650,7 @@ class PuzzleService:
         PuzzleJsonDb.delete(target.id)
         tag_group.target_puzzle_id = 0
         TagGroupJsonDb.commit(tag_group)
+        category_order.schedule(guild, hunt)
         if other_fed_group_ids:
             await self.refresh_targets(
                 hunt, [TagGroupJsonDb.get_by_attr(id=gid) for gid in other_fed_group_ids])
@@ -3966,6 +3977,8 @@ class PuzzleService:
         await self._refresh_links_to_moved(hunt, puzzle, moved_from)
         if sheet_location.in_group_file(puzzle):
             await self._settle_group_file_folder(hunt, puzzle.google_sheet_id)
+        if puzzle.is_target:
+            category_order.schedule(guild, hunt)
         return failed_group_ids, failed_puzzle_ids
 
     # -- The solve delay (sheet engine stage 0) ---------------------------------
@@ -5535,6 +5548,8 @@ class PuzzleService:
             TagGroupJsonDb.commit(hidden)
         if sheet_location.in_group_file(puzzle):
             await self._settle_group_file_folder(hunt, puzzle.google_sheet_id)
+        if puzzle.is_target:
+            category_order.schedule(guild, hunt)
         return failed_group_ids, failed_puzzle_ids
 
     @pushes_board(matching=True)
@@ -6245,6 +6260,7 @@ class PuzzleService:
                                          tag_group.category_id)
 
         TagGroupJsonDb.delete(tag_group.id)
+        category_order.schedule(guild, hunt)
         await self.refresh_header_links(hunt, orphaned_feeders, reload=True)
         if group_file and group_file not in deleted_files \
                 and sheet_location.groups_get_files(hunt):
@@ -7252,6 +7268,7 @@ class PuzzleService:
             src = category_layout._category_by_id(guild, cid)
             if src is not None:
                 category_layout.maybe_consolidate_category(guild, src)
+        category_order.schedule(guild, hunt)
         return new_category
 
     def _channels_to_consolidate(self, guild, hunt, meta):

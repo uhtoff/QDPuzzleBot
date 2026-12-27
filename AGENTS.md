@@ -448,6 +448,11 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   request fails the fold raises `discord_error` with the earlier channels already moved; a second try moves
   the rest. A fold into a split or about-to-split destination still places channels one
   at a time, but waits for the cache to show each move before the next (`_wait_until_left`).
+- **Finished categories go last in their hunt's block** (user, 2026-12-27; `bot/core/category_order.py`): a group's
+  category whose target puzzles are all solved moves to the end of the places THAT hunt holds, never to the end
+  of the server, so hunts sharing a server stay in blocks and voice stays last. The main category and a
+  targetless group never count as finished. Anything new that changes a target or whether it is solved calls
+  `category_order.schedule(guild, hunt)`.
 - **A promoted tab stays in the file it is in** (user, 2026-12-25): making a puzzle a target never moves its
   sheet. In a group's file the new group joins that file; a tab of the hunt's spreadsheet stays there and its
   group has no file (a file of its own is an OFFER: `sheet_ops.group_own_file`, after an extract).
