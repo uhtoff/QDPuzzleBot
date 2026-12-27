@@ -5,6 +5,8 @@ can be easily disabled; simply omit this file.
 """
 import datetime
 import contextvars
+import hashlib
+import json
 import logging
 from typing import Any, List, Mapping, Optional
 
@@ -942,6 +944,30 @@ class GoogleSheets(commands.Cog):
         new puzzle's file gets (_template_trim_requests)."""
         await self.batch_update({"requests": self._template_trim_requests(tabs)},
                                 spreadsheet_id=file_id)
+
+    async def tab_fingerprints(self, spreadsheet_id: str, page_ids) -> dict[str, str]:
+        """{tab id: a hash of what is typed in the tab}, in one read, to tell
+        whether a tab was edited in between. Formulas are read as formulas, so
+        a value that recalculates is not an edit; colours and notes are not
+        seen. Raises when a tab is missing from the answer."""
+        pages = [str(page) for page in page_ids]
+        if not pages:
+            return {}
+        req = get_sheet().values().batchGetByDataFilter(spreadsheetId=spreadsheet_id, body={
+            "valueRenderOption": "FORMULA",
+            "dataFilters": [{"gridRange": {"sheetId": int(page)}} for page in pages]})
+        answer = await execute_with_retry(req, on_retry=self._notify_retry)
+        prints = {}
+        for matched in answer.get("valueRanges", []):
+            values = json.dumps(matched["valueRange"].get("values", []))
+            for data_filter in matched["dataFilters"]:
+                # Google leaves a zero out of its JSON: no id means tab 0.
+                page = str(data_filter["gridRange"].get("sheetId", 0))
+                prints[page] = hashlib.sha1(values.encode()).hexdigest()
+        missing = [page for page in pages if page not in prints]
+        if missing:
+            raise RuntimeError(f"no values for tabs {missing} of {spreadsheet_id}")
+        return {page: prints[page] for page in pages}
 
     async def delete_tabs(self, spreadsheet_id: str, page_ids) -> None:
         """Delete several tabs of one spreadsheet in one batch."""

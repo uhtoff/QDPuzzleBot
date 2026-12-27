@@ -332,7 +332,9 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
 - **Moving a tab** (sheet engine stage 3, migrations 088 and 089). `PuzzleService.move_block(hunt, puzzle, to_kind,
   to_sheet_id)` moves a puzzle's tab with its block (extras, subpuzzles' tabs, and every other tab when leaving
   a file of its own) to the hunt's spreadsheet, a file of its own, or (stage 4) a group's file. The order is the
-  point: copy every tab (`PuzzlesGsheet.copy_tab`), save the new ids, record, then stub and delete the originals;
+  point: copy every tab (`PuzzlesGsheet.copy_tab`), save the `stub` row (if that fails the move
+  is refused), save the new ids, record, then stub and delete the originals. An original typed in since the copy
+  began is copied across again as "<tab> (edited during move)" before it goes (user, 2026-12-27);
   a copy or a save that fails removes the copies and changes nothing. **Clearing the old place is a job the
   worker finishes** (user, 2026-12-24): the `stub` row lists the original tabs still to remove (`old_pages`,
   with `clear_at` for when to try), `_clear_old_place` is the one routine that writes the stub and deletes

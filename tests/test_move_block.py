@@ -27,6 +27,11 @@ def _sheets(tabs):
                        for i, (sid, title) in enumerate(tabs)]}
 
 
+def _entries(*pages):
+    """What the stub row stores for tabs nobody has edited."""
+    return [{"page": p, "was": f"was {p}"} for p in pages]
+
+
 def _block(in_file="OWN"):
     hall = make_puzzle(id=1, name="Hall")
     hall.google_sheet_id, hall.google_page_id, hall.on_solved_sheet = in_file, "11", False
@@ -59,6 +64,10 @@ class _World:
         self.cog.new_empty_file = AsyncMock(return_value=("NEWFILE", [{"sheetId": 1}]))
         self.cog.finish_empty_file = AsyncMock()
         self.cog.write_stub_tab = AsyncMock(return_value=500)
+        self.typed: dict = {}             # tab id -> what is in it, if not its id
+        self.cog.tab_fingerprints = AsyncMock(
+            side_effect=lambda sid, pages: {str(p): self.typed.get(str(p), f"was {p}")
+                                            for p in pages})
         self.cog.delete_tabs = AsyncMock()
         self.cog.delete_sheet_tab = AsyncMock()
         self.cog.delete_file = AsyncMock()
@@ -194,20 +203,21 @@ async def test_one_move_row_per_puzzle_in_the_block_and_one_stub():
         # The stub row lists the originals, due to go at once ...
         w.moves.schedule.assert_called_once_with(
             10, 1, "stub", "OWN", "", NOW + HOUR, from_kind="own", replace=False,
-            old_pages=["11", "12", "21", "31", "99"], clear_at=NOW)
+            old_pages=_entries("11", "12", "21", "31", "99"), clear_at=NOW)
         # ... and is told they have gone, so only the stub is left to remove.
         w.moves.set_from_page.assert_called_once_with(70, 500)
         w.moves.cleared.assert_called_once_with(70, "500")
 
 
 @pytest.mark.asyncio
-async def test_move_block_saves_then_records_the_stub_before_removing_originals():
+async def test_move_block_records_the_stub_then_saves_before_removing_originals():
     """A restart between any two steps must leave the database naming tabs that
-    exist, and the worker knowing there is an old place to clear."""
+    exist, and the worker knowing there is an old place to clear: so the stub
+    row comes first (review 2026-12-27, finding 3)."""
     with _World() as w:
         await w.to_hunt()
         names = [c[0] for c in w.order.mock_calls]
-        assert names.index("commit") < names.index("schedule") < names.index("delete_tabs")
+        assert names.index("schedule") < names.index("commit") < names.index("delete_tabs")
         assert names.index("write_stub_tab") < names.index("delete_tabs")
 
 
@@ -255,7 +265,7 @@ async def test_leaving_a_shared_file_takes_only_the_block_and_leaves_a_stub_tab_
             10, 1, "move", "HUNT", "11", "hunt", "NEWFILE", "1011", NOW)
         w.moves.schedule.assert_called_once_with(
             10, 1, "stub", "HUNT", "", NOW + HOUR, from_kind="hunt", replace=False,
-            old_pages=["11", "12", "21", "31"], clear_at=NOW)
+            old_pages=_entries("11", "12", "21", "31"), clear_at=NOW)
 
 
 # --- failure -------------------------------------------------------------------
@@ -311,7 +321,7 @@ async def test_originals_that_cannot_be_deleted_are_left_for_the_worker():
         w.cog.delete_tabs.side_effect = RuntimeError("sheets 500")
         result = await w.to_own()
         assert result["ok"] is True
-        assert w.moves.schedule.call_args.kwargs["old_pages"] == ["11", "12", "21", "31"]
+        assert w.moves.schedule.call_args.kwargs["old_pages"] == _entries("11", "12", "21", "31")
         # The stub's tab is saved, so the worker does not write a second one.
         w.moves.set_from_page.assert_called_once_with(70, 500)
         w.moves.cleared.assert_not_called()
@@ -352,9 +362,71 @@ async def test_a_save_that_fails_puts_the_old_ids_back_and_removes_the_copies():
         assert w.cog.delete_sheet_tab.await_args_list == [
             call(n, "HUNT") for n in (1011, 1012, 1021, 1031, 1099)]
         w.moves.record_done.assert_not_called()
-        w.moves.schedule.assert_not_called()
+        # The clean-up saved for the move must not run: its tabs are in use.
+        w.moves.mark_cancelled.assert_called_once_with(70, NOW)
         w.cog.write_stub_tab.assert_not_awaited()
         w.cog.delete_tabs.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("in_file, tabs, move, undone", [
+    ("OWN", OWN_TABS, "to_hunt", 5), ("", HUNT_TABS, "to_own", 0)])
+async def test_a_clean_up_that_cannot_be_saved_refuses_the_move(in_file, tabs, move, undone):
+    with _World(in_file=in_file, source_tabs=tabs) as w:
+        w.moves.schedule.side_effect = RuntimeError("db down")
+        assert await getattr(w, move)() == {"ok": False, "reason": "not_saved"}
+        assert (w.hall.google_sheet_id, w.hall.google_page_id) == (in_file, "11")
+        w.pdb.commit.assert_not_called()
+        w.moves.record_done.assert_not_called()
+        w.cog.delete_tabs.assert_not_awaited()
+        assert w.cog.delete_sheet_tab.await_count == undone       # the copies
+        assert w.cog.delete_file.await_count == (0 if undone else 1)
+
+
+@pytest.mark.asyncio
+async def test_an_old_address_that_cannot_be_recorded_does_not_stop_the_clean_up():
+    with _World() as w:
+        w.moves.record_done.side_effect = RuntimeError("db down")
+        assert (await w.to_hunt())["ok"] is True
+        w.cog.delete_tabs.assert_awaited_once()
+        w.moves.cleared.assert_called_once_with(70, "500")
+
+
+# --- typed in while it moved (review 2026-12-27, finding 2) --------------------
+
+@pytest.mark.asyncio
+async def test_a_tab_edited_during_the_move_is_copied_again_before_it_goes():
+    with _World() as w:
+        w.tabs_in["HUNT"] = [(1, "Reference"), (1011, "Hall"), (1012, "Notes")]
+
+        def copy(page, *_args, **_kw):
+            if page == "31":                       # the last of the block's copies but one
+                w.typed["11"] = "an answer typed late"
+            return int(page) + 1000
+        w.cog.copy_tab.side_effect = copy
+        w.order.attach_mock(w.cog.copy_tab, "copy_tab")
+        assert (await w.to_hunt())["ok"] is True
+
+        assert w.cog.copy_tab.await_args_list[5:] == [
+            call("11", "Hall (edited during move)", "OWN", "HUNT", index=2)]
+        assert w.order.mock_calls[-1] == call.delete_tabs("OWN", ["11", "12", "21", "31", "99"])
+        # The puzzle keeps the copy it was given; the late one sits beside it.
+        assert w.hall.google_page_id == "1011"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("broken", ["check", "copy"])
+async def test_old_tabs_stay_when_late_edits_cannot_be_kept(broken):
+    with _World() as w:
+        first = {str(p): f"was {p}" for p, _ in OWN_TABS}
+        if broken == "check":
+            w.cog.tab_fingerprints.side_effect = [first, RuntimeError("sheets 500")]
+        else:
+            w.cog.tab_fingerprints.side_effect = [first, {**first, "11": "edited"}]
+            w.cog.copy_tab.side_effect = [1011, 1012, 1021, 1031, 1099, RuntimeError("500")]
+        assert (await w.to_hunt())["ok"] is True
+        w.cog.delete_tabs.assert_not_awaited()
+        w.moves.cleared.assert_not_called()          # the worker tries again
 
 
 @pytest.mark.asyncio

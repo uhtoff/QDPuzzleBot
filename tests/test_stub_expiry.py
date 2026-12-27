@@ -214,6 +214,48 @@ async def test_old_tabs_left_in_a_shared_file_are_removed_without_waiting_for_th
         w.left_pending()
 
 
+def _with_prints(row):
+    return {**row, "old_pages": '[{"page": "11", "was": "a"}, {"page": "12", "was": "b"}]'}
+
+
+async def test_the_worker_keeps_what_was_typed_since_and_only_once():
+    """The hour of retries is as long as anyone has to type in the old tab."""
+    with _World() as w:
+        w.tabs_in["NEWFILE"] = [(5, "Meta"), (1011, "Hall")]
+        w.cog.tab_fingerprints = AsyncMock(return_value={"11": "a", "12": "typed late"})
+        w.cog.copy_tab = AsyncMock(return_value=2012)
+        w.cog.delete_tabs.side_effect = RuntimeError("sheets 500")
+        row = _with_prints(UNCLEARED_TAB)
+        await w.svc.apply_due_stub(row, NOW)
+        w.cog.copy_tab.assert_awaited_once_with(
+            "12", "Notes (edited during move)", "HUNT", "NEWFILE", index=2)
+        saved = [{"page": "11", "was": "a"}, {"page": "12", "was": "typed late"}]
+        w.moves.set_old_pages.assert_called_once_with(81, saved)
+        w.moves.retry_clear_at.assert_called_once()
+
+        w.cog.delete_tabs.side_effect = None         # the next try, from the saved row
+        await w.svc.apply_due_stub({**row, "old_pages": saved}, NOW)
+        w.cog.copy_tab.assert_awaited_once()
+        assert w.cog.delete_tabs.await_count == 2
+
+
+@pytest.mark.parametrize("extra", [False, True])
+async def test_tabs_still_in_use_are_never_cleared(extra):
+    """The bot stopped after saving the clean-up and before saving the new
+    addresses: the "old" tabs are still the puzzle's (or its extra sheet's)."""
+    with _World() as w:
+        if extra:
+            sheet = MagicMock(google_sheet_id="", google_page_id="12", on_solved_sheet=False)
+            w.hall.additional_sheets = [sheet]
+        else:
+            w.hall.google_sheet_id, w.hall.google_page_id = "", "11"
+        w.pdb.get_all_from_hunt.return_value = [w.hall]
+        await w.svc.apply_due_stub(_with_prints(UNCLEARED_TAB), NOW)
+        w.nothing_deleted()
+        w.cog.write_stub_tab.assert_not_awaited()
+        w.moves.mark_cancelled.assert_called_once_with(81, NOW)
+
+
 async def test_old_tabs_left_in_an_own_file_are_removed_and_the_file_is_kept_for_its_hour():
     with _World() as w:
         await w.svc.apply_due_stub(UNCLEARED_FILE, NOW)

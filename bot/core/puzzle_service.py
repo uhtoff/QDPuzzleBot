@@ -4114,10 +4114,16 @@ class PuzzleService:
 
         ORDER MATTERS, for a restart between any two steps:
           1. copy every tab; nothing is saved until all have landed
-          2. save the new ids (the database must never name a tab that is gone)
-          3. record the moves and the stub row, which lists the original tabs
-             (the worker then knows what is left to clear, whatever happens)
-          4. clear the old place, last: write the stub, delete the originals
+          2. save the stub row, which lists the original tabs: the worker then
+             knows what is left to clear, whatever happens. If it can't be
+             saved nothing has moved ("not_saved"). A restart before step 3
+             leaves a row for a move that never landed; the worker sees that
+             the originals are still in use and cancels it (_work_stub)
+          3. save the new ids (the database must never name a tab that is
+             gone), then record where the old addresses went
+          4. clear the old place, last: write the stub, delete the originals.
+             One that was typed in since step 1 is copied across again first
+             (_keep_late_edits)
         Step 4 is _clear_old_place, the same job the worker does. If it does
         not finish here (a failure, a restart) the worker finishes it on its
         next tick, and no file is deleted until it has (rule agreed with the
@@ -4219,6 +4225,9 @@ class PuzzleService:
                     logger.exception("move_block: could not remove the copy %s of puzzle %s "
                                      "from %s", new_page, puzzle.id, to_id)
         try:
+            # Before the first copy: an edit that lands during the copying must
+            # show as a difference.
+            prints = await gsheet_cog.tab_fingerprints(from_id, [page for _, page in block])
             if to_kind == own and undone is None:
                 to_id, template = await gsheet_cog.new_empty_file(
                     puzzle.name, hunt.drive_folder_id)
@@ -4239,7 +4248,24 @@ class PuzzleService:
             await remove_copies()
             return refuse("sheets_error")
 
-        # 2. Re-point and save: only what landed. A tab that was not in the
+        # 2. The stub row: the original tabs, due to go now.
+        gone_at = now + sheet_moves.stub_life()
+        originals = sheet_moves.page_entries(prints)
+        stub = {"id": None, "hunt_id": hunt.id, "puzzle_id": puzzle.id,
+                "kind": sheet_moves.STUB, "from_sheet_id": from_id, "from_page_id": "",
+                "from_kind": from_kind, "old_pages": originals, "due_at": gone_at,
+                "attempts": 0}
+        try:
+            stub["id"] = SheetMovesDb.schedule(
+                hunt.id, puzzle.id, sheet_moves.STUB, from_id, "", gone_at,
+                from_kind=from_kind, replace=False, old_pages=originals, clear_at=now)
+        except Exception:
+            logger.exception("move_block: could not save the clean-up of puzzle %s; not moving "
+                             "it", puzzle.id)
+            await remove_copies()
+            return refuse("not_saved")
+
+        # 3. Re-point and save: only what landed. A tab that was not in the
         # source keeps the address it had.
         stored = "" if to_kind == sheet_location.FILE_HUNT else to_id
         old_main = {owner.id: str(owner.google_page_id or "") for owner in owners}
@@ -4274,6 +4300,11 @@ class PuzzleService:
                     put_back = False
                     logger.exception("move_block: %s still names its copy in %s",
                                      getattr(obj, "id", obj), to_id)
+            try:
+                SheetMovesDb.mark_cancelled(stub["id"], now)
+            except Exception:
+                logger.exception("move_block: could not cancel stub %s; the worker will, as "
+                                 "its tabs are still in use", stub["id"])
             # The database must never name a tab that is gone: the copies only
             # go once nothing saved points at them.
             if put_back:
@@ -4287,33 +4318,22 @@ class PuzzleService:
                 owner.shared_file = to_kind == sheet_location.FILE_GROUP
         _sync_sheet_files(hunt)
         new_url = sheet_location.puzzle_location(hunt, puzzle).url
-        gone_at = now + sheet_moves.stub_life()
-
-        # 3. Record. The stub row lists the original tabs, due to go now.
-        originals = [str(page) for _, page, _ in copies]
-        stub = {"id": None, "hunt_id": hunt.id, "puzzle_id": puzzle.id,
-                "kind": sheet_moves.STUB, "from_sheet_id": from_id, "from_page_id": "",
-                "from_kind": from_kind, "old_pages": originals, "due_at": gone_at,
-                "attempts": 0}
         try:
             for owner in owners:
                 if id(owner) in landed:
                     SheetMovesDb.record_done(
                         hunt.id, owner.id, sheet_moves.MOVE, from_id, old_main[owner.id],
                         from_kind, to_id, str(owner.google_page_id), now)
-            stub["id"] = SheetMovesDb.schedule(
-                hunt.id, puzzle.id, sheet_moves.STUB, from_id, "", gone_at,
-                from_kind=from_kind, replace=False, old_pages=originals, clear_at=now)
         except Exception:
-            logger.exception("move_block: could not record the move of puzzle %s", puzzle.id)
+            logger.exception("move_block: could not record the old address of puzzle %s",
+                             puzzle.id)
 
         # 4. The old place: a stub, then the originals go. The worker finishes
         # this if it does not finish here.
         try:
             stub_page = await self._clear_old_place(hunt, gsheet_cog, stub, puzzle,
                                                     listing=source)
-            if stub["id"] is not None:
-                SheetMovesDb.cleared(stub["id"], stub_page)
+            SheetMovesDb.cleared(stub["id"], stub_page)
         except Exception:
             logger.exception("move_block: old tabs of puzzle %s are still in %s; "
                              "the worker will remove them", puzzle.id, from_id)
@@ -4382,8 +4402,52 @@ class PuzzleService:
             stub_page = str(written)
         if own_file and not stub_page:
             return ""
+        if puzzle is not None:
+            await self._keep_late_edits(hunt, gsheet_cog, row, puzzle, present, old)
         await gsheet_cog.delete_tabs(sheet_id, old)
         return stub_page
+
+    async def _keep_late_edits(self, hunt, gsheet_cog, row, puzzle, present, old) -> None:
+        """Work typed into an old tab after the move began is not in its copy
+        (review 2026-12-27; user: keep both versions). Each such tab is copied
+        again, as "<tab> (edited during move)", right after the puzzle's own
+        tab, for someone to merge. Raises when it can't tell or can't copy:
+        the old tabs then stay for the worker's next try. What is typed between
+        this check and the delete, about a second, is still lost."""
+        prints = sheet_moves.old_prints(row)
+        checked = [page for page in old if prints.get(page)]
+        if not checked:
+            return                    # a row from before fingerprints were kept
+        now = await gsheet_cog.tab_fingerprints(row["from_sheet_id"], checked)
+        edited = [page for page in checked if now[page] != prints[page]]
+        if not edited:
+            return
+        home = sheet_location.puzzle_location(hunt, puzzle)
+        here = next((s["properties"]["index"]
+                     for s in (await gsheet_cog.sheet_list(home.spreadsheet_id))["sheets"]
+                     if str(s["properties"]["sheetId"]) == str(home.page_id)), None)
+        for page in edited:
+            logger.warning("tab %s of puzzle %s was edited while it moved; keeping that version "
+                           "in %s", page, puzzle.id, home.spreadsheet_id)
+            await gsheet_cog.copy_tab(
+                page, f"{present[page]['title']} (edited during move)", row["from_sheet_id"],
+                home.spreadsheet_id, index=None if here is None else here + 1)
+            # Saved at once: a failure below must not copy it a second time.
+            prints[page] = now[page]
+            row["old_pages"] = sheet_moves.page_entries(prints)
+            SheetMovesDb.set_old_pages(row["id"], row["old_pages"])
+
+    @staticmethod
+    def _still_in_use(hunt, sheet_id, pages) -> list:
+        """Those of *pages*, tabs of *sheet_id*, that a puzzle or an extra
+        sheet of *hunt* names as its own now."""
+        named = set()
+        for puzzle in PuzzleJsonDb.get_all_from_hunt(hunt.id):
+            places = [sheet_location.puzzle_location(hunt, puzzle)]
+            places.extend(sheet_location.additional_sheet_location(hunt, extra)
+                          for extra in puzzle.additional_sheets or [])
+            named.update(str(p.page_id) for p in places if p.spreadsheet_id == sheet_id)
+        return [page for page in pages if page in named]
 
     @staticmethod
     def _pending_stub_places(hunt) -> tuple:
@@ -4463,6 +4527,15 @@ class PuzzleService:
 
         page_id = str(row.get("from_page_id") or "")
         if sheet_moves.old_pages(row):
+            in_place = self._still_in_use(hunt, sheet_id, sheet_moves.old_pages(row))
+            if in_place:
+                # The bot stopped between saving this row and saving the new
+                # addresses: the move did not land, and these are no old tabs.
+                logger.error("stub %s: tabs %s of %s are still in use, so the move of puzzle %s "
+                             "did not finish; nothing is cleared", move_id, in_place, sheet_id,
+                             row.get("puzzle_id"))
+                SheetMovesDb.mark_cancelled(move_id, now)
+                return
             try:
                 if gsheet_cog is None:
                     raise RuntimeError("no Sheets cog")

@@ -1947,12 +1947,13 @@ class MySQLSheetMoveDb(_MySQLBaseDb):
         cancelled first, so a puzzle never has two; *replace* False keeps it (a
         puzzle moved twice inside the hour has two stubs). *from_kind* is the
         sheet_files kind of the spreadsheet named. A stub names the original
-        tabs still to remove from its spreadsheet (*old_pages*) and when to
+        tabs still to remove from its spreadsheet (*old_pages*: ids, or
+        sheet_moves.page_entries with their fingerprints) and when to
         try (*clear_at*). Returns the new row's id."""
         due_at = self._utc(due_at)
         if replace:
             self.cancel_pending(puzzle_id, kind, due_at)
-        pages = [str(p) for p in old_pages or []]
+        pages = [p if isinstance(p, dict) else str(p) for p in old_pages or []]
         move_id, _ = self._run(
             "INSERT INTO sheet_moves (hunt_id, puzzle_id, kind, from_sheet_id, from_page_id, "
             "from_kind, old_pages, due_at, clear_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
@@ -2033,6 +2034,12 @@ class MySQLSheetMoveDb(_MySQLBaseDb):
         """Save a stub's tab id, known only once the tab has been written."""
         self._run("UPDATE sheet_moves SET from_page_id = %s WHERE id = %s",
                   (str(page_id or ""), move_id))
+
+    def set_old_pages(self, move_id, entries) -> None:
+        """Save the tabs a stub still has to remove again, with new
+        fingerprints (sheet_moves.page_entries)."""
+        self._run("UPDATE sheet_moves SET old_pages = %s WHERE id = %s",
+                  (json.dumps(entries), move_id))
 
     def cancel_pending(self, puzzle_id, kind, at) -> int:
         """Cancel *puzzle_id*'s pending moves of *kind*. Returns how many."""

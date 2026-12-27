@@ -117,4 +117,11 @@ All five were confirmed by reading the code.
 - **4, fixed.** A plain group's file is made under a lock per group, inside `_make_plain_group_file`, so
   every way of making one is covered.
 - **5, fixed.** Reconcile decides the folder from the targets, and apply puts the record right.
-- **2 and 3, open:** to be decided with the user.
+- **2, fixed (user: keep both versions).** Each tab's contents are hashed before the copy and checked again
+  just before the delete, by the move and by the worker's retries. A tab that changed is copied across too, as
+  "<tab> (edited during move)". If the check or the copy fails, nothing is deleted and the worker tries again.
+  Not covered: typing in the last second or so before the delete, changes to colours, notes or drawings only,
+  and clean-ups already waiting when this was deployed (they have no hash).
+- **3, fixed (user: refuse the move).** The clean-up row is saved before any address. If it can't be saved, the
+  copies are removed and nothing has moved. If the bot stops between the two saves, the worker sees that the
+  tabs are still in use and cancels the row; the new copies are then left over, to be removed by hand.
