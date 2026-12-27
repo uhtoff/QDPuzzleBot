@@ -1,8 +1,7 @@
 # Hand test: finished categories go last
 
-**Status: FC1 to FC11 passed on test, 2026-12-27 (user).** Found while running FC11: HT Tabs was made between HT Order's
-groups and its voice category. Fixed the same day; **FC12 to FC17 re-check it and are NOT RUN.** They need the fix on
-test. "Order" means the categories from top to bottom. Allow five seconds after each step.
+**Status: all passed on test, 2026-12-27 (user).** Found while running FC11: HT Tabs was made between HT Order's
+groups and its voice category. Fixed the same day; FC12 to FC17 re-check it, on `af13d668`. "Order" means the categories from top to bottom. Allow five seconds after each step.
 
 - [ ] **FC1** {do} Make the hunt.
   ```discord In your test server's bot channel
