@@ -139,13 +139,25 @@ def _grey(formula, start=7):
 
 
 def _rebuild(sheet):
-    """write_matching_header_rows on a tab that reads back as *sheet*."""
+    """write_matching_header_rows on a tab that reads back as *sheet*. As Google
+    does (probed live 2026-12-27), a read limited to some cells leaves out every
+    rule that does not touch them, and one without `ranges` covers every tab."""
     api = MagicMock()
-    api.get.return_value.execute.return_value = {"sheets": [sheet]}
+
+    def get(**kw):
+        if kw.get("ranges"):
+            assert kw["ranges"] == ["'Meta Matching'!E3"]
+            got = [{k: v for k, v in sheet.items() if k != "conditionalFormats"}]
+        else:
+            assert "data" not in kw["fields"]          # never the whole grid
+            got = [{"properties": {"sheetId": 1}, "conditionalFormats": [_grey('=$E9<>""')]},
+                   {"properties": {"sheetId": 900},
+                    "conditionalFormats": sheet.get("conditionalFormats", [])}]
+        return MagicMock(**{"execute.return_value": {"sheets": got}})
+    api.get.side_effect = get
     with patch("bot.cogs.puzzles_gsheet.get_sheet", return_value=api):
         _, batches, typed = _run(lambda c: c.write_matching_header_rows(900))
     assert typed == HUNT_SNAPSHOT_TYPED
-    assert api.get.call_args.kwargs["ranges"] == ["'Meta Matching'!E3"]
     [(spreadsheet_id, reqs)] = batches
     assert spreadsheet_id == "LIVE"
     return reqs

@@ -2312,14 +2312,22 @@ class GoogleSheets(commands.Cog):
         got = await execute_with_retry(
             get_sheet().get(
                 spreadsheetId=spreadsheet_id, ranges=[f"'{quoted}'!{META_BOX_CELL}"],
-                fields="sheets(conditionalFormats,data(rowData(values(effectiveValue))))"),
+                fields="sheets(data(rowData(values(effectiveValue))))"),
             on_retry=self._notify_retry)
         sheet = (got.get("sheets") or [{}])[0]
+        # A second read, with no range: a read of some cells leaves out every
+        # rule that does not touch them, and numbers the rest from 0.
+        rules = await execute_with_retry(
+            get_sheet().get(spreadsheetId=spreadsheet_id,
+                            fields="sheets(properties(sheetId),conditionalFormats)"),
+            on_retry=self._notify_retry)
+        formats = next((s.get("conditionalFormats") or [] for s in rules.get("sheets") or []
+                        if s["properties"].get("sheetId", 0) == int(page_id)), [])
         cells = [v for d in sheet.get("data") or [] for r in d.get("rowData") or []
                  for v in r.get("values") or []]
         ticked = not (cells and cells[0].get("effectiveValue", {}).get("boolValue") is False)
         requests = [self._meta_box_request(page_id, ticked)]
-        for i, rule in enumerate(sheet.get("conditionalFormats") or []):
+        for i, rule in enumerate(formats):
             condition = rule.get("booleanRule", {}).get("condition", {})
             values = condition.get("values") or [{}]
             formula = values[0].get("userEnteredValue", "")
