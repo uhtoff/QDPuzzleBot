@@ -29,15 +29,23 @@ def make_sheets_cog():
     return cog
 
 
-def _harness(cog, calls, fail_on=None, dest_sheets=()):
+def _harness(cog, calls, fail_on=None, dest_sheets=(), source_sheets=("old-page",)):
     """Patch the cog so every API step records itself in `calls`.
 
     `fail_on` is "rename" or "delete" -- that step raises instead.
     `dest_sheets` is the destination spreadsheet's tab list as read after the
     copy (one read now gives both the free tab name and the copied tab's
     Tables, so the harness patches sheet_list where it patched
-    get_unique_tab_name).
+    get_unique_tab_name). `source_sheets` is the page ids then on the live
+    spreadsheet the tab is moved from, or an exception its read raises.
     """
+    async def fake_list(spreadsheet_id=None):
+        if spreadsheet_id != "LIVE":
+            return {"sheets": list(dest_sheets)}
+        if isinstance(source_sheets, Exception):
+            raise source_sheets
+        return {"sheets": [{"properties": {"sheetId": page}} for page in source_sheets]}
+
     sheet_api = MagicMock()
     sheet_api.sheets.return_value.copyTo.return_value = {"kind": "copy"}
     sheet_api.batchUpdate.return_value = {"kind": "rename"}
@@ -58,7 +66,7 @@ def _harness(cog, calls, fail_on=None, dest_sheets=()):
         patch("bot.cogs.puzzles_gsheet.get_sheet", return_value=sheet_api),
         patch("bot.cogs.puzzles_gsheet.execute_with_retry", side_effect=fake_execute),
         patch.object(cog, "delete_sheet", side_effect=fake_delete),
-        patch.object(cog, "sheet_list", new=AsyncMock(return_value={"sheets": list(dest_sheets)})),
+        patch.object(cog, "sheet_list", new=AsyncMock(side_effect=fake_list)),
         patch.object(cog, "get_spreadsheet_id", return_value="LIVE"),
         patch.object(cog, "get_solved_sheet_id", return_value="ARCHIVE"),
         patch.object(cog, "set_sheet_name", side_effect=lambda title, page: {"title": title, "page": page}),
@@ -298,4 +306,32 @@ async def test_without_the_option_a_failed_move_undoes_nothing_as_before(fail_on
             patch.object(cog, "delete_sheet_tab", new=AsyncMock()) as undo:
         with pytest.raises(RuntimeError):
             await cog.move_puzzle_sheet(True, "old-page", "Alpha")
+    undo.assert_not_awaited()
+
+
+# A delete that raises may still have been applied: the reply was lost, and the
+# retry was told the tab is not there. The copy is then the only one left
+# (review 2026-12-27, finding 1).
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("option", [True, False])
+async def test_a_delete_that_was_applied_but_raised_counts_as_moved(option):
+    cog = make_sheets_cog()
+    p1, p2, p3, p4, p5, p6, p7 = _harness(cog, [], fail_on="delete", source_sheets=("other",))
+    with p1, p2, p3, p4, p5, p6, p7, \
+            patch.object(cog, "delete_sheet_tab", new=AsyncMock()) as undo:
+        assert await cog.move_puzzle_sheet(True, "old-page", "Alpha",
+                                           undo_copy_on_failure=option) == 777
+    undo.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_the_copy_is_kept_when_nobody_can_tell_whether_the_original_is_there():
+    cog = make_sheets_cog()
+    p1, p2, p3, p4, p5, p6, p7 = _harness(cog, [], fail_on="delete",
+                                          source_sheets=RuntimeError("read timed out"))
+    with p1, p2, p3, p4, p5, p6, p7, \
+            patch.object(cog, "delete_sheet_tab", new=AsyncMock()) as undo:
+        with pytest.raises(RuntimeError, match="during delete"):
+            await cog.move_puzzle_sheet(True, "old-page", "Alpha", undo_copy_on_failure=True)
     undo.assert_not_awaited()

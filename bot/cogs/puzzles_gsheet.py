@@ -791,6 +791,11 @@ class GoogleSheets(commands.Cog):
         delete failure leaves the named copy plus a duplicate original. A stray
         tab is fixable by hand, a dangling page id is not.
 
+        A delete that raises may still have been applied (the reply was lost,
+        and the retry is told the tab is not there), so the source is read
+        before anything is undone: original gone means the move is done, and
+        when that read fails too the copy is kept, as it may be the only one.
+
         Renaming before the delete does not change the name chosen: the delete
         targets the SOURCE spreadsheet, and get_unique_tab_name reads the
         destination.
@@ -802,7 +807,12 @@ class GoogleSheets(commands.Cog):
         try:
             await self.delete_sheet(page, spreadsheet_from)
         except Exception:
-            if undo_copy_on_failure:
+            original_there = await self._tab_is_there(page, spreadsheet_from)
+            if original_there is False:
+                logger.warning("tab %s was deleted although the delete raised; its copy %s "
+                               "stands", page, new_sheet_id)
+                return new_sheet_id
+            if undo_copy_on_failure and original_there:
                 await self._remove_copy(new_sheet_id, spreadsheet_to, page)
             raise
         return new_sheet_id
@@ -852,6 +862,15 @@ class GoogleSheets(commands.Cog):
                 await self._remove_copy(new_sheet_id, to_id, page)
             raise
         return new_sheet_id
+
+    async def _tab_is_there(self, page, spreadsheet_id) -> "bool | None":
+        """Is tab *page* in the spreadsheet? None when it could not be read."""
+        try:
+            sheets = (await self.sheet_list(spreadsheet_id))["sheets"]
+        except Exception:
+            logger.exception("could not check for tab %s after a failed delete", page)
+            return None
+        return any(str(s["properties"]["sheetId"]) == str(page) for s in sheets)
 
     async def _remove_copy(self, copy_id, spreadsheet_id, original) -> None:
         """Delete a tab copy after a failed move. Never raises: the caller is
