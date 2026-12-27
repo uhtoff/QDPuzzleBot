@@ -29,9 +29,12 @@ than you (a second account will do).
 
 ## Part MV: Typing in a sheet while it moves (HT Fixes)
 
-- [ ] **MV1** {do} Open Late Edit's sheet in Google Sheets in a second window beside the dashboard. Its four extra sheets are there so that a move takes several seconds.
-- [ ] **MV2** Type "before" in an empty cell and wait for Google to save it. In Late Edit's drawer press **Give it its own file again…**, confirm, and touch nothing. When the toast says it is done, the new file has "before" in Late Edit's tab, all four extra sheets, and no tab named "… (edited during move)". Plum's file has a "Moved: Late Edit" note and none of the old tabs.
-- [ ] **MV3** Open the new sheet. Press **Move sheet into a group's file…**, pick Plum and confirm. About two seconds later, while it is still moving, type "late" in an empty cell of the tab you have open. When it is done, Plum's file has "Late Edit (edited during move)" right after Late Edit's own tab, with "late" in it, and the extra sheets are not doubled. If there is no such tab, look in Late Edit's own tab: if "late" is there you typed before the copy was taken, so repeat MV2 and MV3, typing later. If "late" is in neither, that is a failure, unless you typed in the last second.
+Written for a **tabs** hunt switched to groups, which is how the user ran it. Round 3 must have no file yet, or
+MV4 proves nothing: a plain group made in a groups hunt gets its file at once.
+
+- [ ] **MV1** {do} If the hunt is a tabs hunt: Manage, Sheets, **New sheets**, "One spreadsheet per group". Then `!mp Quince` in the main channel and `!feeds Quince` in Late Edit's channel. If Late Edit's drawer already says "In Quince's file", do MV2 before MV3. Open its sheet in a second window beside the dashboard.
+- [ ] **MV2** Type "before" in an empty cell and wait for Google to save it. In Late Edit's drawer press **Give it its own file again…**, confirm, and touch nothing. When the toast says it is done, the new file has "before" in Late Edit's tab, all four extra sheets, and no new tab named "… (edited during move)". Quince's file has a "Moved: Late Edit" note and none of the old tabs.
+- [ ] **MV3** Open the new sheet. Press **Move sheet into a group's file…**, pick Quince and confirm. About two seconds later, while it is still moving, type "late" in an empty cell of the tab you have open. When it is done, Quince's file has "Late Edit (edited during move)" right after Late Edit's own tab, with "late" in it, and the extra sheets are not doubled. If there is no such tab, look in Late Edit's own tab: if "late" is there you typed before the copy was taken, so repeat MV2 and MV3, typing later. If "late" is in neither, that is a failure, unless you typed in the last second.
 - [ ] **MV4** Two moves at once. In Arrange drag Twin A and Twin B onto Round 3, one straight after the other. Both drawers then say the same group file, and the hunt's Drive folder has only one spreadsheet for Round 3.
 
 ## Part LP: Feeders of a solved meta go to low priority (HT Fixes)
@@ -59,6 +62,7 @@ changes, so whatever else is in the hunt doesn't matter.
 - [ ] **MM8** On the dashboard open **Matching**: MM Round is under "Groups with no meta". Tap MM Loose, then MM Round: MM Loose leaves the list and Unassigned drops by one. Undo brings it back.
 - [ ] **MM9** Set **Show** to **Other puzzles**: the Unassigned number leaves out the metas.
 - [ ] **MM10** In the board's **By group** view MM Puzzle is under MM Round and not under Unassigned Feeders.
+- [ ] **MM11** Re-check of MM4 and MM6, which failed on 27 December: the old tab's grey rule was never updated. Once the fix is on test, run `!rebuild_matching` in the old hunt's main channel. With the box ticked the Meta answer rows are not grey; untick it and they go grey; tick it again and they come back.
 
 ## Part HP: Helping page and Change role
 
@@ -76,10 +80,11 @@ Already passed, so not here: Nonsense role refused, page reload, delete, and re-
 - [ ] **HP9** {do} Delete HelpTest from Helping.
 - [ ] **HP10** On a team server that has a hunt, in **Change role** (Helping or Manage), `mod` is not in the list. `!set_hunt_role <hunt name>, mod` in its bot channel is refused, saying Join would make everyone an admin. If you have no team server left, skip this: it is not worth making one for, and the automated tests cover the refusal.
 
-## Part FX: Two small dashboard fixes
+## Part FX: Small dashboard changes
 
 - [ ] **FX1** In HT Fixes log a clue in Evidence and press **Assign target…**: Finale (the capstone) is first, then Plum and Olive, then the ordinary puzzles.
 - [ ] **FX2** Add any two or three pictures to a puzzle in HT Fixes, press **New jigsaw** beside them, **Select all**, **Create**. In mark-up choose **Move**, select a piece and turn it upside down with its rotate handle. The **Lock** bar does not cover the handle, and you can turn the piece back. Then pan so that an upright piece is at the bottom of the view and select it: still not covered. Try it on a phone too if one is handy.
+- [ ] **FX3** Once it is on test, reload the dashboard and open a hunt: **All puzzles** is the leftmost tab and the one it opens on. Switch to **By group**, leave the hunt and open it again: it opens on By group. A different hunt still opens on All puzzles. Look at All puzzles on a phone too, since that is what phones now open on.
 
 ## Can't be tested by hand
 
