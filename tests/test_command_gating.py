@@ -163,6 +163,7 @@ EXPECTED = [
     ("reconcile", "organiser"),
     ("refresh_pins", "organiser"),
     ("remove_sheet", "organiser"),     # D6: was anyone; it deletes the Google tab
+    ("unlink_sheet", "organiser"),
     ("rename_group", "organiser"),
     ("rename_puzzle", "organiser"),
     ("new_group", "organiser"),        # D2: was anyone; creating a tag group. Was round (still an alias)

@@ -103,6 +103,8 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
       return "Can't find the hunt's category to copy permissions from.";
     case "matching_sheet":
       return "The matching tab belongs to this puzzle's given answers and can't be removed.";
+    case "solver_tab":
+      return "That tab was added by hand in the puzzle's own spreadsheet. Delete it there and the list follows.";
     case "mini_no_tags":
       return "A mini can't be tagged into a group.";
     case "mini_of_a_mini":
@@ -473,12 +475,46 @@ export function useAddSheet(uid: string) {
   });
 }
 
-export function useRemoveSheet(uid: string) {
+type ListedSheets = { sheets?: { id: number }[]; mini_puzzles?: ListedSheets[] };
+type SheetsOnBoard = { board?: { puzzles: ListedSheets[] }[]; hunt_sheets?: { id: number }[] };
+
+/** The hunt payload without one sheet, wherever it is listed: a puzzle (which can be in several
+ *  groups), a mini, or the hunt's own working sheets. */
+export function withoutSheet<D extends SheetsOnBoard>(detail: D, sheetId: number): D {
+  const keep = (s: { id: number }) => s.id !== sheetId;
+  const strip = (p: ListedSheets): ListedSheets => ({
+    ...p,
+    ...(p.sheets && { sheets: p.sheets.filter(keep) }),
+    ...(p.mini_puzzles && { mini_puzzles: p.mini_puzzles.map(strip) }),
+  });
+  return {
+    ...detail,
+    ...(detail.board && { board: detail.board.map((g) => ({ ...g, puzzles: g.puzzles.map(strip) })) }),
+    ...(detail.hunt_sheets && { hunt_sheets: detail.hunt_sheets.filter(keep) }),
+  };
+}
+
+/** Take a sheet away: unlink it (off the list, its tab stays) or delete its tab. `puzzleId` null
+ *  is one of the hunt's working sheets. It leaves the list at once; a refusal brings it back. */
+export function useTakeSheet(uid: string) {
   const qc = useQueryClient();
+  const mutationKey = ["takeSheet", uid];
   return useMutation({
-    mutationFn: ({ puzzleId, sheetId }: { puzzleId: number; sheetId: number }) =>
-      apiSend<{ ok: boolean }>(`/api/puzzles/${puzzleId}/sheets/${sheetId}`, "DELETE"),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
+    mutationKey,
+    mutationFn: ({ puzzleId, sheetId, unlink }: { puzzleId: number | null; sheetId: number; unlink: boolean }) => {
+      const path = `/api/${puzzleId === null ? `hunts/${uid}` : `puzzles/${puzzleId}`}/sheets/${sheetId}`;
+      return unlink ? apiSend<{ ok: boolean }>(`${path}/unlink`, "POST") : apiSend<{ ok: boolean }>(path, "DELETE");
+    },
+    onMutate: async ({ sheetId }) => {
+      await qc.cancelQueries({ queryKey: ["hunt", uid] });
+      qc.setQueryData<SheetsOnBoard | undefined>(["hunt", uid], (old) => old && withoutSheet(old, sheetId));
+    },
+    // Here, not in the mutate() call: that one is dropped if the drawer closes first.
+    onError: notifyError,
+    // Refetch once the last one is done, so an earlier reply cannot bring a later one back.
+    onSettled: () => {
+      if (qc.isMutating({ mutationKey }) <= 1) return qc.invalidateQueries({ queryKey: ["hunt", uid] });
+    },
   });
 }
 
@@ -489,15 +525,6 @@ export function useAddHuntSheet(uid: string) {
   return useMutation({
     mutationFn: ({ name }: { name: string }) =>
       apiSend<{ ok: boolean }>(`/api/hunts/${uid}/sheets`, "POST", { name }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
-  });
-}
-
-export function useRemoveHuntSheet(uid: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ sheetId }: { sheetId: number }) =>
-      apiSend<{ ok: boolean }>(`/api/hunts/${uid}/sheets/${sheetId}`, "DELETE"),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
   });
 }

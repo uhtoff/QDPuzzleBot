@@ -425,11 +425,17 @@ guess is wrong, fix it either way:
 
 Need a scratch sheet, a grid copy, a second workspace? In the puzzle's drawer, under
 **Sheets**, type a name (optional) and click **Add**. Each extra sheet is listed there with
-a link. Extra sheets can be added while the puzzle is unsolved. Removing one deletes it
-from Google Sheets, so that is left to organisers.
+a link. Extra sheets can be added while the puzzle is unsolved.
+
+Organisers have two buttons beside each one, and they do the same whether the sheet was made
+here or added by hand and registered (below):
+
+- **Unlink** takes it off the list. The tab stays in Google Sheets, and can be registered
+  again, for this puzzle or another.
+- **The bin** deletes the tab from Google Sheets, after a confirmation.
 
 A tab you add yourself inside a puzzle's spreadsheet shows up in the list too, within about
-five minutes, marked *manually added*. Those have no remove button: rename or delete the tab
+five minutes, marked *manually added*. Those have no buttons: rename or delete the tab
 in Google Sheets and the list follows.
 
 A tab added to a spreadsheet that several puzzles share (a group's, or the hunt's) isn't
@@ -438,15 +444,17 @@ puzzle's channel: the tab is renamed *Grid copy (Puzzle Name)* and joins the puz
 and from then on it turns green and moves with its puzzle. With no name, the bot offers the
 tabs it doesn't know. If the tab was in a different spreadsheet from the puzzle it is moved
 there, so its link changes. An organiser can do several at once
-(see [Maintenance](#maintenance)), and can take a wrongly matched tab off the list with the
-bin beside it; the tab itself stays.
+(see [Maintenance](#maintenance)). If a tab was matched to the wrong puzzle, an organiser can
+unlink it and register it again.
 
 Sheets that belong to no puzzle (something found in the hunt's alt text before you know
 which puzzle it is for) go under **Hunt working sheets**, in the hunt info line at the top
-of the board.
+of the board, with the same two buttons.
 
 *From Discord:* `!add_sheet grid-copy` in the puzzle's channel (anywhere else in the hunt
-it makes a hunt working sheet); `!list_sheets` lists them.
+it makes a hunt working sheet); `!list_sheets` lists them with their numbers. Organisers:
+`!unlink_sheet 2` takes number 2 off the list and keeps its tab; `!remove_sheet 2` deletes
+the tab, without asking first.
 
 ### Renaming and deleting a puzzle
 

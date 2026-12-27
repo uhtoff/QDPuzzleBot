@@ -58,34 +58,29 @@ function render(sheets: unknown[]): string {
   ).replace(/<style[^>]*>.*?<\/style>/g, "");
 }
 
-// How many remove controls the whole sheets list renders.
-const removeCount = (html: string) => (html.match(/aria-label="Remove sheet"/g) ?? []).length;
+// The sheets with an unlink button and those with a bin, in list order.
+const offered = (html: string, what: "Unlink" | "Delete") =>
+  [...html.matchAll(new RegExp(`aria-label="${what} sheet ([^"]*)"`, "g"))].map((m) => m[1]);
+const both = (html: string) => [offered(html, "Unlink"), offered(html, "Delete")];
 
 describe("PuzzleDrawer sheets list", () => {
-  it("offers remove on an ordinary sheet", () => {
-    const html = render([sheet(1, "Scratch")]);
-    expect(html).toContain("Scratch");
-    expect(removeCount(html)).toBe(1);
+  it("offers unlink and delete on an ordinary sheet", () => {
+    expect(both(render([sheet(1, "Scratch")]))).toEqual([["Scratch"], ["Scratch"]]);
   });
-  it("offers no remove on the matching tab, only on the ordinary sheet beside it", () => {
+  it("offers neither on the matching tab, only on the ordinary sheet beside it", () => {
     const html = render([sheet(1, "Scratch"), sheet(2, "Matching", { matching: true })]);
     expect(html).toContain("Matching");
-    expect(html).toContain("Scratch");
-    expect(removeCount(html)).toBe(1);
-    // The one remove control belongs to Scratch, which comes first.
-    expect(html.indexOf('aria-label="Remove sheet"')).toBeGreaterThan(html.indexOf("Scratch"));
-    expect(html.indexOf('aria-label="Remove sheet"')).toBeLessThan(html.indexOf("Matching"));
+    expect(both(html)).toEqual([["Scratch"], ["Scratch"]]);
   });
-  it("offers to take a registered tab off the list, but not one listed from the puzzle's own file", () => {
+  it("offers the same two on a registered tab, but neither on one listed from the puzzle's own file", () => {
     const html = render([
       sheet(1, "scratch", { manual: true, registered: false }),
       sheet(2, "Grid copy", { manual: true, registered: true }),
     ]);
-    expect(removeCount(html)).toBe(0);
-    expect(html.match(/aria-label="Take off the list"/g)).toHaveLength(1);
-    expect(html.indexOf('aria-label="Take off the list"')).toBeGreaterThan(html.indexOf("Grid copy"));
+    expect(html).toContain("scratch");
+    expect(both(html)).toEqual([["Grid copy"], ["Grid copy"]]);
   });
-  it("still offers remove when matching is absent (an older payload)", () => {
-    expect(removeCount(render([sheet(1, "A"), sheet(2, "B")]))).toBe(2);
+  it("still offers both when matching is absent (an older payload)", () => {
+    expect(both(render([sheet(1, "A"), sheet(2, "B")]))).toEqual([["A", "B"], ["A", "B"]]);
   });
 });

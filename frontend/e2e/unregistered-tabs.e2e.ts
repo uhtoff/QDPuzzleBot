@@ -39,7 +39,7 @@ test("suggested and chosen tabs are registered in turn; a refused one stays", as
   await openDrawer(page, "Duck Pond");
   const drawer = page.getByRole("dialog", { name: "Duck Pond", exact: true });
   await expect(drawer.getByText("Duck Pond grid")).toBeVisible();
-  await drawer.getByRole("button", { name: "Take off the list" }).click();
+  await drawer.getByRole("button", { name: "Unlink sheet Duck Pond grid" }).click();
   await expect(drawer.getByText("Duck Pond grid")).toHaveCount(0);
 });
 

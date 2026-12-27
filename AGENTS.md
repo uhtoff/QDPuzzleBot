@@ -300,7 +300,7 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   a `given_matching` extra (`_extra_takes_header`), as they skip a solver's tab, because its rows
   1-2 are formulas. It follows the puzzle (rename: `rename_extra_tabs`; solve: moves with the
   puzzle's tabs, so its page id changes) and is deleted with it. Never removable:
-  `remove_sheet` raises `RuntimeError("matching_sheet")` (bang refusal line, web 400
+  `remove_sheet` and `unlink_sheet` raise `RuntimeError("matching_sheet")` (bang refusal line, web 400
   `matching_sheet`, no remove control in the drawer: `sheets[].matching` in the payload).
 - **Refresh** (`refresh_given_matching_tab`): scheduled, never awaited, by `schedule_given_matching`
   from the given seams (`add_given_answers`, `edit_`/`remove_given_answer`, place / unplace /

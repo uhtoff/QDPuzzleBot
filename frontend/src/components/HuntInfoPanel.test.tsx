@@ -21,7 +21,7 @@ function render(node: ReactElement) {
 // The list the panel's "Hunt working sheets" button opens. It is rendered on its
 // own here because the panel keeps it in a popover, which is closed in static markup.
 function html(props: { editable: boolean; canManage: boolean }) {
-  return render(<HuntSheetsList uid="HUNT01" hunt_sheets={SHEETS} {...props} />);
+  return render(<HuntSheetsList uid="HUNT01" hunt_sheets={SHEETS} onDelete={() => {}} {...props} />);
 }
 
 const START = Date.UTC(2026, 11, 3, 18, 0) / 1000;
@@ -40,21 +40,23 @@ function panel(props: Partial<Parameters<typeof HuntInfoPanel>[0]> = {}) {
 // Removing a hunt working sheet deletes its Google tab and is organiser-tier on the
 // server; adding one is open to everyone.
 describe("HuntInfoPanel hunt working sheets", () => {
-  it("offers an organiser the bin on each sheet", () => {
+  it("offers an organiser unlink and the bin on each sheet", () => {
     const out = html({ editable: true, canManage: true });
-    expect(out).toContain('aria-label="Remove hunt sheet Scratch pad"');
-    expect(out).toContain('aria-label="Remove hunt sheet Alt text"');
+    for (const name of ["Scratch pad", "Alt text"]) {
+      expect(out).toContain(`aria-label="Unlink sheet ${name}"`);
+      expect(out).toContain(`aria-label="Delete sheet ${name}"`);
+    }
   });
-  it("offers a solver no bin, but still lists the sheets and the Add box", () => {
+  it("offers a solver neither, but still lists the sheets and the Add box", () => {
     const out = html({ editable: true, canManage: false });
-    expect(out).not.toContain("Remove hunt sheet");
+    expect(out).not.toMatch(/(Unlink|Delete) sheet/);
     expect(out).toContain("Scratch pad");
     expect(out).toContain("Alt text");
     expect(out).toContain("New hunt sheet name (optional)");
   });
   it("offers nothing to change on an archived hunt", () => {
     const out = html({ editable: false, canManage: false });
-    expect(out).not.toContain("Remove hunt sheet");
+    expect(out).not.toMatch(/(Unlink|Delete) sheet/);
     expect(out).not.toContain("New hunt sheet name (optional)");
     expect(out).toContain("Scratch pad");
   });

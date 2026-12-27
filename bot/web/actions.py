@@ -503,6 +503,18 @@ async def add_sheet(puzzle_id):
 @login_required
 async def remove_sheet(puzzle_id, sheet_id):
     """Remove an additional sheet (deletes the Google tab and the DB row)."""
+    return await _take_sheet(puzzle_id, sheet_id, "remove_sheet")
+
+
+@actions_bp.route("/puzzles/<int:puzzle_id>/sheets/<int:sheet_id>/unlink", methods=["POST"])
+@login_required
+async def unlink_sheet(puzzle_id, sheet_id):
+    """Take an additional sheet off the list; its Google tab stays."""
+    return await _take_sheet(puzzle_id, sheet_id, "unlink_sheet")
+
+
+async def _take_sheet(puzzle_id, sheet_id, action):
+    """Run *action* (the service method and audit name) on a puzzle's sheet."""
     ctx, hunt_obj, cog, guild, err = await _route_ctx(
         _visible_hunt_for_puzzle(puzzle_id), tier="organiser")
     if err:
@@ -517,13 +529,13 @@ async def remove_sheet(puzzle_id, sheet_id):
             return jsonify({"error": "puzzle_not_found"}), 404
 
         try:
-            await cog.service.remove_sheet(hunt_obj, puzzle, sheet_id)
-            await _audit("remove_sheet", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
+            await getattr(cog.service, action)(hunt_obj, puzzle, sheet_id)
+            await _audit(action, puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
             await cog.web_refresh_info(guild, hunt_obj, puzzle)
         except RuntimeError as exc:
-            if str(exc) == "matching_sheet":
-                # The given answers' matching tab goes only with its puzzle.
-                return jsonify({"error": "matching_sheet"}), 400
+            if str(exc) in ("matching_sheet", "solver_tab"):
+                # There, but not one this can be done to.
+                return jsonify({"error": str(exc)}), 400
             return jsonify({"error": _error_slug(exc)}), 404
         except (discord.RateLimited, discord.HTTPException) as exc:
             return _discord_error_response(exc)
@@ -571,6 +583,18 @@ async def add_hunt_sheet(uid):
 @login_required
 async def remove_hunt_sheet(uid, sheet_id):
     """Remove one of the hunt's own working sheets (Google tab and DB row)."""
+    return await _take_hunt_sheet(uid, sheet_id, "remove_hunt_sheet")
+
+
+@actions_bp.route("/hunts/<uid>/sheets/<int:sheet_id>/unlink", methods=["POST"])
+@login_required
+async def unlink_hunt_sheet(uid, sheet_id):
+    """Take one of the hunt's own working sheets off the list; its tab stays."""
+    return await _take_hunt_sheet(uid, sheet_id, "unlink_hunt_sheet")
+
+
+async def _take_hunt_sheet(uid, sheet_id, action):
+    """Run *action* (the service method and audit name) on a hunt's sheet."""
     ctx, hunt_obj, cog, guild, err = await _route_ctx(
         _visible_hunt_by_uid(uid), tier="organiser")
     if err:
@@ -579,11 +603,11 @@ async def remove_hunt_sheet(uid, sheet_id):
 
     async with hunt_sheet_lock(ctx["hunt"]["id"]):
         try:
-            # remove_hunt_sheet looks the id up among THIS hunt's sheets and
-            # raises sheet_not_found otherwise, so a sheet id from another hunt
-            # cannot be deleted through this route.
-            await cog.service.remove_hunt_sheet(hunt_obj, sheet_id)
-            await _audit("remove_hunt_sheet", hunt_uid=ctx["hunt"]["uid"])
+            # The service looks the id up among THIS hunt's sheets and raises
+            # sheet_not_found otherwise, so a sheet id from another hunt cannot
+            # be reached through this route.
+            await getattr(cog.service, action)(hunt_obj, sheet_id)
+            await _audit(action, hunt_uid=ctx["hunt"]["uid"])
         except RuntimeError as exc:
             return jsonify({"error": _error_slug(exc)}), 404
         except (discord.RateLimited, discord.HTTPException) as exc:

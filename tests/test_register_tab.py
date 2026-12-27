@@ -343,13 +343,13 @@ async def test_two_people_cannot_give_one_tab_to_two_puzzles(world):
 
 # ---------------------------------------------------- taking it off the list
 
-async def test_taking_a_registered_hunt_sheet_off_the_list_keeps_its_tab(world):
+async def test_unlinking_a_registered_hunt_sheet_keeps_its_tab(world):
     world.gsheet.delete_sheet = AsyncMock()
     world.svc._refresh_hunt_pin = AsyncMock()
     world.loose = [AdditionalSheetData(id=90, hunt_id=10, google_page_id="13", solver_tab=True),
                    AdditionalSheetData(id=91, hunt_id=10, google_page_id="17")]
-    await world.svc.remove_hunt_sheet(world.hunt, 90)
+    await world.svc.unlink_hunt_sheet(world.hunt, 90)
     world.gsheet.delete_sheet.assert_not_awaited()
     world.sheets_db.delete.assert_called_once_with(90)
-    await world.svc.remove_hunt_sheet(world.hunt, 91)       # the bot's own still goes
+    await world.svc.remove_hunt_sheet(world.hunt, 91)       # the bin still deletes
     world.gsheet.delete_sheet.assert_awaited_once()

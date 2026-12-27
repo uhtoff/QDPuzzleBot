@@ -1,7 +1,8 @@
 # Hand test: registering hand-added tabs
 
-**Status: NOT RUN.** Written from the code; the setup has not been tried. Needs real Google Sheets, which the automated
-tests imitate. If time is short, do the setup and then RS7 to RS10 first: they move a tab between spreadsheets.
+**Status: RS1 to RS15 passed on test, 2026-12-27.** RS16 to RS21 are NOT RUN: they check the separate unlink and bin
+buttons that came out of RS12, and need the version with them on test. (In RS12 the bin still only took a tab off the
+list; that is now the unlink button.) RS18 to RS20 delete real tabs, so do those first if time is short.
 
 - [ ] **RS1** {do} Make the hunt, unless FC10 already did.
   ```discord In your test server's bot channel
@@ -52,3 +53,16 @@ tests imitate. If time is short, do the setup and then RS7 to RS10 first: they m
   !rename_puzzle Consomme
   ```
 - [ ] **RS15** Manage, Reconcile, **Report (dry run)**. The only sheet tab among the orphans is "alt text".
+- [ ] **RS16** {do} Have the bot make a sheet for One.
+  ```discord In One's channel
+  !add_sheet rough work
+  ```
+- [ ] **RS17** In One's drawer press **unlink** (the broken chain) beside "rough work". It leaves the list at once, and "rough work (One)" is still in Plum's spreadsheet. **Find tabs** lists it, already set to One. Register it: it is back in One's drawer, with One's name on the tab once, not twice.
+- [ ] **RS18** Press the **bin** beside "rough work". It asks first. Press **Delete**: it leaves the list and the tab is gone from Plum's spreadsheet.
+- [ ] **RS19** In Consomme's drawer press the **bin** beside "Stew scratch", then **Delete**. That tab is gone too, although you made it by hand.
+- [ ] **RS20** Open **Hunt working sheets** and unlink "anagrams": the tab stays. Find it, register it to **The hunt** again, then use the bin beside it: it asks, and the tab goes.
+- [ ] **RS21** Unlink from Discord. The reply says the tab is still in the spreadsheet, "Grid copy" leaves Stew's pinned message, and "Grid copy (Stew)" is still a tab.
+  ```discord In Stew's channel
+  !list_sheets
+  !unlink_sheet 1
+  ```

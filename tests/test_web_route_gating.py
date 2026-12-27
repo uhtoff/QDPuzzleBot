@@ -86,6 +86,8 @@ EXPECTED = {
     # other deletes (2026-08-11); adding one stays open.
     ("DELETE", "/puzzles/<int:puzzle_id>/sheets/<int:sheet_id>"): "organiser",
     ("DELETE", "/hunts/<uid>/sheets/<int:sheet_id>"): "organiser",
+    ("POST", "/puzzles/<int:puzzle_id>/sheets/<int:sheet_id>/unlink"): "organiser",
+    ("POST", "/hunts/<uid>/sheets/<int:sheet_id>/unlink"): "organiser",
     # --- organiser: canvas ---------------------------------------------------
     # Containers are organiser, content is member. Creating or deleting a canvas
     # uploads or destroys a shared image everyone works on; drawing on it does

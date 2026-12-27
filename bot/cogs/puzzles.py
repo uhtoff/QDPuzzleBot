@@ -152,7 +152,7 @@ _UNSTORED_SETTING_KEYS = {
         "mini_group_id": "It's worked out from the puzzle's `subpuzzle` tag, not a setting.",
         "tags": "Use `!feeds` / `!informs` / `!groups_with` / `!remove_from`.",
         "tag_edges": "Use `!feeds` / `!informs` / `!groups_with` / `!remove_from`.",
-        "additional_sheets": "Use `!add_sheet` / `!remove_sheet`.",
+        "additional_sheets": "Use `!add_sheet` / `!remove_sheet` / `!unlink_sheet`.",
         "answers": "Use `!solve` / `!partial` / `!add_answer` / `!change_solution` / `!remove_answer`.",
         "answers_dirty": "It's internal bookkeeping for answer writes, not a setting.",
         "given_answers": "A puzzle's given answers are managed by their own commands, not a setting.",
@@ -2529,18 +2529,38 @@ class Puzzles(commands.Cog):
     @with_puzzle_mutex(wait=True)
     @with_hunt_sheet_mutex()
     async def remove_sheet(self, ctx, number: int):
-        """*Remove an additional sheet by its number, from this puzzle or the hunt.*
+        """*Delete an additional sheet by its number, from this puzzle or the hunt.*
 
         Usage: `!remove_sheet number`
         Example: `!remove_sheet 2`
         Get the number from `!list_sheets`. Run in a puzzle channel to remove one
         of that puzzle's sheets, or anywhere else in the hunt to remove one of the
-        hunt's own. Organisers/admins only — it deletes the Google tab, so it is
-        gated like the other deletes; `!add_sheet` stays open. A tab solvers made
-        (in the puzzle's own file, or registered with `!register_sheet`) is only
-        taken off the list: the tab stays. Alias: `!delete_sheet`."""
+        hunt's own. Organisers/admins only: **it deletes the Google tab**,
+        including one registered with `!register_sheet`. To take a sheet off the
+        list and keep its tab, use `!unlink_sheet`. Alias: `!delete_sheet`."""
+        await self._take_sheet(ctx, number, unlink=False)
+
+    @commands.command()
+    @is_organiser()
+    @with_puzzle_mutex(wait=True)
+    @with_hunt_sheet_mutex()
+    async def unlink_sheet(self, ctx, number: int):
+        """*Take an additional sheet off the list and keep its Google tab.*
+
+        Usage: `!unlink_sheet number`
+        Example: `!unlink_sheet 2`
+        Get the number from `!list_sheets`. Run in a puzzle channel for one of
+        that puzzle's sheets, or anywhere else in the hunt for one of the hunt's
+        own. `!register_sheet` can list the tab again, for this puzzle or another.
+        Organisers/admins only. To delete the tab too, use `!remove_sheet`."""
+        await self._take_sheet(ctx, number, unlink=True)
+
+    async def _take_sheet(self, ctx, number, *, unlink):
+        """The body of !remove_sheet and !unlink_sheet, which hold the locks."""
         puzzle = self.get_puzzle(ctx)
         hunt = self.get_hunt(ctx)
+        done = "Unlinked" if unlink else "Removed"
+        kept = ". Its tab is still in the spreadsheet." if unlink else " and deleted its tab."
 
         if puzzle is None:
             if hunt is None:
@@ -2551,26 +2571,31 @@ class Puzzles(commands.Cog):
             if number < 1 or number > len(sheets):
                 return await ctx.send(
                     f":x: No hunt sheet #{number}. Use !list_sheets to see them.")
-            sheet = sheets[number - 1]
-            await self.service.remove_hunt_sheet_by_index(hunt, number)
-            kept = " (its tab stays in the sheet)" if sheet.solver_tab is True else ""
-            return await ctx.send(
-                f":white_check_mark: Removed sheet {sheet.puzzle_name} from the hunt{kept}.")
+            name = sheets[number - 1].puzzle_name
+            take = (self.service.unlink_hunt_sheet_by_index if unlink
+                    else self.service.remove_hunt_sheet_by_index)
+            await take(hunt, number)
+            return await ctx.send(f":white_check_mark: {done} sheet {name} from the hunt{kept}")
 
         if number < 1 or number > len(puzzle.additional_sheets):
             return await ctx.send(f":x: No additional sheet #{number}. Use !list_sheets to see them.")
-        sheet = puzzle.additional_sheets[number - 1]
+        name = puzzle.additional_sheets[number - 1].puzzle_name
+        take = self.service.unlink_sheet_by_index if unlink else self.service.remove_sheet_by_index
         try:
-            await self.service.remove_sheet_by_index(hunt, puzzle, number)
+            await take(hunt, puzzle, number)
         except RuntimeError as exc:
-            if str(exc) != "matching_sheet":
-                raise
-            return await ctx.send(
-                ":x: The matching tab belongs to this puzzle's given answers "
-                "and can't be removed.")
+            if str(exc) == "matching_sheet":
+                return await ctx.send(
+                    ":x: The matching tab belongs to this puzzle's given answers "
+                    "and can't be removed.")
+            if str(exc) == "solver_tab":
+                return await ctx.send(
+                    f":x: {name} was added by hand in this puzzle's own spreadsheet, so I "
+                    f"won't delete it. Delete it there and the list follows, or use "
+                    f"`!unlink_sheet {number}` to take it off the list.")
+            raise
         await self.info(ctx, update=True)
-        kept = " (its tab stays in the sheet)" if sheet.solver_tab else ""
-        return await ctx.send(f":white_check_mark: Removed sheet {sheet.puzzle_name} from puzzle{kept}.")
+        return await ctx.send(f":white_check_mark: {done} sheet {name} from puzzle{kept}")
 
     @commands.command(aliases=['canvases'])
     async def canvas(self, ctx, arg: Optional[str] = None):
@@ -2629,7 +2654,7 @@ class Puzzles(commands.Cog):
         Example: `!list_sheets`
         Run in a puzzle channel for that puzzle's sheets, or anywhere else in the
         hunt for the hunt's own. Alias: `!list_additional_sheets`. Numbers feed
-        `!remove_sheet`."""
+        `!remove_sheet` and `!unlink_sheet`."""
         puzzle = self.get_puzzle(ctx)
         hunt = self.get_hunt(ctx)
 

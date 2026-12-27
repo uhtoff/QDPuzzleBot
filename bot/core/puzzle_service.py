@@ -6907,13 +6907,14 @@ class PuzzleService:
                 logger.exception("sync_file_tabs: pin refresh failed for puzzle %s", puzzle.id)
         return list(changed.values())
 
-    async def _delete_additional_sheet(self, hunt, puzzle, sheet):
-        """Delete an additional sheet's Google tab (best-effort) and its DB row,
-        and drop it from the in-memory puzzle. Shared by the web + Discord removal
-        edges. A solver tab keeps its Google tab: it is only unlisted, and
-        remembered so the tab poller does not list it again."""
+    async def _delete_additional_sheet(self, hunt, puzzle, sheet, *, keep_tab=None):
+        """Delete an additional sheet's DB row and drop it from the in-memory
+        puzzle. Its Google tab is deleted too (best-effort), or with *keep_tab*
+        only unlisted, and remembered so the tab poller does not list it again.
+        Left as None (the puzzle itself is going), a tab the bot made goes and
+        one a person made stays."""
         gsheet_cog = self._gsheet_cog(hunt)
-        if sheet.solver_tab:
+        if sheet.solver_tab if keep_tab is None else keep_tab:
             # ("" is the hunt's own spreadsheet: the poller never reads that.)
             SheetsJsonDb.ignore_file_tab(sheet.google_sheet_id, sheet.google_page_id)
         elif gsheet_cog is not None:
@@ -7910,23 +7911,52 @@ class PuzzleService:
 
     @pushes_board()
     async def remove_sheet(self, hunt, puzzle, sheet_id):
-        """Remove an additional sheet by id. Raises RuntimeError("sheet_not_found")
-        if absent. Does NOT refresh the pinned info — the edge does."""
+        """Remove an additional sheet by id and delete its Google tab, whether
+        the bot made it or somebody registered it (unlink_sheet keeps the tab).
+        Raises RuntimeError: "sheet_not_found" if absent, "matching_sheet", or
+        "solver_tab" for a tab only listed because it is in the puzzle's own
+        file. Does NOT refresh the pinned info — the edge does."""
+        sheet = self._removable_sheet(puzzle, sheet_id)
+        if sheet.solver_tab and not register_tabs.is_registered(
+                sheet.solver_tab, sheet.tab_title, sheet.puzzle_name):
+            raise RuntimeError("solver_tab")
+        await self._delete_additional_sheet(hunt, puzzle, sheet, keep_tab=False)
+
+    @pushes_board()
+    async def unlink_sheet(self, hunt, puzzle, sheet_id):
+        """Take an additional sheet off the puzzle's list and keep its Google
+        tab, which Find tabs and !register_sheet then offer. Raises as
+        remove_sheet does, except that any solver tab can be unlinked. Does NOT
+        refresh the pinned info — the edge does."""
+        sheet = self._removable_sheet(puzzle, sheet_id)
+        await self._delete_additional_sheet(hunt, puzzle, sheet, keep_tab=True)
+
+    @staticmethod
+    def _removable_sheet(puzzle, sheet_id):
+        """The puzzle's additional sheet with that id, or RuntimeError."""
         sheet = next((s for s in puzzle.additional_sheets if s.id == sheet_id), None)
         if sheet is None:
             raise RuntimeError("sheet_not_found")
-        if isinstance(sheet, AdditionalSheetData) and sheet.given_matching:
+        if sheet.given_matching:
             # The given answers' matching tab goes only with its puzzle.
             raise RuntimeError("matching_sheet")
-        await self._delete_additional_sheet(hunt, puzzle, sheet)
+        return sheet
+
     async def remove_sheet_by_index(self, hunt, puzzle, index):
         """Remove an additional sheet by 1-based index. Raises IndexError if out of bounds.
         Converts the index to a sheet id and delegates to remove_sheet."""
-        sheets = puzzle.additional_sheets
+        await self.remove_sheet(hunt, puzzle, self._sheet_at(puzzle.additional_sheets, index).id)
+
+    async def unlink_sheet_by_index(self, hunt, puzzle, index):
+        """unlink_sheet by 1-based index. Raises IndexError if out of bounds."""
+        await self.unlink_sheet(hunt, puzzle, self._sheet_at(puzzle.additional_sheets, index).id)
+
+    @staticmethod
+    def _sheet_at(sheets, index):
+        """The sheet at a 1-based !list_sheets number, or IndexError."""
         if index < 1 or index > len(sheets):
             raise IndexError(f"Sheet index {index} out of range (1–{len(sheets)})")
-        sheet_id = sheets[index - 1].id
-        await self.remove_sheet(hunt, puzzle, sheet_id)
+        return sheets[index - 1]
 
     @syncs_sheet_files()
     async def create_hunt_solved_sheet(self, hunt) -> str:
@@ -8271,10 +8301,19 @@ class PuzzleService:
 
     @pushes_board()
     async def remove_hunt_sheet(self, hunt, sheet_id):
-        """Remove one of the hunt's own working sheets by id. Raises
-        RuntimeError("sheet_not_found") if absent.
+        """Remove one of the hunt's own working sheets by id and delete its
+        Google tab, whoever made it. Raises RuntimeError("sheet_not_found") if
+        absent."""
+        await self._drop_hunt_sheet(hunt, sheet_id, keep_tab=False)
 
-        Not _delete_additional_sheet: that reads puzzle.solved to pick the
+    @pushes_board()
+    async def unlink_hunt_sheet(self, hunt, sheet_id):
+        """Take one of the hunt's own working sheets off the list and keep its
+        Google tab. Raises RuntimeError("sheet_not_found") if absent."""
+        await self._drop_hunt_sheet(hunt, sheet_id, keep_tab=True)
+
+    async def _drop_hunt_sheet(self, hunt, sheet_id, *, keep_tab):
+        """Not _delete_additional_sheet: that reads puzzle.solved to pick the
         spreadsheet and mutates puzzle.additional_sheets, and a hunt sheet has
         neither a puzzle nor a solved state.
         """
@@ -8283,8 +8322,7 @@ class PuzzleService:
         if sheet is None:
             raise RuntimeError("sheet_not_found")
         gsheet_cog = self._gsheet_cog(hunt)
-        # A registered tab was somebody's before it was listed: only unlist it.
-        if gsheet_cog is not None and not sheet.solver_tab:
+        if gsheet_cog is not None and not keep_tab:
             try:
                 # None -> live: a hunt sheet is never on the solved spreadsheet.
                 await gsheet_cog.delete_sheet(sheet.google_page_id, spreadsheet_id=None)
@@ -8301,9 +8339,13 @@ class PuzzleService:
         """Remove one of the hunt's own sheets by its 1-based !list_sheets number.
         Raises IndexError if out of bounds."""
         sheets = SheetsJsonDb.get_by_hunt(hunt.id)
-        if index < 1 or index > len(sheets):
-            raise IndexError(f"Sheet index {index} out of range (1–{len(sheets)})")
-        await self.remove_hunt_sheet(hunt, sheets[index - 1].id)
+        await self.remove_hunt_sheet(hunt, self._sheet_at(sheets, index).id)
+
+    async def unlink_hunt_sheet_by_index(self, hunt, index):
+        """unlink_hunt_sheet by its 1-based !list_sheets number. Raises
+        IndexError if out of bounds."""
+        sheets = SheetsJsonDb.get_by_hunt(hunt.id)
+        await self.unlink_hunt_sheet(hunt, self._sheet_at(sheets, index).id)
 
     # -------------------------------------------------------------------------
     # Create helpers (M3.5) — canonical paths used by bang + web edges

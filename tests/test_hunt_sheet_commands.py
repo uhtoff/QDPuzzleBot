@@ -167,10 +167,11 @@ class TestRemoveSheetCommand:
         ctx = make_ctx()
         await Puzzles.remove_sheet(cog, ctx, 2)
         assert "second" in ctx.send.await_args[0][0]
-        # Registered by hand, so only unlisted, and the reply says so.
-        assert "its tab stays" in ctx.send.await_args[0][0]
+        # Registered by hand or made by the bot, the tab goes and the reply says so.
+        assert "deleted its tab" in ctx.send.await_args[0][0]
         await Puzzles.remove_sheet(cog, ctx, 1)
-        assert "its tab stays" not in ctx.send.await_args[0][0]
+        assert "first" in ctx.send.await_args[0][0]
+        assert "deleted its tab" in ctx.send.await_args[0][0]
 
 
 class TestListSheetsCommand:

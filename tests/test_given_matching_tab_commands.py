@@ -110,4 +110,5 @@ async def test_remove_sheet_refuses_the_matching_tab():
 async def test_remove_sheet_still_removes_the_ordinary_one():
     cog, ctx, _ = _setup()
     await Puzzles.remove_sheet.callback(cog, ctx, 1)
-    assert ctx.send.await_args.args[0] == ":white_check_mark: Removed sheet Scratch from puzzle."
+    assert ctx.send.await_args.args[0] == (
+        ":white_check_mark: Removed sheet Scratch from puzzle and deleted its tab.")

@@ -356,6 +356,9 @@ export class FakeApi {
   /** Hand-added tabs nobody has registered (GET/POST /hunts/<uid>/unregistered-tabs). */
   unregisteredTabs: { spreadsheet_id: string; page_id: string; title: string; place: string; url: string; puzzle_id: number | null }[] = [];
 
+  /** Set: the answer to every unlink or delete of a sheet. */
+  sheetRefusal: Reply | null = null;
+
   /** register_tab (bot/web/actions.py): the tab leaves the list and joins the puzzle's sheets,
    *  or the hunt's. */
   private registerTab(b: Record<string, unknown>): Reply {
@@ -432,8 +435,12 @@ export class FakeApi {
       return null;
     }
     if (method === "POST" && p === `/api/hunts/${HUNT_UID}/unregistered-tabs`) return this.registerTab(b);
-    if (method === "DELETE" && (m = p.match(/^\/api\/puzzles\/(\d+)\/sheets\/(\d+)$/))) {
-      this.eachCopy(+m[1], (pz) => { pz.sheets = pz.sheets.filter((x) => x.id !== +m![2]); });
+    // Deleting a sheet and unlinking one: off the list either way (the tab itself is not faked).
+    if ((m = p.match(/^\/api\/(puzzles|hunts)\/([\w-]+)\/sheets\/(\d+)(\/unlink)?$/)) && method === (m[4] ? "POST" : "DELETE")) {
+      if (this.sheetRefusal) return this.sheetRefusal;
+      const keep = (x: { id: number }) => x.id !== +m![3];
+      if (m[1] === "hunts") this.detail.hunt_sheets = this.detail.hunt_sheets.filter(keep);
+      else this.eachCopy(+m[2], (pz) => { pz.sheets = pz.sheets.filter(keep); });
       return json({ ok: true });
     }
     if (method === "POST" && (m = p.match(/^\/api\/puzzles\/(\d+)\/images$/)) && typeof b.media_id === "number" && this.media.has(b.media_id)) {

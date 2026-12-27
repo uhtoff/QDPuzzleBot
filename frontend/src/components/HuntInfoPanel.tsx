@@ -8,10 +8,10 @@ import {
   IconEye,
   IconEyeOff,
   IconPlus,
-  IconTrash,
 } from "@tabler/icons-react";
 import type { HuntSheet } from "../types";
-import { useAddHuntSheet, useRemoveHuntSheet } from "../api";
+import { useAddHuntSheet, useTakeSheet } from "../api";
+import { DeleteSheetModal, SheetActions } from "./SheetActions";
 import { notifyError } from "../util";
 import { formatRemaining, huntClock } from "../lib/huntClock";
 import { shortDateTime, shortDayTime } from "../lib/when";
@@ -84,14 +84,17 @@ interface HuntSheetsListProps {
   hunt_sheets: HuntSheet[];
   editable: boolean;
   canManage: boolean;
+  /** The bin was pressed: ask, outside this list (it sits in a popover, which a click in the
+   *  dialog would close). */
+  onDelete: (sheet: HuntSheet) => void;
 }
 
 /** The hunt's working sheets, with the box to add one: what the panel's
  *  "Hunt working sheets" button opens. */
-export function HuntSheetsList({ uid, hunt_sheets, editable, canManage }: HuntSheetsListProps) {
+export function HuntSheetsList({ uid, hunt_sheets, editable, canManage, onDelete }: HuntSheetsListProps) {
   const [sheetName, setSheetName] = useState("");
   const addHuntSheet = useAddHuntSheet(uid);
-  const removeHuntSheet = useRemoveHuntSheet(uid);
+  const takeSheet = useTakeSheet(uid);
 
   function submitSheet() {
     // The name is optional — the service falls back to "Sheet for <hunt>",
@@ -123,17 +126,11 @@ export function HuntSheetsList({ uid, hunt_sheets, editable, canManage }: HuntSh
               )}
             </Box>
             {editable && canManage && (
-              <ActionIcon
-                variant="subtle"
-                color="red"
-                onClick={() =>
-                  removeHuntSheet.mutate({ sheetId: s.id }, { onError: notifyError })
-                }
-                loading={removeHuntSheet.isPending}
-                aria-label={`Remove hunt sheet ${s.name}`}
-              >
-                <IconTrash size={14} />
-              </ActionIcon>
+              <SheetActions
+                name={s.name}
+                onUnlink={() => takeSheet.mutate({ puzzleId: null, sheetId: s.id, unlink: true })}
+                onDelete={() => onDelete(s)}
+              />
             )}
           </Group>
         );
@@ -180,6 +177,9 @@ export function HuntInfoPanel({
   solvedText,
 }: HuntInfoPanelProps) {
   const [revealPassword, setRevealPassword] = useState(false);
+  const [sheetsOpen, setSheetsOpen] = useState(false);
+  const [deleteSheet, setDeleteSheet] = useState<HuntSheet | null>(null);
+  const takeSheet = useTakeSheet(uid);
   const now = useNow();
   const clock = huntClock(start_timestamp, end_timestamp, now);
   const hasStart = start_timestamp != null && start_timestamp > 0;
@@ -199,7 +199,7 @@ export function HuntInfoPanel({
   const sheetsButton = (hunt_sheets.length > 0 || editable) && (
     // trapFocus: the list holds links and a text box, and Escape closes a
     // popover only while the focus is inside it.
-    <Popover position="bottom-start" withArrow shadow="md" width={340} trapFocus>
+    <Popover position="bottom-start" withArrow shadow="md" width={340} trapFocus opened={sheetsOpen} onChange={setSheetsOpen}>
       <Popover.Target>
         <Button
           variant="subtle"
@@ -208,12 +208,14 @@ export function HuntInfoPanel({
           // Its own padding would otherwise read as a wider gap than the links have.
           mx={-8}
           rightSection={<IconChevronDown size={14} />}
+          onClick={() => setSheetsOpen((o) => !o)}
         >
           Hunt working sheets ({hunt_sheets.length})
         </Button>
       </Popover.Target>
       <Popover.Dropdown>
-        <HuntSheetsList uid={uid} hunt_sheets={hunt_sheets} editable={editable} canManage={canManage} />
+        <HuntSheetsList uid={uid} hunt_sheets={hunt_sheets} editable={editable} canManage={canManage}
+          onDelete={(s) => { setSheetsOpen(false); setDeleteSheet(s); }} />
       </Popover.Dropdown>
     </Popover>
   );
@@ -309,6 +311,11 @@ export function HuntInfoPanel({
       ) : clockText}
 
       {nothingSet && <Text size="sm" c="dimmed">No hunt settings configured yet.</Text>}
+      <DeleteSheetModal
+        sheet={deleteSheet}
+        onClose={() => setDeleteSheet(null)}
+        onConfirm={(sheetId) => takeSheet.mutate({ puzzleId: null, sheetId, unlink: false })}
+      />
     </Group>
   );
 }

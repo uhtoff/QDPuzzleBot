@@ -146,10 +146,10 @@ export interface AdditionalSheet {
   page_id: string | null;
   /** Full link, built by the server from the sheet's own location. */
   url: string | null;
-  /** A tab a solver made by hand: listed, and removed from here only when `registered`. */
+  /** A tab a solver made by hand: listed, and unlinked or deleted from here only when `registered`. */
   manual: boolean;
-  /** A manual tab somebody matched to the puzzle (Unregistered tabs, !register_sheet), so a
-   *  wrong match can be undone. Removing it takes it off the list; the tab stays. */
+  /** A manual tab somebody matched to the puzzle (Unregistered tabs, !register_sheet), so it
+   *  can be unlinked or deleted like a sheet the bot made. */
   registered?: boolean;
   /** The puzzle's given-answers matching tab: listed, never removed from here. */
   matching?: boolean;
