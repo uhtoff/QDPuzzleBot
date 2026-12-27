@@ -51,8 +51,8 @@ export function ChangeRoleModal({
           onChange={setPicked}
           data={(roles ?? []).map((r) => ({
             value: r.id,
-            label: `${r.name} (${r.members === 1 ? "1 member" : `${r.members} members`})`,
-            disabled: r.name === currentRole,
+            label: `${r.name} (${r.members === 1 ? "1 member" : `${r.members} members`})`
+              + (r.name === currentRole ? ", current: re-applies it" : ""),
           }))}
         />
         <Text size="sm" c="dimmed">

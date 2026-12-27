@@ -45,9 +45,23 @@ def _hunt(role_id=10):
     return hunt
 
 
-def _category(name="Cat", fails=False):
+def _channel(overwrites, name="general", fails=False):
     c = MagicMock()
     c.name = name
+    c.overwrites = overwrites
+    c.edit = AsyncMock(side_effect=discord.HTTPException(MagicMock(), "no") if fails else None)
+    return c
+
+
+def _sees(value=True, **more):
+    return discord.PermissionOverwrite(view_channel=value, **more)
+
+
+def _category(name="Cat", fails=False, channels=(), overwrites=None):
+    c = MagicMock()
+    c.name = name
+    c.channels = list(channels)
+    c.overwrites = overwrites or {}
     c.edit = AsyncMock(side_effect=discord.HTTPException(MagicMock(), "no") if fails else None)
     return c
 
@@ -100,7 +114,6 @@ async def test_regate_reports_a_category_it_could_not_edit_and_still_saves():
     (999, "role_not_found"),
     (1, "role_not_allowed"),      # @everyone
     (30, "role_not_allowed"),     # managed
-    (10, "same_role"),
     (40, "role_empty"),
     (50, "role_empty"),           # only bots
 ])
@@ -170,3 +183,67 @@ async def test_bang_never_creates_a_role_for_a_gated_hunt():
     cog.service.regate_hunt.assert_not_awaited()
     cog.service.set_hunt_role.assert_not_awaited()
     assert "Typo" in ctx.send.await_args.args[0]
+
+
+# --- the channels inside the categories ---------------------------------------
+# Discord does not reliably carry a category edit down to its channels (user,
+# 2026-12-26: #general stayed visible to the whole server after a role change).
+
+def _written(channel):
+    return channel.edit.await_args.kwargs["overwrites"]
+
+
+@pytest.mark.asyncio
+async def test_an_unsynced_open_channel_is_shut_to_everyone_but_the_new_role():
+    new = _role(20, "New")
+    guild = _guild(_role(10, "Old"), new)
+    general = _channel({})
+    cat = _category(channels=[general], overwrites={guild.default_role: _sees(False)})
+    await _regate(guild, _hunt(10), [cat], role_id=20)
+    assert _written(general)[guild.default_role].view_channel is False
+    assert _written(general)[new].view_channel is True
+    assert _written(general)[guild.me].view_channel is True
+
+
+@pytest.mark.asyncio
+async def test_an_unsynced_channel_swaps_the_old_role_and_keeps_its_other_permissions():
+    old, new, helper = _role(10, "Old"), _role(20, "New"), _role(60, "Helper")
+    guild = _guild(old, new, helper)
+    channel = _channel({old: _sees(), helper: _sees(send_messages=False),
+                        guild.default_role: _sees(False, add_reactions=False)})
+    await _regate(guild, _hunt(10), [_category(channels=[channel])], role_id=20)
+    written = _written(channel)
+    assert old not in written
+    assert written[helper] == _sees(send_messages=False)
+    assert written[guild.default_role] == _sees(False, add_reactions=False)
+    assert written[new].view_channel is True
+
+
+@pytest.mark.asyncio
+async def test_a_synced_channel_stays_synced_with_its_category():
+    old, new, hand_added = _role(10, "Old"), _role(20, "New"), _role(60, "Observer")
+    guild = _guild(old, new, hand_added)
+    before = {old: _sees(), hand_added: _sees()}
+    channel = _channel(dict(before))
+    cat = _category(channels=[channel], overwrites=dict(before))
+    await _regate(guild, _hunt(10), [cat], role_id=20)
+    assert _written(channel) == cat.edit.await_args.kwargs["overwrites"]
+
+
+@pytest.mark.asyncio
+async def test_a_channel_that_cannot_be_edited_is_reported_and_the_rest_still_are():
+    guild = _guild(_role(20, "New"))
+    bad, good = _channel({}, "bad", fails=True), _channel({}, "good")
+    failed, _, _ = await _regate(guild, _hunt(10), [_category(channels=[bad, good])], role_id=20)
+    assert failed == ["bad"]
+    good.edit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_picking_the_current_role_again_repairs_the_channels():
+    current = _role(10, "Current")
+    guild = _guild(current)
+    general = _channel({})
+    await _regate(guild, _hunt(10), [_category(channels=[general])], role_id=10)
+    assert _written(general)[current].view_channel is True
+    assert _written(general)[guild.default_role].view_channel is False

@@ -55,7 +55,7 @@ export function GateHuntPanel({
                 notifications.show({ message: `Hunt gated to "${role.name}".`, color: "green" });
                 if (data.failed_categories && data.failed_categories.length > 0) {
                   notifications.show({
-                    message: `Some categories weren't updated: ${data.failed_categories.join(", ")}`,
+                    message: `Some categories or channels weren't updated: ${data.failed_categories.join(", ")}`,
                     color: "yellow",
                   });
                 }
@@ -82,7 +82,7 @@ export function GateHuntPanel({
           notifications.show({ message: `Hunt gated to "${role.trim()}".`, color: "green" });
           if (data.failed_categories && data.failed_categories.length > 0) {
             notifications.show({
-              message: `Some categories weren't updated: ${data.failed_categories.join(", ")}`,
+              message: `Some categories or channels weren't updated: ${data.failed_categories.join(", ")}`,
               color: "yellow",
             });
           }

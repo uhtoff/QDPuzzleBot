@@ -1105,12 +1105,12 @@ class Puzzles(commands.Cog):
 
         msg = f":white_check_mark: Gated **{hunt.name}** behind **{role_name}**."
         if failed:
-            msg += f"\n:warning: These categories weren't updated: {', '.join(failed)}"
+            msg += f"\n:warning: These weren't updated: {', '.join(failed)}"
         await ctx.send(msg)
 
     async def _change_hunt_role(self, ctx, hunt, role_name):
         """!set_hunt_role on a hunt that has a role: an existing role only, so a
-        typo can't create one."""
+        typo can't create one. Naming the current role repairs its channels."""
         role = discord.utils.get(ctx.guild.roles, name=role_name)
         if role is None:
             return await ctx.send(
@@ -1121,7 +1121,6 @@ class Puzzles(commands.Cog):
                 ctx.guild, hunt, role_id=role.id, actor=ctx.author)
         except RuntimeError as exc:
             reasons = {
-                "same_role": f"**{hunt.name}** already uses **{role_name}**.",
                 "role_not_allowed": f"**{role_name}** can't be used as a team role.",
                 "role_empty": f"Nobody is in **{role_name}** and you couldn't be added to it.",
             }
@@ -1130,7 +1129,7 @@ class Puzzles(commands.Cog):
             return await ctx.send(f":x: {reasons[str(exc)]}")
         msg = f":white_check_mark: **{hunt.name}** is now gated to **{role_name}**."
         if failed:
-            msg += f"\n:warning: These categories weren't updated: {', '.join(failed)}"
+            msg += f"\n:warning: These weren't updated: {', '.join(failed)}"
         await ctx.send(msg)
 
     @commands.hybrid_command(

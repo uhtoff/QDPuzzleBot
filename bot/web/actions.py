@@ -1996,7 +1996,7 @@ async def regate_from_body(cog, guild, hunt_obj, role_id: str, actor):
                                              actor=actor), None
     except RuntimeError as exc:
         codes = {"role_not_found": 404, "role_not_allowed": 422,
-                 "same_role": 409, "role_empty": 422}
+                 "role_empty": 422}
         if str(exc) not in codes:
             raise
         return None, (jsonify({"error": str(exc)}), codes[str(exc)])

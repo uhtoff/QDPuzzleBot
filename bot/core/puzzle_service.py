@@ -9741,18 +9741,17 @@ class PuzzleService:
     @pushes_board()
     async def regate_hunt(self, guild, hunt, *, role_id: int, actor=None):
         """Move a hunt, gated or not, to the EXISTING role ``role_id``; never
-        creates one. ``actor`` (an admin on the team's side) is added to it;
+        creates one. Its current role may be named again, to repair channels
+        that were left behind. ``actor`` (an admin on the team's side) is added to it;
         with None (root helping from outside the team) nobody is. Nobody is
-        copied from the old role. Returns the names of the categories that could
-        not be updated. Raises RuntimeError("role_not_found" /
-        "role_not_allowed" / "same_role" / "role_empty")."""
+        copied from the old role. Returns the names of the categories and channels
+        that could not be updated. Raises RuntimeError("role_not_found" /
+        "role_not_allowed" / "role_empty")."""
         role = guild.get_role(role_id)
         if role is None:
             raise RuntimeError("role_not_found")
         if role.is_default() or role.managed:
             raise RuntimeError("role_not_allowed")
-        if role.id == hunt.role_id:
-            raise RuntimeError("same_role")
 
         added = False
         if actor is not None and actor not in role.members:
@@ -9765,59 +9764,59 @@ class PuzzleService:
         if not added and not any(not m.bot for m in role.members):
             raise RuntimeError("role_empty")
 
+        old_role = (guild.get_role(hunt.role_id)
+                    if hunt.role_id and hunt.role_id != role.id else None)
         hunt.role_id = role.id
         HuntJsonDb.commit(hunt)
         drive_sharing.schedule_sync_hunt_shares(self.bot, hunt, guild=guild)
+        return await self._apply_gating_overwrites(guild, hunt, role, old_role)
 
-        # Every category, overflow and voice ones included: one left alone would
-        # still be open to the old role.
+    async def _apply_gating_overwrites(self, guild, hunt, role, old_role=None):
+        """Gate every category the hunt owns (overflow and voice ones included)
+        to ``role``, and every channel in them. Discord does not reliably carry a
+        category edit down to its channels, so each is written itself:
+
+        - one that matched its category takes the category's new permissions;
+        - any other keeps what it has, loses ``old_role``, and is shut to
+          @everyone and open to ``role`` and the bot.
+
+        Returns the names of the categories and channels that could not be
+        updated."""
         overwrites = self._gating_overwrites(guild, role)
         failed = []
+
+        async def write(target, wanted):
+            try:
+                await target.edit(overwrites=wanted)
+            except discord.HTTPException:
+                logger.warning("gating overwrite failed for %s", target.name)
+                failed.append(target.name)
+
         for category in self._hunt_categories(guild, hunt):
-            try:
-                await category.edit(overwrites=overwrites)
-            except discord.HTTPException:
-                logger.warning("gating overwrite failed for category %s", category.name)
-                failed.append(category.name)
-        return failed
-
-    async def _apply_gating_overwrites(self, guild, hunt, overwrites):
-        """Retroactively apply ``overwrites`` to a hunt's existing categories: the
-        main category, the solved category (iff SOLVE_CATEGORY), and each existing
-        round/group category. Synced child channels inherit, so we edit categories
-        only. Returns a list of category names that failed to update."""
-        categories = []
-        main = guild.get_channel(hunt.category_id)
-        if main is not None:
-            categories.append(main)
-        if SOLVE_CATEGORY:
-            solved = discord.utils.get(
-                guild.categories, name=category_layout.solved_category_name(hunt.name)
-            )
-            if solved is not None:
-                categories.append(solved)
-        for tag_group in TagGroupJsonDb.get_all(hunt.id):
-            cat = category_layout.primary_category(guild, tag_group)
-            if cat is not None:
-                categories.append(cat)
-
-        failed = []
-        for category in categories:
-            try:
-                await category.edit(overwrites=overwrites)
-            except discord.HTTPException:
-                name = getattr(category, "name", str(getattr(category, "id", "?")))
-                logger.warning("gating overwrite failed for category %s", name)
-                failed.append(name)
+            before = dict(category.overwrites)
+            # Read before the category is edited, while "matches" means synced.
+            channels = [(c, dict(c.overwrites)) for c in category.channels]
+            await write(category, overwrites)
+            for channel, held in channels:
+                if held == before:
+                    await write(channel, overwrites)
+                    continue
+                wanted = {target: ow for target, ow in held.items() if target != old_role}
+                for target, gate in overwrites.items():
+                    merged = discord.PermissionOverwrite.from_pair(
+                        *wanted.get(target, discord.PermissionOverwrite()).pair())
+                    merged.update(view_channel=gate.view_channel)
+                    wanted[target] = merged
+                await write(channel, wanted)
         return failed
 
     @pushes_board()
     async def set_hunt_role(self, guild, hunt, *, role_name, requester,
                             confirm_existing_role=False):
         """Gate an OPEN hunt (role_id 0) to ``role_name``: set role_id and apply the
-        Discord overwrite to every existing category. Raises RuntimeError with
+        Discord overwrite to every existing category and channel. Raises RuntimeError with
         "already_gated" / "existing_role_confirm" / "role_not_applied". Returns the
-        list of category names whose overwrite update failed (empty on full success).
+        list of category and channel names that failed to update (empty on success).
         """
         if hunt.role_id != 0:
             raise RuntimeError("already_gated")
@@ -9835,8 +9834,7 @@ class PuzzleService:
         # the team role were shared in and must lose that access now.
         drive_sharing.schedule_sync_hunt_shares(self.bot, hunt, guild=guild)
 
-        overwrites = self._gating_overwrites(guild, team_role)
-        return await self._apply_gating_overwrites(guild, hunt, overwrites)
+        return await self._apply_gating_overwrites(guild, hunt, team_role)
 
     @syncs_sheet_files()
     async def set_sheet_mode(self, hunt, mode: str, *, guild_parent_id: str | None) -> None:
