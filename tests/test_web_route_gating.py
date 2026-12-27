@@ -202,14 +202,15 @@ PUBLIC = {
 # a new one cannot land ungated and vanish into an unnamed residue: adding a
 # route means choosing a list, which is the decision this file exists to force.
 UNGATED_REMAINDER = [
-    # Root's Hunt admin page: no role tier, @root_required instead (404 to others),
-    # pinned by test_every_root_route_carries_root_required.
-    ("DELETE", "/root/hunts/<uid>"),
-    ("GET", "/root/hunts"),
-    ("GET", "/root/hunts/<uid>/roles"),
-    ("POST", "/root/hunts/<uid>/archive"),
-    ("POST", "/root/hunts/<uid>/archive-to-hub"),
-    ("POST", "/root/hunts/<uid>/role"),
+    # Hunt admin page: the tier depends on the hunt (root, or an admin on its server or
+    # its hub), so each route asks _may_administer; 404 to others. Pinned by
+    # test_every_hunt_admin_route_checks_the_hunt and tests/test_hunt_admin_routes.py.
+    ("DELETE", "/admin/hunts/<uid>"),
+    ("GET", "/admin/hunts"),
+    ("GET", "/admin/hunts/<uid>/roles"),
+    ("POST", "/admin/hunts/<uid>/archive"),
+    ("POST", "/admin/hunts/<uid>/archive-to-hub"),
+    ("POST", "/admin/hunts/<uid>/role"),
     ("DELETE", "/evidence/<int:item_id>"),
     ("DELETE", "/media/<int:media_id>/markup/<int:mark_id>"),
     ("DELETE", "/puzzles/<int:puzzle_id>/images/<int:image_id>"),
@@ -507,6 +508,17 @@ def test_every_route_requires_login():
     assert set(PUBLIC) - open_routes == set(), (
         "PUBLIC lists route(s) that now need a login (or no longer exist) — drop them: "
         f"{sorted(set(PUBLIC) - open_routes)}")
+
+
+def test_every_hunt_admin_route_checks_the_hunt():
+    """@login_required alone would let any signed-in user change any hunt."""
+    tree = ast.parse(pathlib.Path("bot/web/hunt_admin.py").read_text())
+    routes = [n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef)
+              and any(_dec_name(d).endswith(".route") for d in n.decorator_list)]
+    assert len(routes) == 6
+    for node in routes:
+        called = {_dec_name(c.func) for c in ast.walk(node) if isinstance(c, ast.Call)}
+        assert called & {"_hunt", "_may_administer"}, f"{node.name} does not check the hunt"
 
 
 def test_every_root_route_carries_root_required():

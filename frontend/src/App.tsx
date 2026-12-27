@@ -48,7 +48,7 @@ export default function App() {
           <Route path="/guilds/:guildId/teams" element={<TeamServers />} />
           <Route path="/guilds/:guildId/setup" element={<ServerSetup />} />
           <Route path="/root/load" element={<Load />} />
-          <Route path="/root/hunts" element={<HuntAdmin />} />
+          <Route path="/admin/hunts" element={<HuntAdmin />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </AppShellLayout>

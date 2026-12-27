@@ -1877,12 +1877,12 @@ export function useChangeHuntRole(uid: string) {
   });
 }
 
-// --- Root's Hunt admin page ----------------------------------------------------
+// --- Hunt admin page -----------------------------------------------------------
 
 export function useAdminHunts(enabled: boolean) {
   return useQuery({
     queryKey: ["hunt-admin"],
-    queryFn: () => apiGet<{ hunts: AdminHunt[] }>("/api/root/hunts"),
+    queryFn: () => apiGet<{ hunts: AdminHunt[] }>("/api/admin/hunts"),
     enabled,
   });
 }
@@ -1890,7 +1890,7 @@ export function useAdminHunts(enabled: boolean) {
 export function useAdminHuntRoles(uid: string | null) {
   return useQuery({
     queryKey: ["hunt-admin-roles", uid],
-    queryFn: () => apiGet<{ roles: RoleChoice[] }>(`/api/root/hunts/${uid}/roles`),
+    queryFn: () => apiGet<{ roles: RoleChoice[] }>(`/api/admin/hunts/${uid}/roles`),
     enabled: uid !== null,
     staleTime: 0,
   });
@@ -1906,7 +1906,7 @@ export function useHuntAdminAction() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (a: HuntAdminAction) => {
-      const base = `/api/root/hunts/${a.uid}`;
+      const base = `/api/admin/hunts/${a.uid}`;
       type Result = { failed_count?: number; posted?: boolean };
       if (a.kind === "role") return apiSend<Result>(`${base}/role`, "POST", { role_id: a.roleId });
       if (a.kind === "archive") return apiSend<Result>(`${base}/archive`, "POST", { archived: a.archived });

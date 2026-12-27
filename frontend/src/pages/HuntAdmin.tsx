@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Alert, Badge, Button, Center, Group, Loader, Stack, Table, Text, TextInput, Title } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { useHuntAdminAction, useAdminHunts, useAdminHuntRoles, type HuntAdminAction } from "../api";
+import { useHuntAdminAction, useAdminHunts, useAdminHuntRoles, useMe, type HuntAdminAction } from "../api";
 import { ChangeRoleModal } from "../components/ChangeRoleModal";
 import { TypedConfirmModal } from "../components/TypedConfirmModal";
 import { roleErrorMessage } from "../lib/roleErrors";
@@ -10,10 +10,12 @@ import type { AdminHunt } from "../types";
 type Pending = { kind: "role" | "archive" | "delete"; hunt: AdminHunt };
 
 /**
- * Root's page for fixing a hunt it is not on the team of: team role, archive,
- * delete. It shows nothing about a hunt's puzzles but their number.
+ * For fixing a hunt you are not on the team of: team role, archive, delete. The
+ * server decides which hunts are listed (all for root; otherwise those whose server
+ * or hub you are an admin on). It shows nothing about a hunt's puzzles but their number.
  */
 export default function HuntAdmin() {
+  const isRoot = useMe().data?.is_root ?? false;
   const hunts = useAdminHunts(true);
   const act = useHuntAdminAction();
   const [pending, setPending] = useState<Pending | null>(null);
@@ -57,7 +59,10 @@ export default function HuntAdmin() {
     <Stack gap="md">
       <Title order={3}>Hunt admin</Title>
       <Text size="sm" c="dimmed">
-        Every hunt on every server. Changes made here are posted to that server's bot channel, and
+        {isRoot
+          ? "Every hunt on every server."
+          : "Every hunt on the servers you are an admin on, and on the team servers of a hub you are an admin on."}{" "}
+        Changes made here are posted to that server's bot channel, and
         don't add you to any team.
       </Text>
       <TextInput label="Find a hunt or server" value={filter} onChange={(e) => setFilter(e.currentTarget.value)} />
@@ -102,6 +107,9 @@ export default function HuntAdmin() {
           </Table.Tbody>
         </Table>
       </Table.ScrollContainer>
+      {rows.length === 0 && (
+        <Text size="sm" c="dimmed">{wanted ? "No hunt or server matches." : "There are no hunts you can administer."}</Text>
+      )}
 
       <ChangeRoleModal
         opened={pending?.kind === "role"}

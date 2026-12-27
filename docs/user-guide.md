@@ -2270,6 +2270,19 @@ channels: inside one it changes that hunt's settings instead). For the emoji, on
 refused, so a typo can't be saved) and `!set_setup_emoji_fill 40`; on a team server,
 `!copy_emoji`.
 
+### Hunt admin
+
+Avatar menu → **Hunt admin** lists every hunt on the servers you are an admin on, and on the
+team servers of any hub you are an admin on, **including hunts you aren't on the team of**.
+Use it to put right a hunt you can't open: a wrong team role, for example.
+
+- It shows each hunt's name, server, team role and number of puzzles, and nothing about the
+  puzzles themselves, so it won't spoil a hunt for you.
+- **Change role**, **Archive** and **Delete** do what the same buttons in **Manage** do, but
+  **Change role** here doesn't add you to the team.
+- Every change is posted to that server's bot channel with your name.
+- Archiving a team server's hunt copies it to the hub, so you need to be an admin on the hub.
+
 ### Voice for the whole hunt
 
 Any solver can start a voice channel for one puzzle ([Voice](#voice)). To give **every

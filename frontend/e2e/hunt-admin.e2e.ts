@@ -1,6 +1,7 @@
-// Root's Hunt admin page and the Change role dialog, against a fake that records
+// The Hunt admin page and the Change role dialog, against a fake that records
 // what is sent. The real server's refusals are covered by the Python tests.
 import type { Page } from "@playwright/test";
+import { buildFixtures } from "../../ops/guide-screenshots/fixtures.mjs";
 import { ORIGIN } from "./fakeApi";
 import { expect, test } from "./helpers";
 
@@ -16,7 +17,7 @@ const ROLES = [
 async function openHuntAdmin(page: Page, posted = true, hunt: typeof HUNT | (typeof HUNT)[] = HUNT) {
   const sent: { method: string; path: string; body: unknown }[] = [];
   const hunts = Array.isArray(hunt) ? hunt : [hunt];
-  await page.route(`${ORIGIN}/api/root/**`, async (route) => {
+  await page.route(`${ORIGIN}/api/admin/**`, async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (request.method() === "GET") {
@@ -25,7 +26,7 @@ async function openHuntAdmin(page: Page, posted = true, hunt: typeof HUNT | (typ
     sent.push({ method: request.method(), path, body: request.postDataJSON() });
     return route.fulfill({ json: { ok: true, failed_count: 0, posted } });
   });
-  await page.goto(`${ORIGIN}/root/hunts`);
+  await page.goto(`${ORIGIN}/admin/hunts`);
   await expect(page.getByRole("cell", { name: "Holiday Hoopla" }).first()).toBeVisible();
   return sent;
 }
@@ -53,7 +54,7 @@ test.describe("Hunt admin", () => {
     await expect(page.getByText('Holiday Hoopla is now gated to "Right Team".')).toBeVisible();
     await expect(page.getByText("This wasn't posted")).toHaveCount(0);
     expect(sent).toEqual([
-      { method: "POST", path: "/api/root/hunts/U1/role", body: { role_id: "900000000000000002" } },
+      { method: "POST", path: "/api/admin/hunts/U1/role", body: { role_id: "900000000000000002" } },
     ]);
   });
 
@@ -86,7 +87,53 @@ test.describe("Hunt admin", () => {
     await confirm.click();
     await expect(page.getByText("Holiday Hoopla deleted.")).toBeVisible();
     expect(sent).toEqual([
-      { method: "DELETE", path: "/api/root/hunts/U1", body: { confirm_name: "Holiday Hoopla" } },
+      { method: "DELETE", path: "/api/admin/hunts/U1", body: { confirm_name: "Holiday Hoopla" } },
     ]);
+  });
+
+  // Routes added here win over the fake's own, so these answer as the server would.
+  async function signIn(page: Page, isRoot: boolean, adminSomewhere: boolean) {
+    const fx = buildFixtures();
+    await page.route(`${ORIGIN}/api/auth/me`, (route) =>
+      route.fulfill({ json: { authenticated: true, user: { ...fx.me, is_root: isRoot } } }));
+    await page.route(`${ORIGIN}/api/guilds?admin=1`, (route) =>
+      route.fulfill({ json: { guilds: adminSomewhere ? fx.guilds : [] } }));
+  }
+  const openMenu = async (page: Page) => {
+    await page.locator("header").getByRole("button").last().click();
+    await expect(page.getByRole("menuitem", { name: "Log out" })).toBeVisible();
+  };
+  const item = (page: Page, name: string) => page.getByRole("menuitem", { name, exact: true });
+
+  test("a server admin gets the page from the menu, but not Load", async ({ page }) => {
+    await signIn(page, false, true);
+    await openHuntAdmin(page);
+    await expect(page.getByText("Every hunt on the servers you are an admin on")).toBeVisible();
+    await page.goto(ORIGIN);
+    await openMenu(page);
+    await expect(item(page, "Load")).toHaveCount(0);
+    await item(page, "Hunt admin").click();
+    await expect(page).toHaveURL(`${ORIGIN}/admin/hunts`);
+    await expect(page.getByRole("heading", { name: "Hunt admin" })).toBeVisible();
+    await openMenu(page);
+    await item(page, "Organiser").click();
+    await openMenu(page);
+    await expect(item(page, "Hunt admin")).toHaveCount(0);
+  });
+
+  test("root gets both, and is told it is every server", async ({ page }) => {
+    await signIn(page, true, false);
+    await openHuntAdmin(page);
+    await expect(page.getByText("Every hunt on every server.")).toBeVisible();
+    await openMenu(page);
+    await expect(item(page, "Load")).toBeVisible();
+    await expect(item(page, "Hunt admin")).toBeVisible();
+  });
+
+  test("someone who is neither has no menu item", async ({ page }) => {
+    await signIn(page, false, false);
+    await page.goto(ORIGIN);
+    await openMenu(page);
+    await expect(item(page, "Hunt admin")).toHaveCount(0);
   });
 });
