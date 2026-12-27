@@ -2,7 +2,12 @@
 // it needs in the desktop SegmentedControl (the control clips without an
 // explicit width, so every entry carries its own allowance).
 
-export type BoardView = "board" | "all" | "evidence" | "canvas" | "arrange" | "manage" | "matching";
+export const BOARD_VIEWS = ["all", "board", "evidence", "canvas", "matching", "arrange", "manage"] as const;
+export type BoardView = (typeof BOARD_VIEWS)[number];
+
+/** The view a hunt opens on the first time (user, 2026-12-27); always offered.
+ *  After that it opens on the one last used there (viewStorage). */
+export const DEFAULT_VIEW: BoardView = "all";
 
 export interface BoardViewOption {
   label: string;
@@ -19,8 +24,8 @@ export function boardViews(opts: {
   archived: boolean;
 }): BoardViewOption[] {
   const views: BoardViewOption[] = [
-    { label: "By group", value: "board", width: 120 },
     { label: "All puzzles", value: "all", width: 120 },
+    { label: "By group", value: "board", width: 120 },
     { label: "Evidence", value: "evidence", width: 120 },
   ];
   if (opts.canvas) views.push({ label: "Canvas", value: "canvas", width: 90 });

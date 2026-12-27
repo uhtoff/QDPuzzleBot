@@ -186,16 +186,17 @@ live as people work.
     each copies it; the eye shows the password.
   - When the hunt ends and how long is left, or when it starts if it has not yet. Hover it
     for both times in full.
-- A bar switches between the board's **views**: **By group**, **All puzzles**,
+- A bar switches between the board's **views**: **All puzzles**, **By group**,
   **Evidence**, **Matching**, and **Canvas** when the hunt uses one. Organisers see
   **Arrange** and **Manage** as well (Arrange takes the place of Matching for them). On a
-  narrow window the bar becomes a dropdown.
+  narrow window the bar becomes a dropdown. The first time you open a hunt it shows **All
+  puzzles**; after that it opens on the view you last used there, in that browser.
 - **New puzzle** is at the right of that bar, with **New group** for organisers, and
   **Close solved tabs** if you have Puzzle Chat.
 
 ### By group
 
-The default view groups puzzles under their meta, mirroring the Discord categories. Each
+This view groups puzzles under their meta, mirroring the Discord categories. Each
 group's header shows its code, its answer once solved, and how many feeders are solved.
 A puzzle that is not solved yet has a light blue row. A solved one has a plain row, a grey
 name and its answer in bold, and sinks to the bottom of its group; solved groups fold away

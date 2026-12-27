@@ -3,7 +3,7 @@
 // in a file of its own. The Midway (group 11, target puzzle 101) has seven other members.
 import type { Page } from "@playwright/test";
 import { DUCK_POND } from "./fakeApi";
-import { expect, openBoard, openDrawer, still, test } from "./helpers";
+import { expect, openBoard, openByGroup, openDrawer, still, test } from "./helpers";
 
 const MIDWAY_GROUP = 11;
 const drawer = (page: Page, name: string) => page.getByRole("dialog", { name, exact: true });
@@ -173,7 +173,7 @@ test.describe("G. a group's file", () => {
 
   test("on a phone a group's heading keeps its name and code whole beside the file link @phone", async ({ page, api }) => {
     giveMidwayAFile(api);
-    await openBoard(page);
+    await openByGroup(page);
     const heading = page.locator(".mantine-Accordion-item", { hasText: "feeders solved" }).first();
     const link = heading.getByRole("link", { name: "Group file" });
     await expect(link).toHaveAttribute("href", FILE);

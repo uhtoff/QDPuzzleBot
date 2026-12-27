@@ -1,11 +1,11 @@
 // N. The board at phone width (390px). The search box stays in view and the filters open
 // from one button; the hunt's progress bar and voice badge are not drawn; New puzzle and
 // New group are one menu; the hunt site's login opens from a button on the links' row.
-import { expect, openBoard, test } from "./helpers";
+import { expect, openBoard, openByGroup, test } from "./helpers";
 
 test.describe("N. board on a phone @phone", () => {
   test("the filters open from Filter and sort, which counts what is in use", async ({ page }) => {
-    await openBoard(page);
+    await openByGroup(page);
     const button = page.getByRole("button", { name: /^Filter and sort/ });
     // Folded away, the controls are still in the page at no height, marked hidden and
     // inert: so "folded" is asked of that marking, not of the controls' own boxes.

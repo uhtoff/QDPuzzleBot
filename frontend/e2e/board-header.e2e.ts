@@ -1,7 +1,7 @@
 // H. The board's header: the one-line hunt info under the hunt's name, and the one-row
 // filter bar. The fake hunt has a website, a Drive folder, one working sheet ("Hunt-wide
 // scratch pad") and a shared login (quarantine-team / carousel-42).
-import { expect, openBoard, test } from "./helpers";
+import { expect, openBoard, openByGroup, test } from "./helpers";
 
 test.describe("H. board header", () => {
   test("the hunt's working sheets open from their button, with the box to add one", async ({ page }) => {
@@ -27,7 +27,7 @@ test.describe("H. board header", () => {
   });
 
   test("Reset filters and Reset sort are offered only while there is something to reset", async ({ page }) => {
-    await openBoard(page);
+    await openByGroup(page);
     const resetFilters = page.getByRole("button", { name: "Reset filters" });
     const resetSort = page.getByRole("button", { name: "Reset sort" });
     await expect(resetFilters).toHaveCount(0);
@@ -49,7 +49,7 @@ test.describe("H. board header", () => {
   });
 
   test("a laptop keeps the bar, the voice badge, both New buttons and the filters in view", async ({ page }) => {
-    await openBoard(page);
+    await openByGroup(page);
     await expect(page.getByRole("progressbar")).toBeVisible();
     await expect(page.getByLabel("Join hunt voice")).toBeVisible();
     await expect(page.getByRole("button", { name: "New puzzle" })).toBeVisible();

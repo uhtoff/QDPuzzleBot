@@ -22,7 +22,8 @@ import { IconArrowLeft, IconBrowserX } from "@tabler/icons-react";
 import { givenWritesInFlight, useEvidence, useHunt, useMe } from "../api";
 import { solveToast } from "../lib/solveToast";
 import { boardLinkFromMessage, closeSolved, extensionSupports } from "../lib/extension";
-import { boardViews, type BoardView } from "../lib/boardViews";
+import { DEFAULT_VIEW, boardViews, type BoardView } from "../lib/boardViews";
+import { loadView, saveView } from "../lib/viewStorage";
 import { boardGroupRows, filterActive, type PuzzleFilter } from "../lib/puzzleFilter";
 import { PuzzleFilterBar } from "../components/PuzzleFilterBar";
 import { loadFilter, saveFilter } from "../lib/filterStorage";
@@ -279,9 +280,9 @@ export default function HuntBoard() {
   // Separate immediate selection (so the SegmentedControl responds on frame 1)
   // from the transition-deferred panel switch, and keep visited puzzle-board
   // tabs mounted so switching back is an instant CSS toggle.
-  const [selectedView, setSelectedView] = useState<BoardView>("board");
-  const [renderedView, setRenderedView] = useState<BoardView>("board");
-  const [visitedViews, setVisitedViews] = useState<Set<BoardView>>(() => new Set(["board"]));
+  const [selectedView, setSelectedView] = useState<BoardView>(() => loadView(uid));
+  const [renderedView, setRenderedView] = useState<BoardView>(() => loadView(uid));
+  const [visitedViews, setVisitedViews] = useState<Set<BoardView>>(() => new Set([loadView(uid)]));
   const [isPending, startTransition] = useTransition();
 
   const [notesPuzzleId, setNotesPuzzleId] = useState<number | null>(null);
@@ -312,18 +313,20 @@ export default function HuntBoard() {
     setAllSort(loadSort(uid, "all"));
     setCollapse(loadCollapse(uid));
     setSearchOpen(null);
-    setVisitedViews(new Set(["board"]));
-    setSelectedView("board");
-    setRenderedView("board");
+    const view = loadView(uid);
+    setVisitedViews(new Set([view]));
+    setSelectedView(view);
+    setRenderedView(view);
   }, [uid]);
 
   const switchView = useCallback((next: BoardView) => {
     setSelectedView(next);
+    saveView(uid, next);
     startTransition(() => {
       setRenderedView(next);
       setVisitedViews((prev) => (prev.has(next) ? prev : new Set(prev).add(next)));
     });
-  }, []);
+  }, [uid]);
 
   // Saved here, in the setter, not in an effect on `filter`: an effect would
   // write the previous hunt's filter under the new hunt's key on a switch.
@@ -494,9 +497,9 @@ export default function HuntBoard() {
     canvas: data.hunt.canvas_enabled,
     archived: data.hunt.archived,
   });
-  // A view that is no longer offered (Canvas just switched off, say) falls back to By group.
-  const activeControlView: BoardView = views.some((v) => v.value === selectedView) ? selectedView : "board";
-  const shown: BoardView = views.some((v) => v.value === renderedView) ? renderedView : "board";
+  // A view that is no longer offered (Canvas just switched off, say) falls back to the default.
+  const activeControlView: BoardView = views.some((v) => v.value === selectedView) ? selectedView : DEFAULT_VIEW;
+  const shown: BoardView = views.some((v) => v.value === renderedView) ? renderedView : DEFAULT_VIEW;
   // A child is not in allPuzzles (it has no board row): it is found under its parent.
   const notesParent = notesPuzzleId != null
     ? allPuzzles.find((p) => p.mini_puzzles.some((m) => m.id === notesPuzzleId)) ?? null : null;
