@@ -19,6 +19,12 @@ def eligible_group_ids(memberships: Iterable[tuple[int, Collection[str], int]]) 
     return [gid for gid, edges, target in memberships if "feeds" in edges and target > 0]
 
 
+def plain_group_ids(memberships: Iterable[tuple[int, Collection[str], int]]) -> list[int]:
+    """The plain groups (no target puzzle) among the same memberships. Being in one
+    is enough not to be unassigned (user, 2026-12-27), whatever the edge."""
+    return [gid for gid, _edges, target in memberships if target <= 0]
+
+
 def eligible_targets(puzzle: PuzzleData, target_of: Callable[[int], int]) -> list[int]:
     """Feeds-edge group ids with a target puzzle, in puzzle.tags order."""
     return eligible_group_ids(
@@ -43,6 +49,7 @@ def answer_state(answer: AnswerData, eligible: Collection[int]) -> AnswerState:
 def is_unassigned(
     *, excluded: bool, answers: Sequence[tuple[Collection[int], bool]],
     expected_answers: int, feeds_nothing: bool, eligible: Collection[int],
+    in_plain_group: bool = False,
 ) -> bool:
     """THE "unassigned" rule (the Unassigned Feeders bucket and count), on plain
     values. *excluded*: never unassigned -- a child puzzle (its answers belong to
@@ -51,8 +58,10 @@ def is_unassigned(
     (stored placements, feeds_nothing) per answer. No answers yet: unassigned unless
     it expects none, is flagged feeds-nothing, or has an eligible group to feed.
     Otherwise: any answer neither placed on an eligible group nor excluded.
+    *in_plain_group*: a puzzle in a group with no target (`plain_group_ids`) is
+    never unassigned (user, 2026-12-27).
     bot/web/data.py applies it to the board payload."""
-    if excluded:
+    if excluded or in_plain_group:
         return False
     if not answers:
         if expected_answers == 0:
@@ -64,13 +73,15 @@ def is_unassigned(
     )
 
 
-def is_unassigned_puzzle(puzzle: PuzzleData, eligible: Collection[int]) -> bool:
+def is_unassigned_puzzle(puzzle: PuzzleData, eligible: Collection[int],
+                         in_plain_group: bool = False) -> bool:
     return is_unassigned(
         excluded=bool(puzzle.mini_of),
         answers=[(a.placements, a.feeds_nothing) for a in puzzle.answers or []],
         expected_answers=puzzle.expected_answers,
         feeds_nothing=puzzle.feeds_nothing,
         eligible=eligible,
+        in_plain_group=in_plain_group,
     )
 
 

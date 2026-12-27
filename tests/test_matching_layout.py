@@ -10,7 +10,8 @@ def test_hunt_layout_formulas_equal_todays_constants():
     assert HUNT_LAYOUT.needed_formula() == G.MATCHING_NEEDED_FORMULA
     assert HUNT_LAYOUT.unassigned_formula() == G.MATCHING_UNASSIGNED_FORMULA
     assert HUNT_LAYOUT.warning_formula() == G.MATCHING_WARNING_FORMULA
-    assert HUNT_LAYOUT.grey_rule_formula() == '=$E8<>""'
+    # A meta's own unassigned answer greys only while the tick box leaves it out.
+    assert HUNT_LAYOUT.grey_rule_formula() == '=AND($E8<>"",OR($E8<>"Meta answer",$E$3<>TRUE))'
     assert HUNT_LAYOUT.header_rows() == [
         ["Answers still needed:", G.MATCHING_NEEDED_FORMULA, "Unassigned:",
          G.MATCHING_UNASSIGNED_FORMULA, "", G.MATCHING_WARNING_FORMULA],
@@ -24,6 +25,16 @@ def test_hunt_layout_matches_the_cogs_constants():
     assert HUNT_LAYOUT.lower_row == G.MATCHING_FEEDERS_ROW
     assert HUNT_LAYOUT.tip == G.MATCHING_FILTER_TIP
     assert HUNT_LAYOUT.pin_first is True
+
+
+def test_grey_rule_row_knows_both_versions_and_nobody_elses():
+    row = HUNT_LAYOUT.grey_rule_row
+    assert row('=$E8<>""') == 8
+    assert row('=$E21<>""') == 21                       # rows were added above it
+    assert row(HUNT_LAYOUT.grey_rule_formula(21)) == 21
+    assert row('=$D8<>""') is None                      # another column: a solver's rule
+    assert row('=$E8="FIRE"') is None
+    assert row('') is None
 
 
 def test_given_layout_formulas():

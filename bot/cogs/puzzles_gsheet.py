@@ -18,7 +18,7 @@ from bot.utils import config
 from bot.store import PuzzleData
 from bot.cogs.sheet_layout import COMPACT_EXTRA_GEOMETRY, COMPACT_GEOMETRY, HeaderGeometry
 from bot.core.constants import HEADER_COMPACT, HEADER_FULL
-from bot.core.matching import HUNT_LAYOUT, MatchingLayout
+from bot.core.matching import HUNT_LAYOUT, META_BOX_CELL, META_BOX_LABEL, MatchingLayout
 from bot.core.sheet_location import (Link, has_own_file, in_group_file, in_own_file,
                                      new_sheets_get_own_file, spreadsheet_for)
 from bot.core.sheet_tables import (
@@ -2196,9 +2196,13 @@ class GoogleSheets(commands.Cog):
     # (Metas G = Need, Feeders B = Puzzle, E = Assigned to), like the bot's
     # writes. Ranges start at row 3 so no formula reads its own row.
     MATCHING_NEEDED_FORMULA = '=SUMIFS(G3:G,A3:A,"m:*",G3:G,">0")'
-    MATCHING_UNASSIGNED_FORMULA = '=COUNTIFS(A3:A,"a:*",E3:E,"")+COUNTIFS(A3:A,"p:*",E3:E,"")'
+    # E3 is the "Count meta answers" tick box (matching.META_BOX_CELL).
+    MATCHING_UNASSIGNED_FORMULA = (
+        '=COUNTIFS(A3:A,"a:*",E3:E,"")+COUNTIFS(A3:A,"p:*",E3:E,"")'
+        '+IF(E3=TRUE,COUNTIFS(A3:A,"a:*",E3:E,"Meta answer")'
+        '+COUNTIFS(A3:A,"p:*",E3:E,"Meta answer"),0)')
     MATCHING_WARNING_FORMULA = (
-        '=IFERROR(LET(h,E1-SUM(MAP(A3:A,B3:B,E3:E,LAMBDA(k,p,a,'
+        '=IFERROR(LET(h,(COUNTIFS(A3:A,"a:*",E3:E,"")+COUNTIFS(A3:A,"p:*",E3:E,""))-SUM(MAP(A3:A,B3:B,E3:E,LAMBDA(k,p,a,'
         'IF(REGEXMATCH(k&"","^[ap]:"),SUBTOTAL(103,p)*(a=""),0)))),'
         'IF(h>0,"\u26a0 "&h&" unassigned hidden by a filter - reapply it","")),"")')
 
@@ -2265,26 +2269,81 @@ class GoogleSheets(commands.Cog):
                 },
             }}},
         ]
+        if layout.meta_box:
+            requests.append(self._meta_box_request(page_id, True))
         result = await self.batch_update({"requests": requests}, spreadsheet_id)
         table_ids = [r["addTable"]["table"]["tableId"]
                      for r in result["replies"] if "addTable" in r]
-        await self.write_matching_header_rows(page_id, spreadsheet_id, layout=layout)
+        await self._type_matching_rows(page_id, spreadsheet_id, layout)
         return table_ids[0], table_ids[1]
 
     async def write_matching_header_rows(self, page_id, spreadsheet_id: str | None = None, *,
                                          layout: MatchingLayout = HUNT_LAYOUT):
-        """(Re)write a matching tab's rows 1-2 (`layout.header_rows()`): the counts,
-        the hidden-row warning and the tip. Typed (USER_ENTERED) so the formulas are
-        parsed as formulas; a batchUpdate formulaValue showed #ERROR! live. Run at
-        creation and by !rebuild_matching, which repairs a row 1 that was broken or
-        edited. The default layout is the hunt's Meta Matching tab."""
+        """Rewrite an existing matching tab's top rows: rows 1-2, and for a layout
+        with the "Count meta answers" box that box and the grey rule that reads it
+        (a tab made before 2026-12-27 has neither). Run by !rebuild_matching, which
+        repairs a row 1 that was broken or edited. The default layout is the hunt's
+        Meta Matching tab."""
         spreadsheet_id = spreadsheet_id or self.get_spreadsheet_id()
+        tab_name = await self._type_matching_rows(page_id, spreadsheet_id, layout)
+        if tab_name is not None and layout.meta_box:
+            await self._refresh_meta_box(page_id, tab_name, spreadsheet_id, layout)
+
+    @staticmethod
+    def _meta_box_request(page_id, ticked: bool) -> dict:
+        """D3:E3, the label and the "Count meta answers" tick box."""
+        return {"updateCells": {
+            "rows": [{"values": [
+                {"userEnteredValue": {"stringValue": META_BOX_LABEL}},
+                {"userEnteredValue": {"boolValue": ticked},
+                 "dataValidation": {"condition": {"type": "BOOLEAN"}}},
+            ]}],
+            "fields": "userEnteredValue,dataValidation",
+            "start": {"sheetId": page_id, "rowIndex": 2, "columnIndex": 3},
+        }}
+
+    async def _refresh_meta_box(self, page_id, tab_name, spreadsheet_id,
+                                layout: MatchingLayout):
+        """Write the box, ticked unless it is there and unticked, and bring the
+        bot's own grey rule up to date in place. That rule is known by its formula,
+        and its row is kept: rows added above have moved it. No such rule (somebody
+        deleted it) stays none."""
+        quoted = tab_name.replace("'", "''")
+        got = await execute_with_retry(
+            get_sheet().get(
+                spreadsheetId=spreadsheet_id, ranges=[f"'{quoted}'!{META_BOX_CELL}"],
+                fields="sheets(conditionalFormats,data(rowData(values(effectiveValue))))"),
+            on_retry=self._notify_retry)
+        sheet = (got.get("sheets") or [{}])[0]
+        cells = [v for d in sheet.get("data") or [] for r in d.get("rowData") or []
+                 for v in r.get("values") or []]
+        ticked = not (cells and cells[0].get("effectiveValue", {}).get("boolValue") is False)
+        requests = [self._meta_box_request(page_id, ticked)]
+        for i, rule in enumerate(sheet.get("conditionalFormats") or []):
+            condition = rule.get("booleanRule", {}).get("condition", {})
+            values = condition.get("values") or [{}]
+            formula = values[0].get("userEnteredValue", "")
+            row = layout.grey_rule_row(formula)
+            if row is None or formula == layout.grey_rule_formula(row):
+                continue
+            rule = {**rule, "booleanRule": {**rule["booleanRule"], "condition": {
+                **condition, "values": [{"userEnteredValue": layout.grey_rule_formula(row)}]}}}
+            requests.append({"updateConditionalFormatRule": {
+                "sheetId": page_id, "index": i, "rule": rule}})
+        await self.batch_update({"requests": requests}, spreadsheet_id)
+
+    async def _type_matching_rows(self, page_id, spreadsheet_id, layout: MatchingLayout):
+        """Write rows 1-2 (`layout.header_rows()`): the counts, the hidden-row warning
+        and the tip. Typed (USER_ENTERED) so the formulas are parsed as formulas; a
+        batchUpdate formulaValue showed #ERROR! live. Returns the tab's name, None
+        when the tab is gone."""
         tab_name = await self.get_page_name_by_id(page_id, spreadsheet_id)
         if tab_name is None:
-            return
+            return None
         await self._values_update_user_entered(
             spreadsheet_id, f"'{tab_name.replace(chr(39), chr(39) * 2)}'!B1:G2",
             layout.header_rows())
+        return tab_name
 
     # --- Task 6: contribution Table create --------------------------------
 

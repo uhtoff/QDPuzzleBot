@@ -62,7 +62,8 @@ def test_header_rows_written_before_tables():
     first_table = kinds.index("addTable")
     headers = {}
     for i, r in enumerate(reqs):
-        if "updateCells" in r and r["updateCells"]["start"]["rowIndex"] != 0:
+        # Row 3 (index 2) is the tick box, outside both Tables, so its place does not matter.
+        if "updateCells" in r and r["updateCells"]["start"]["rowIndex"] not in (0, 2):
             assert i < first_table
             st = r["updateCells"]["start"]
             headers[st["rowIndex"]] = [v["userEnteredValue"]["stringValue"]
@@ -87,9 +88,11 @@ def test_rows_1_and_2_typed_after_the_tables_exist():
     assert a1 == "'Meta Matching'!B1:G2"
     assert values[0] == [
         "Answers still needed:", '=SUMIFS(G3:G,A3:A,"m:*",G3:G,">0")',
-        "Unassigned:", '=COUNTIFS(A3:A,"a:*",E3:E,"")+COUNTIFS(A3:A,"p:*",E3:E,"")',
+        "Unassigned:", '=COUNTIFS(A3:A,"a:*",E3:E,"")+COUNTIFS(A3:A,"p:*",E3:E,"")'
+        '+IF(E3=TRUE,COUNTIFS(A3:A,"a:*",E3:E,"Meta answer")+COUNTIFS(A3:A,"p:*",E3:E,"Meta answer"),0)',
         "",
-        '=IFERROR(LET(h,E1-SUM(MAP(A3:A,B3:B,E3:E,LAMBDA(k,p,a,'
+        '=IFERROR(LET(h,(COUNTIFS(A3:A,"a:*",E3:E,"")+COUNTIFS(A3:A,"p:*",E3:E,""))-SUM('
+        'MAP(A3:A,B3:B,E3:E,LAMBDA(k,p,a,'
         'IF(REGEXMATCH(k&"","^[ap]:"),SUBTOTAL(103,p)*(a=""),0)))),'
         'IF(h>0,"⚠ "&h&" unassigned hidden by a filter - reapply it","")),"")']
     assert values[1][0].endswith("Add your own columns after Notes, never between the bot's columns.")
@@ -101,7 +104,8 @@ def test_conditional_rule_tab_pin_and_hidden_key_column():
     _, reqs = _run()
     rule = _of(reqs, "addConditionalFormatRule")[0]["rule"]
     assert rule["booleanRule"]["condition"] == {
-        "type": "CUSTOM_FORMULA", "values": [{"userEnteredValue": '=$E8<>""'}]}
+        "type": "CUSTOM_FORMULA", "values": [{"userEnteredValue": 
+            '=AND($E8<>"",OR($E8<>"Meta answer",$E$3<>TRUE))'}]}
     rng = rule["ranges"][0]
     # The whole table's width, as before: seven columns now, still keyed on E.
     assert (rng["startRowIndex"], rng["startColumnIndex"], rng["endColumnIndex"]) == (7, 0, 7)

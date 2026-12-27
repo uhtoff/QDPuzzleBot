@@ -161,6 +161,14 @@ def test_is_unassigned_puzzle():
     assert pl.is_unassigned_puzzle(pz([ans()], is_target=True), []) is True
     assert pl.is_unassigned_puzzle(pz([ans([1])], edges={1: {"feeds"}}, is_target=True), [1]) is False
     assert pl.is_unassigned_puzzle(pz([ans()], mini_of=5), []) is False
+    # In a plain group nothing is unassigned (user, 2026-12-27).
+    assert pl.is_unassigned_puzzle(pz([ans([1]), ans()]), [1], in_plain_group=True) is False
+    assert pl.is_unassigned_puzzle(pz([]), [], in_plain_group=True) is False
+
+
+def test_plain_group_ids_are_the_groups_without_a_target():
+    assert pl.plain_group_ids([(1, {"feeds"}, 90), (2, {"none"}, 0), (3, {"feeds"}, 0),
+                               (4, {"none"}, 91)]) == [2, 3]
 
 
 # --- place_on_join: which answers join a group the puzzle is tagged into ---------

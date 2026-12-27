@@ -6,6 +6,7 @@ No I/O, no store singletons: callers pass in group/puzzle objects and a
 TypeScript for the panel's instant counts; both are checked against the same
 worked examples (see the stage 4 design, "The counting rule").
 """
+import re
 from dataclasses import dataclass
 from typing import Literal, Mapping, Sequence
 
@@ -165,6 +166,13 @@ def given_count(group: TagGroupData | None, given_answers: Sequence[AnswerData])
     return MetaCount(group.id, assigned, 0, expected, group.expected_feeding_answers_confirmed, need)
 
 
+# "Assigned to" for a target puzzle's answer (or unsolved row) that is assigned
+# nowhere, so that filtering for "Is empty" leaves ordinary puzzles only.
+META_ANSWER = "Meta answer"
+META_BOX_LABEL = "Count meta answers:"
+META_BOX_CELL = "E3"
+
+
 @dataclass(frozen=True)
 class MatchingLayout:
     """One matching tab's shape: two stacked Tables under two header rows. Rows 1-2
@@ -182,6 +190,9 @@ class MatchingLayout:
     labels: tuple[str, str]   # ("Answers still needed:", "Unassigned:")
     tip: str
     pin_first: bool           # move the tab to index 0
+    # The "Count meta answers" tick box on row 3 (label D3, box E3), and with it
+    # the META_ANSWER text in "Assigned to" (user, 2026-12-27). Hunt tab only.
+    meta_box: bool = False
 
     @property
     def lower_key_pattern(self) -> str:
@@ -194,19 +205,40 @@ class MatchingLayout:
         c = self.need_col
         return f'=SUMIFS({c}3:{c},A3:A,"m:*",{c}3:{c},">0")'
 
-    def unassigned_formula(self) -> str:
+    def _count(self, text: str) -> str:
+        """The lower Table's rows whose "Assigned to" is *text*."""
         c = self.assigned_col
-        return "=" + "+".join(f'COUNTIFS(A3:A,"{p}:*",{c}3:{c},"")'
-                              for p in self.lower_key_prefixes)
+        return "+".join(f'COUNTIFS(A3:A,"{p}:*",{c}3:{c},"{text}")'
+                        for p in self.lower_key_prefixes)
+
+    def unassigned_formula(self) -> str:
+        if not self.meta_box:
+            return "=" + self._count("")
+        return f'={self._count("")}+IF({META_BOX_CELL}=TRUE,{self._count(META_ANSWER)},0)'
 
     def warning_formula(self) -> str:
+        """Blank rows a filter hides. With the meta box, E1 can include metas, and
+        hiding those is the point of the text, so only blank rows are compared."""
         n, a = self.name_col, self.assigned_col
-        return (f'=IFERROR(LET(h,E1-SUM(MAP(A3:A,{n}3:{n},{a}3:{a},LAMBDA(k,p,a,'
+        total = f'({self._count("")})' if self.meta_box else "E1"
+        return (f'=IFERROR(LET(h,{total}-SUM(MAP(A3:A,{n}3:{n},{a}3:{a},LAMBDA(k,p,a,'
                 f'IF(REGEXMATCH(k&"","{self.lower_key_pattern}"),SUBTOTAL(103,p)*(a=""),0)))),'
                 'IF(h>0,"\u26a0 "&h&" unassigned hidden by a filter - reapply it","")),"")')
 
-    def grey_rule_formula(self) -> str:
-        return f'=${self.assigned_col}{self.lower_row + 2}<>""'
+    def grey_rule_formula(self, row: int | None = None) -> str:
+        """The rule that greys an assigned lower-Table row. *row*: the Table's first
+        data row (1-based) when rows added above have moved it."""
+        cell = f"${self.assigned_col}{row or self.lower_row + 2}"
+        if not self.meta_box:
+            return f'={cell}<>""'
+        return f'=AND({cell}<>"",OR({cell}<>"{META_ANSWER}",$E$3<>TRUE))'
+
+    def grey_rule_row(self, formula: str) -> int | None:
+        """The row a bot-made grey rule reads, whichever version of the bot wrote
+        it; None for anyone else's rule."""
+        cell = rf'\${self.assigned_col}(\d+)<>""'
+        found = re.fullmatch(rf'={cell}|=AND\({cell},OR\(.*\)\)', formula)
+        return int(found.group(1) or found.group(2)) if found else None
 
     def header_rows(self) -> list[list[str]]:
         return [[self.labels[0], self.needed_formula(), self.labels[1],
@@ -225,7 +257,7 @@ HUNT_LAYOUT = MatchingLayout(
     lower_header=("key", "Puzzle", "Answer", "Length", "Assigned to", "Target of", "Notes"),
     upper_row=3, lower_row=6, need_col="G", name_col="B", assigned_col="E",
     lower_key_prefixes=("a", "p"), labels=("Answers still needed:", "Unassigned:"),
-    tip=_HUNT_TIP, pin_first=True)
+    tip=_HUNT_TIP, pin_first=True, meta_box=True)
 
 GIVEN_LAYOUT = MatchingLayout(
     upper_header=("key", "Mini", "Answer", "Assigned", "Expected", "Need", "Notes"),
@@ -338,8 +370,25 @@ def metas_rows(groups, puzzles, link_for) -> list[list]:
     return rows
 
 
+def _plain_groups(puzzle: PuzzleData, target_of: Mapping[int, int]) -> list[int]:
+    return pl.plain_group_ids(
+        (g, puzzle.edges_for(g), target_of[g]) for g in puzzle.tags if g in target_of)
+
+
 def assigned_to_text(puzzle, answer, name_of: Mapping[int, str], target_of) -> str:
-    """The "Assigned to" cell; blank means unassigned (see the stage 4 design)."""
+    """The "Assigned to" cell; blank means unassigned (see the stage 4 design). What
+    feeds no meta names the plain groups it is in, else, for a target puzzle, reads
+    META_ANSWER (user, 2026-12-27)."""
+    text = _fed_text(puzzle, answer, name_of, target_of)
+    if text:
+        return text
+    plain = _plain_groups(puzzle, target_of)
+    if plain:
+        return ", ".join(name_of.get(g, "") for g in plain)
+    return META_ANSWER if puzzle.is_target else ""
+
+
+def _fed_text(puzzle, answer, name_of: Mapping[int, str], target_of) -> str:
     eligible = _eligible(puzzle, target_of)
     if answer is not None:
         placed = pl.effective_placements(answer, eligible)
