@@ -10,7 +10,7 @@ from collections.abc import Awaitable, Callable
 
 import discord
 
-from bot.core import usage
+from bot.core import category_order, usage
 from bot.core.discord_channels import MAX_CATEGORY_CHANNELS
 from bot.store import GuildSettingsDb, HuntJsonDb, PuzzleJsonDb
 
@@ -114,7 +114,10 @@ async def _ensure_voice_category_locked(guild, hunt) -> discord.CategoryChannel:
         if _has_room(found):
             return found
         n += 1
-    return await hunt_category.clone(name=voice_category_name(hunt.name, n))
+    made = await hunt_category.clone(name=voice_category_name(hunt.name, n))
+    # Discord makes it at the bottom of the server, below any other hunt.
+    await category_order.place_new_voice(guild, hunt, made)
+    return made
 
 
 async def create_puzzle_voice(guild, hunt, puzzle) -> tuple[discord.VoiceChannel, bool]:

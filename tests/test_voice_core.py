@@ -121,6 +121,10 @@ async def test_voice_category_is_cloned_from_the_hunt_category():
     guild = _guild([main], categories=[main])
     cat = await voice.ensure_voice_category(guild, _hunt())
     assert cat is clone
+    from bot.core import category_order
+    category_order.place_new_voice.assert_awaited_once()
+    assert category_order.place_new_voice.await_args.args[0] is guild
+    assert category_order.place_new_voice.await_args.args[2] is clone
     assert main.clone.await_args.kwargs["name"] == "Big Hunt Voice"
     guild.create_category.assert_not_awaited()
 

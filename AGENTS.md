@@ -474,6 +474,10 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   of the server, so hunts sharing a server stay in blocks and voice stays last. The main category and a
   targetless group never count as finished. Anything new that changes a target or whether it is solved calls
   `category_order.schedule(guild, hunt)`.
+  **Each hunt on a shared server is one block, its voice categories last** (user, 2026-12-27): a new hunt goes below
+  every hunt there and above hand-made categories under those (`place_new_hunt`), a new voice category at the end of
+  its own hunt (`place_new_voice`), and `!reconcile` brings home one that another hunt has come between
+  (`settle_voice`). Archived hunts still in the server count as blocks.
 - **A promoted tab stays in the file it is in** (user, 2026-12-25): making a puzzle a target never moves its
   sheet. In a group's file the new group joins that file; a tab of the hunt's spreadsheet stays there and its
   group has no file (a file of its own is an OFFER: `sheet_ops.group_own_file`, after an extract).

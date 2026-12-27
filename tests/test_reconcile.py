@@ -36,6 +36,7 @@ def category_settle(monkeypatch):
     tests/test_category_order.py; here it finds nothing to move."""
     settle = AsyncMock(return_value=False)
     monkeypatch.setattr("bot.core.category_order.settle", settle)
+    monkeypatch.setattr("bot.core.category_order.settle_voice", AsyncMock(return_value=False))
     return settle
 
 
@@ -2214,6 +2215,17 @@ def test_the_sheets_half_leaves_the_category_order_alone(category_settle):
     report, _, _ = _run_split("sheets", apply=True)
     assert "category_order" not in _kinds(report)
     category_settle.assert_not_awaited()
+
+
+@pytest.mark.parametrize("part,apply,looks", [("discord", False, 1), ("discord", True, 1), ("sheets", True, 0)])
+def test_the_discord_half_reports_and_brings_back_a_strayed_voice_category(monkeypatch, part, apply, looks):
+    voice = AsyncMock(return_value=True)
+    monkeypatch.setattr("bot.core.category_order.settle_voice", voice)
+    report = _run_engine(part, apply=apply)[0]
+    assert [a.kind for a in report.actions].count("voice_category_order") == looks
+    assert voice.await_count == looks
+    if looks:
+        assert voice.await_args.kwargs == {"apply": apply}
 
 
 def test_a_refused_category_order_is_reported_and_the_run_goes_on(category_settle):

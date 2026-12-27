@@ -1,7 +1,8 @@
 # Hand test: finished categories go last
 
-**Status: NOT RUN.** Written from the code; the setup has not been tried. Real Discord ordering is what the automated
-tests imitate. Allow five seconds after each solve. "Order" means the hunt's categories from top to bottom.
+**Status: FC1 to FC11 passed on test, 2026-12-27 (user).** Found while running FC11: HT Tabs was made between HT Order's
+groups and its voice category. Fixed the same day; **FC12 to FC17 re-check it and are NOT RUN.** They need the fix on
+test. "Order" means the categories from top to bottom. Allow five seconds after each step.
 
 - [ ] **FC1** {do} Make the hunt.
   ```discord In your test server's bot channel
@@ -46,4 +47,28 @@ tests imitate. Allow five seconds after each solve. "Order" means the hunt's cat
 - [ ] **FC11** Solve Plum. It stays above everything belonging to HT Tabs.
   ```discord In Plum's channel
   !solve PLUM
+  ```
+- [ ] **FC12** Run the report. It has `voice_category_order: 1` and nothing moves.
+  ```discord In HT Order's main channel
+  !reconcile
+  ```
+- [ ] **FC13** Apply it. "HT Order Voice" moves to just below Plum, above HT Tabs.
+  ```discord In HT Order's main channel
+  !reconcile apply
+  ```
+- [ ] **FC14** Make a third hunt. It is below HT Tabs and everything else belonging to a hunt. Any category you made by hand under the hunts is still at the bottom.
+  ```discord In the bot channel
+  !hunt HT Third:https://example.com
+  ```
+- [ ] **FC15** {do} Make a puzzle in HT Tabs.
+  ```discord In HT Tabs's main channel
+  !p Voice Check
+  ```
+- [ ] **FC16** Give it a voice channel. "HT Tabs Voice" appears at the end of HT Tabs's categories, above HT Third.
+  ```discord In Voice Check's channel
+  !voice
+  ```
+- [ ] **FC17** Run the report once more. There is no `voice_category_order` in it.
+  ```discord In HT Tabs's main channel
+  !reconcile
   ```

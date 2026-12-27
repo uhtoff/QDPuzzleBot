@@ -1,7 +1,8 @@
 # Hand test: the second batch of 27 December 2026
 
 **Status: NOT RUN.** Written from the code; the setup has not been tried, so a step that misbehaves may be a mistake
-in the script. On **test** (puzzbot.com) only, never live. Staging `a7ebe8eb`, no migration.
+in the script. On **test** (puzzbot.com) only, never live. Staging `a7ebe8eb`, no migration; FC12 to FC17 need the
+category placement fix that followed it.
 
 Run it from the tick-list page, <https://claude.ai/artifact/HWeG1z2XEGcifSWdmexB5Z>: run id `2026-12-27b`, built from
 these files in this order (the `hand-test` skill has the command).
@@ -54,4 +55,4 @@ test servers with the bot on them.
 
 ## CL: tidy up
 
-- [ ] **CL1** {do} Once every failure is written up, delete HT Order, HT Tabs, HA Gated, HA Second and HA Elsewhere from root's **Hunt admin**, and the roles HA Team and HA Other Team in Discord if they are still there.
+- [ ] **CL1** {do} Once every failure is written up, delete HT Order, HT Tabs, HT Third, HA Gated, HA Second and HA Elsewhere from root's **Hunt admin**, and the roles HA Team and HA Other Team in Discord if they are still there.

@@ -403,6 +403,15 @@ class MySQLHuntJsonDb(_MySQLBaseDb):
         )
         return [HuntData.import_dict(r) for r in rows]
 
+    def get_all_for_guild(self, guild_snowflake: int) -> List[HuntData]:
+        """Every hunt homed on *guild_snowflake*, archived or not."""
+        rows = self._fetch_all(
+            "SELECT hunts.* FROM `hunts` JOIN `guilds` ON hunts.guild_id = guilds.id "
+            "WHERE guilds.guild_id = %s ORDER BY hunts.id ASC",
+            (int(guild_snowflake),),
+        )
+        return [HuntData.import_dict(r) for r in rows]
+
     def get_all_active_with_guild(self) -> list[tuple[HuntData, int]]:
         """[(hunt, guild_snowflake)] for every non-archived hunt across all guilds."""
         rows = self._fetch_all(

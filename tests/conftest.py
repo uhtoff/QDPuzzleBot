@@ -63,6 +63,9 @@ def _no_background_category_order(monkeypatch):
     from bot.core import category_order
 
     monkeypatch.setattr(category_order, "schedule", MagicMock(name="schedule"))
+    # These read every hunt on the server from the database.
+    for name in ("place_new_hunt", "place_new_voice"):
+        monkeypatch.setattr(category_order, name, AsyncMock(name=name))
 
 
 @pytest.fixture(autouse=True)

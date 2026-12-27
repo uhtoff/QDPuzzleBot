@@ -42,3 +42,16 @@ category.
 1. **Permute the hunt's own places (chosen).**
 2. Move to the bottom of the server: mixes hunts that share one; the user ruled it out.
 3. `category.edit(position=...)` per category: renumbers from a stale cache; the cause of two past faults.
+
+## Added after the hand test (user, 2026-12-27)
+
+FC11 showed Hunt B made between Hunt A's groups and A's voice category: `create_hunt` used a fixed place, "number of
+categories minus 2", and a voice category was always made at the bottom of the server. The blocks above were assumed,
+not kept. Now:
+
+- A new hunt goes below the last category of any hunt on the server, voice included; hand-made categories under
+  those stay at the bottom. The first hunt on a server stays where it was made.
+- A new voice category goes at the end of its own hunt's block.
+- `!reconcile` reports `voice_category_order` when another hunt's category sits between a hunt and its voice
+  category, and with apply moves it back. With only hand-made categories between, it is left alone.
+- Not covered: a hunt whose GROUPS were already split by another hunt before this. Nothing moves those back.

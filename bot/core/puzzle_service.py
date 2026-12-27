@@ -1427,6 +1427,9 @@ class PuzzleService:
             try:
                 if await category_order.settle(guild, hunt, apply=apply):
                     report.add("category_order", hunt.name, "finished categories go last")
+                if await category_order.settle_voice(guild, hunt, apply=apply):
+                    report.add("voice_category_order", hunt.name,
+                               "voice goes at the end of its own hunt")
             except Exception as error:  # noqa: BLE001
                 logger.exception("reconcile: could not order the categories")
                 report.add_failure("category order", error)
@@ -10533,12 +10536,13 @@ class PuzzleService:
         text_channel = await guild.create_text_channel(
             "general", category=category, reason="bot-hunt-general", position=0
         )
+        made = [category]
         if SOLVE_CATEGORY:
-            await guild.create_category(
+            made.append(await guild.create_category(
                 category_layout.solved_category_name(name),
                 position=max(len(guild.categories) - 2, 0),
                 overwrites=overwrites,
-            )
+            ))
         else:
             # One past "general", which was just created and so may not be in
             # the brand-new category's cache yet (positions are guild-wide).
@@ -10546,6 +10550,7 @@ class PuzzleService:
                 SOLVE_DIVIDER, category=category, reason="bot-round",
                 position=text_channel.position + 1,
             )
+        await category_order.place_new_hunt(guild, made)
 
         gsheet_cog = self._gsheet_cog(None)
         google_sheet_id = ""

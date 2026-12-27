@@ -10,6 +10,8 @@ from bot.core import category_order
 from tests.conftest import make_hunt, make_puzzle, make_round
 
 schedule = category_order.schedule      # before conftest's autouse stub replaces it
+place_new_hunt = category_order.place_new_hunt
+place_new_voice = category_order.place_new_voice
 
 A_MAIN, A_VOICE, B_MAIN, B_ONE = 1, 90, 200, 201
 MIDWAY, BIG_TOP, SIDESHOW, PLAIN, BIG_TOP_SOLVED = 11, 12, 13, 14, 15
@@ -185,6 +187,118 @@ async def test_several_triggers_cost_one_look_and_a_refusal_is_swallowed(monkeyp
     assert settle.await_count == 2
 
 
+# --- new hunts, and voice categories -------------------------------------------
+
+B_VOICE, NEW, BY_HAND = 290, 300, 400
+
+
+def _two_hunts(monkeypatch, *order):
+    """Hunt A (main, Midway, voice) and Hunt B (main, one group) on one server;
+    anything else in *order* belongs to no hunt."""
+    guild = Server(*order)
+    names = {A_VOICE: "Hunt A Voice", 91: "Hunt A Voice 2", B_VOICE: "Hunt B Voice"}
+    for c in guild.categories:
+        c.name, c.channels = names.get(c.id, c.name), []
+    a = make_hunt(id=10, name="Hunt A", category_id=A_MAIN)
+    b = make_hunt(id=20, name="Hunt B", category_id=B_MAIN)
+    group_a = make_round(id=1, target_puzzle_id=0, category_id=MIDWAY)
+    group_b = make_round(id=2, target_puzzle_id=0, category_id=B_ONE)
+    monkeypatch.setattr(category_order, "_read_hunts", lambda guild_id, live: [
+        (a, [group_a], {}, []), (b, [group_b], {}, [])])
+    monkeypatch.setattr(category_order, "_read_groups",
+                        lambda hunt_id: ([group_a if hunt_id == a.id else group_b], {}, []))
+    return guild, a, b
+
+
+def _cat(guild, cid):
+    return next(c for c in guild.categories if c.id == cid)
+
+
+@pytest.mark.asyncio
+async def test_a_new_hunt_goes_below_the_last_hunts_voice_and_above_hand_made_categories(monkeypatch):
+    """Discord put it one above the bottom, inside Hunt B's block."""
+    guild, _a, _b = _two_hunts(monkeypatch, A_MAIN, MIDWAY, A_VOICE, B_MAIN, B_ONE, NEW, B_VOICE, BY_HAND)
+    await place_new_hunt(guild, [_cat(guild, NEW)])
+    assert guild.order == [A_MAIN, MIDWAY, A_VOICE, B_MAIN, B_ONE, B_VOICE, NEW, BY_HAND]
+    assert guild.requests == 1
+
+
+@pytest.mark.asyncio
+async def test_a_new_hunt_never_splits_the_last_hunts_groups(monkeypatch):
+    guild, _a, _b = _two_hunts(monkeypatch, A_MAIN, MIDWAY, B_MAIN, NEW, NEW + 1, B_ONE)
+    await place_new_hunt(guild, [_cat(guild, NEW), _cat(guild, NEW + 1)])
+    assert guild.order == [A_MAIN, MIDWAY, B_MAIN, B_ONE, NEW, NEW + 1]
+
+
+@pytest.mark.asyncio
+async def test_the_first_hunt_on_a_server_stays_where_it_was_made(monkeypatch):
+    guild = Server(BY_HAND, NEW, BY_HAND + 1)
+    monkeypatch.setattr(category_order, "_read_hunts", lambda guild_id, live: [])
+    await place_new_hunt(guild, [_cat(guild, NEW)])
+    assert guild.order == [BY_HAND, NEW, BY_HAND + 1] and guild.requests == 0
+
+
+@pytest.mark.asyncio
+async def test_a_new_voice_category_goes_at_the_end_of_its_own_hunt(monkeypatch):
+    guild, a, _b = _two_hunts(monkeypatch, A_MAIN, MIDWAY, B_MAIN, B_ONE, A_VOICE)
+    await place_new_voice(guild, a, _cat(guild, A_VOICE))
+    assert guild.order == [A_MAIN, MIDWAY, A_VOICE, B_MAIN, B_ONE]
+    # A second one follows the first.
+    guild, a, _b = _two_hunts(monkeypatch, A_MAIN, MIDWAY, A_VOICE, B_MAIN, B_ONE, 91)
+    await place_new_voice(guild, a, _cat(guild, 91))
+    assert guild.order == [A_MAIN, MIDWAY, A_VOICE, 91, B_MAIN, B_ONE]
+
+
+@pytest.mark.asyncio
+async def test_placing_never_raises(monkeypatch):
+    """The hunt or the voice channel is made already; its place is a nicety."""
+    guild, a, _b = _two_hunts(monkeypatch, A_MAIN, MIDWAY, B_MAIN, NEW, A_VOICE, B_ONE)
+    guild._state.http.bulk_channel_update = AsyncMock(side_effect=RuntimeError("Discord said no"))
+    await place_new_hunt(guild, [_cat(guild, NEW)])
+    await place_new_voice(guild, a, _cat(guild, A_VOICE))
+    assert guild._state.http.bulk_channel_update.await_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("order", [
+    (A_MAIN, MIDWAY, B_MAIN, B_ONE, A_VOICE),       # below another hunt
+    (A_MAIN, MIDWAY, B_MAIN, A_VOICE, B_ONE),       # inside it
+])
+async def test_reconcile_brings_a_strayed_voice_category_home(monkeypatch, order):
+    guild, a, b = _two_hunts(monkeypatch, *order)
+    assert await category_order.settle_voice(guild, a, apply=False) is True
+    assert guild.requests == 0
+    assert await category_order.settle_voice(guild, b) is False
+    assert await category_order.settle_voice(guild, a) is True
+    assert guild.order == [A_MAIN, MIDWAY, A_VOICE, B_MAIN, B_ONE]
+    assert await category_order.settle_voice(guild, a) is False
+    assert guild.requests == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("order", [
+    (A_MAIN, MIDWAY, BY_HAND, A_VOICE, B_MAIN),     # only a hand-made category between
+    (A_VOICE, A_MAIN, MIDWAY, B_MAIN),              # put on top by hand, still beside its hunt
+])
+async def test_a_voice_category_beside_its_hunt_is_left_where_people_put_it(monkeypatch, order):
+    guild, a, _b = _two_hunts(monkeypatch, *order)
+    assert await category_order.settle_voice(guild, a) is False
+    guild, a, _b = _two_hunts(monkeypatch, A_MAIN, MIDWAY, B_MAIN, A_VOICE)
+    a.archived = True
+    assert await category_order.settle_voice(guild, a) is False
+
+
+def test_the_guild_read_covers_archived_hunts_and_skips_ones_with_no_category(monkeypatch):
+    import bot.store
+    kept = make_hunt(id=1, category_id=A_MAIN)
+    kept.archived = True
+    gone = make_hunt(id=2, category_id=555)
+    monkeypatch.setattr(bot.store, "HuntJsonDb",
+                        MagicMock(get_all_for_guild=MagicMock(return_value=[kept, gone])))
+    monkeypatch.setattr(category_order, "_read_groups", lambda hunt_id: ([], {}, []))
+    assert [row[0].id for row in category_order._read_hunts(7, {A_MAIN})] == [1]
+
+
 # --- what starts a look ------------------------------------------------------
 
 @pytest.mark.asyncio
@@ -215,7 +329,7 @@ async def test_a_group_gaining_or_losing_its_target_starts_a_look():
 
 # --- the database read, for real ---------------------------------------------
 
-def test_the_read_finds_the_hunts_groups_and_only_real_targets():
+def test_the_reads_find_the_right_groups_targets_and_hunts():
     """LIVE MySQL (puzzlebot_test). A puzzle with minis is the target of a hidden
     group only, and must not count as a target puzzle."""
     import time
@@ -232,6 +346,7 @@ def test_the_read_finds_the_hunts_groups_and_only_real_targets():
         return last
 
     hunt, base, ids = live_hunt_id(), 9_400_000_000_000 + int(time.time() * 1000) % 10**11, []
+    homes, made = [], []
     try:
         for n, kind in enumerate(("Metapuzzle", MINIMETA_GROUP_TYPE)):
             pid = execute("INSERT INTO puzzles (hunt_id, name, channel_id) VALUES (%s, %s, %s)",
@@ -247,7 +362,18 @@ def test_the_read_finds_the_hunts_groups_and_only_real_targets():
         assert [g.id for g in groups if g.target_puzzle_id in ids] == [visible]
         assert split[visible] == [base + 50]
         assert [p.id for p in targets if p.id in ids] == [ids[0]]
+
+        # The hunts of one server only, an archived one too.
+        from bot.store import HuntJsonDb
+        homes = [execute("INSERT INTO guilds (guild_id) VALUES (%s)", (base + 60 + n,)) for n in (0, 1)]
+        made = [execute("INSERT INTO hunts (name, guild_id, archived) VALUES (%s, %s, %s)", row)
+                for row in (("CatOrder open", homes[0], 0), ("CatOrder archived", homes[0], 1),
+                            ("CatOrder elsewhere", homes[1], 0))]
+        assert [h.id for h in HuntJsonDb.get_all_for_guild(base + 60)] == made[:2]
     finally:
+        for table, rows in (("hunts", made), ("guilds", homes)):
+            for row_id in rows:
+                execute(f"DELETE FROM {table} WHERE id = %s", (row_id,))
         marks = ", ".join(str(int(i)) for i in ids) or "0"
         execute(f"DELETE FROM tag_group WHERE target_puzzle_id IN ({marks})")
         execute(f"DELETE FROM puzzles WHERE id IN ({marks})")
