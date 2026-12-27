@@ -165,8 +165,8 @@ people are disconnected instead). An unsolve during that warning keeps the chann
 dashboard shows how many people are in each voice channel, and the puzzle drawer has the same
 create/join controls.
 
-A voice category copies the hunt category's permissions at the moment it is created, so set the
-hunt role overwrite on the hunt category before turning on voice. Automatic per-puzzle voice
+A voice category copies the hunt category's permissions at the moment it is created, so gate the
+hunt to its team role before turning on voice. Automatic per-puzzle voice
 channels stop when the server is within 25 channels of Discord's 500-channel limit (`!voice`
 still works). Archiving or deleting a hunt removes its voice channels and voice categories;
 deleting a puzzle or a group removes the deleted puzzles' voice channels at once.

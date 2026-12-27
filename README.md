@@ -311,9 +311,8 @@ as the right user (see [Redeploying with `deploy.sh`](#redeploying-with-deploysh
 
 > Standing up a **Discord server** for a hunt (as opposed to the bot instance below) is a
 > separate checklist — see [docs/new-server-playbook.md](docs/new-server-playbook.md). It
-> includes two manual steps nothing in the code performs: pinning the admin/organiser roles
-> with `!set_admin_roles`, and setting the team role's permission overwrite on the hunt's
-> initial category.
+> includes one manual step nothing in the code performs: pinning the admin/organiser roles
+> with `!set_admin_roles`.
 
 ## 2. Create the Discord application & bot
 
