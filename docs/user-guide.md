@@ -954,9 +954,10 @@ answer yet) beside a table of metas showing how many answers each has
   **Unassigned** until you place it (on a metameta, or on its own meta to make it feed
   itself) or mark it **Feeds nothing**, and an unsolved meta that feeds nothing yet is
   listed under *Unsolved puzzles* the same way. These rows carry a small **target** tag.
-  **Show** narrows the list to **Target puzzles** or **Other puzzles**, with whichever
-  chip is selected, and the **Unassigned** number at the top follows it: choose **Other
-  puzzles** to leave metas' answers out of the count for now.
+  **Show** starts on **Non-target puzzles**, which leaves them out; choose **Target
+  puzzles** to see only them, or **All puzzles** for both. The **Unassigned** number at the
+  top follows it. A list opened from a meta's **Assigned** count, or under **Feeds
+  nothing**, always shows every row.
 - **Which metas are listed.** Every meta that takes feeding answers, metametas included.
   The coloured bar at the left of each row is the same colour as its card on the board,
   and a metameta says so under its name. Capstones and runarounds are not listed: they
@@ -2000,8 +2001,9 @@ under **Feeds Nothing**.
 ### Matching, beside the board
 
 The **Matching** button above the board (it reads something like *Matching ▸ 3 unassigned
-· 5 needed*) slides the [Matching panel](#the-matching-view) out beside the columns, and
-remembers whether you left it open. While it is open, the Unassigned Feeders and Feeds
+· 5 needed*, counting what the panel's **Show** is set to) slides the
+[Matching panel](#the-matching-view) out beside the columns, and remembers whether you left
+it open. While it is open, the Unassigned Feeders and Feeds
 Nothing columns step aside, since the panel lists the same things. On a phone it is a
 **Matching | Board** switch at the top instead.
 

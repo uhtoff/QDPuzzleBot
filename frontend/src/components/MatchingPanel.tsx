@@ -9,7 +9,7 @@ import { PendingQueue, refetchFresh, watchFreshData } from "../lib/pendingQueue"
 import {
   allMatchRows, applyPending, buildRows, checkExpectedInput, expectEditAction, formatExpected, formatNeed, groupCount, huntTotals, inverseOps,
   isOnMeta, isOverfill, listedMetas, metaKind, opFor, overfillPrompt, panelPuzzles, reconcileSelection, removeOps, retagParams,
-  canAlsoFeed, canUnassign, inverseGroupOps, memberCount, plainGroups, selectionHint, tapResult,
+  canAlsoFeed, canUnassign, DEFAULT_SCOPE, inverseGroupOps, memberCount, plainGroups, scopeFor, selectionHint, tapResult,
   type MatchRow, type OpTarget, type PendingOp, type RowFilter, type RowScope, type Selection, type Tap,
 } from "../lib/matching";
 import type { BoardGroup, HuntDetail } from "../types";
@@ -104,16 +104,20 @@ function shorten(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
-/** Keyed on the hunt, so selection, filter and queue never carry across hunts. */
-export function MatchingPanel(props: { detail: HuntDetail; uid: string; layout: "desktop" | "phone" }) {
-  return <MatchingPanelInner key={props.uid} {...props} />;
-}
-
-function MatchingPanelInner({ detail, uid, layout }: {
+interface PanelProps {
   detail: HuntDetail;
   uid: string;
   layout: "desktop" | "phone";
-}) {
+  /** The Show control, when the parent counts by it too (the Matching button). */
+  show?: [RowScope, (s: RowScope) => void];
+}
+
+/** Keyed on the hunt, so selection, filter and queue never carry across hunts. */
+export function MatchingPanel(props: PanelProps) {
+  return <MatchingPanelInner key={props.uid} {...props} />;
+}
+
+function MatchingPanelInner({ detail, uid, layout, show }: PanelProps) {
   const phone = layout === "phone";
   const board = detail.board;
   const qc = useQueryClient();
@@ -130,7 +134,9 @@ function MatchingPanelInner({ detail, uid, layout }: {
   const [sel, setSel] = useState<Selection>(NONE);
   const [filter, setFilter] = useState<RowFilter>({ kind: "unassigned" });
   const [find, setFind] = useState("");
-  const [scope, setScope] = useState<RowScope>("all");
+  const ownShow = useState<RowScope>(DEFAULT_SCOPE);
+  const [scope, setScope] = show ?? ownShow;
+  const listScope = scopeFor(filter, scope);
   const [sort, setSort] = useState<{ col: SortCol; dir: "asc" | "desc" }>({ col: "puzzle", dir: "asc" });
   const [unsolvedOpen, setUnsolvedOpen] = useState(true);
   const [confirm, setConfirm] = useState<PendingConfirm | null>(null);
@@ -151,8 +157,8 @@ function MatchingPanelInner({ detail, uid, layout }: {
   const totals = useMemo(() => huntTotals(board, display, scope), [board, display, scope]);
   const allRows = useMemo(() => allMatchRows(display, board), [display, board]);
   const { answers, unsolved } = useMemo(
-    () => buildRows(display, { filter, find, sort, board, scope }),
-    [display, filter, find, sort, board, scope],
+    () => buildRows(display, { filter, find, sort, board, scope: listScope }),
+    [display, filter, find, sort, board, listScope],
   );
   const feedsNothingCount = allRows.filter((r) => r.state === "excluded").length;
 
@@ -438,13 +444,15 @@ function MatchingPanelInner({ detail, uid, layout }: {
         <TextInput size="xs" placeholder="Find a puzzle or answer" value={find} onChange={(e) => setFind(e.currentTarget.value)} />
         {filterChips}
         <Group gap="xs" wrap="nowrap">
-          <Text size="xs" c="dimmed">Show</Text>
+          {/* No room for the word on a phone: the third choice would be cut off. */}
+          {!phone && <Text size="xs" c="dimmed">Show</Text>}
           <SegmentedControl
             size="xs"
             aria-label="Which puzzles to show"
-            value={scope}
+            value={listScope}
+            disabled={listScope !== scope}
             onChange={(v) => setScope(v as RowScope)}
-            data={[{ value: "all", label: "All puzzles" }, { value: "targets", label: "Target puzzles" }, { value: "others", label: "Other puzzles" }]}
+            data={[{ value: "others", label: "Non-target puzzles" }, { value: "targets", label: "Target puzzles" }, { value: "all", label: "All puzzles" }]}
           />
         </Group>
       </Stack>
