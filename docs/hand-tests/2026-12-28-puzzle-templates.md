@@ -2,6 +2,7 @@
 
 **Status: NOT RUN.** Adding a ready-made sheet to a puzzle, on the test site. The copying was run against
 Google with a stand-in for Discord and the database (2026-12-28); these steps as written have not been run.
+Page: <https://claude.ai/artifact/HWeG1z2XEGcifSWdmexB5Z>, run `2026-12-28`.
 
 - [ ] **PT1** {do} Tell the test bot which workbook holds the templates: add this line under
   `"master_spreadsheet"` in the test site's `config.json`, with the workbook's id, then restart the bot.
