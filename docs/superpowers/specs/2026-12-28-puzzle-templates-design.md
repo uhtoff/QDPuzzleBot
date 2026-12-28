@@ -50,18 +50,24 @@ Not included: templates for hunt working sheets, choosing one when a puzzle is c
 
 - Unchanged after copying: Split Ends, Acrostic, Wordle, Word Bank, Hex Grid, Marching Band 7, 9,
   11, 13 and 15. About a second each; Hex Grid 2.4 to 3.5 s.
-- Broken by rule 3: Basic Crossword, 1-2-3 Crossword, Dropquote, Rows Garden.
+- Broken by rule 3 as the author made them: Basic Crossword, 1-2-3 Crossword, Dropquote, Rows Garden.
+  All four are rewritten below.
 - Rows Garden rewritten (below): same grid as the original in five cases, same highlighted answers,
   and the grid formula survives a copy to a blank spreadsheet. Tested on the example tab, not the blank one.
 - One edit, median of five, through the API: 1.83 s original, 1.02 s new grid, 0.50 s with the
   new highlighting too; about 0.47 s of that is the round trip. Browser lag was not measured.
 - Known difference: a multi-letter square such as `[SE]` stays "SE" in a reversed bloom (was "ES").
 
-First release: the ten that work plus Rows Garden. The other three follow as they are rewritten.
+- Basic Crossword, 1-2-3 Crossword and Dropquote rewritten: identical to the originals on random fills
+  (full, half blank, too short, too long, conflicting, brackets and `?`, missing numbers or groups,
+  empty; eight random Dropquotes) and on the author's 1-2-3 and Dropquote examples, and still right after a copy to
+  a blank spreadsheet. Per edit: 1-2-3 about 1.0 s before, 0.5 s after; the other two unchanged.
+
+First release: all fourteen templates.
 
 ## Approaches
 
-1. **Self-contained formulas (chosen).** Work in every spreadsheet, old or new. Three templates still need rewriting.
+1. **Self-contained formulas (chosen).** Work in every spreadsheet, old or new. Four templates needed rewriting; done.
 2. Add the functions to the master and re-enter each formula after the copy. Proven for Basic
    Crossword, but it fails in every spreadsheet made before the master changed.
 3. Read the author's workbook directly. No review step, so an edit or a sharing change could break a
@@ -85,4 +91,22 @@ Conditional formatting on `AD4:AD`:
 
 ```
 =AND(LEN(AD4)=6,COUNTIF($AG$4:$AG,"*"&AD4&"*")>0)
+```
+
+## Basic Crossword, in `B5`
+
+```
+=LET(grid,B21:P35,clean,LAMBDA(w,ARRAYFORMULA(REGEXREPLACE(REGEXREPLACE(UPPER(w),"[^A-Z\[\]\{\}?]+",""),"\{[^}]*\}",""))),letters,LAMBDA(w,ARRAYFORMULA(IFERROR(REGEXREPLACE(SPLIT(REGEXREPLACE(w,"(\[[^\]]*\]|.)","$1|"),"|"),"[\[\]?]",""),""))),size,LAMBDA(w,ARRAYFORMULA(LEN(REGEXREPLACE(w,"\[[^\]]*\]","x")))),clue,LAMBDA(nums,ARRAYFORMULA(IF(grid="",0,IFNA(MATCH(grid,nums,0),0)))),across,clean(U5:U),down,clean(AB5:AB),acrossletters,letters(across),downletters,letters(down),acrosssize,size(across),downsize,size(down),acrossclue,clue(T5:T),downclue,clue(AA5:AA),find,LAMBDA(self,clues,words,sizes,r,c,i,dr,dc,IF(OR(r<1,c<1),"",LET(m,INDEX(clues,r,c),n,IF(m=0,-1,INDEX(sizes,m)),IF(i<=n,INDEX(words,m,i),IF(i=n+1,"",self(self,clues,words,sizes,r+dr,c+dc,i+1,dr,dc)))))),MAKEARRAY(ROWS(grid),COLUMNS(grid),LAMBDA(r,c,TEXTJOIN("/",TRUE,UNIQUE({find(find,acrossclue,acrossletters,acrosssize,r,c,1,0,-1);find(find,downclue,downletters,downsize,r,c,1,-1,0)})))))
+```
+
+## 1-2-3 Crossword, in `B4`
+
+```
+=LET(grid,B16:L26,clean,LAMBDA(w,ARRAYFORMULA(REGEXREPLACE(REGEXREPLACE(UPPER(w),"[^A-Z\[\]\{\}?]+",""),"\{[^}]*\}",""))),letters,LAMBDA(w,ARRAYFORMULA(IFERROR(REGEXREPLACE(SPLIT(REGEXREPLACE(w,"(\[[^\]]*\]|.)","$1|"),"|"),"[\[\]?]",""),""))),size,LAMBDA(w,ARRAYFORMULA(LEN(REGEXREPLACE(w,"\[[^\]]*\]","x")))),clue,LAMBDA(nums,ARRAYFORMULA(IF(grid="",0,IFNA(MATCH(grid,nums,0),0)))),across,clean(Q4:Q),down,clean(X4:X),acrossletters,letters(across),downletters,letters(down),acrosssize,size(across),downsize,size(down),acrossclue,clue(P4:P),downclue,clue(W4:W),find,LAMBDA(self,clues,words,sizes,groups,r,c,i,dr,dc,IF(OR(r<1,c<1),"",LET(m,INDEX(clues,r,c),found,IF(m=0,NA(),IFERROR(LET(code,TO_TEXT(INDEX(groups,m)),d,VALUE(MID(code,i,1)),before,IF(i=1,0,SUM(ARRAYFORMULA(VALUE(MID(code,SEQUENCE(1,i-1),1))))),IF(OR(i>LEN(code),d<1,before+d>INDEX(sizes,m)+1),NA(),CONCATENATE(CHOOSECOLS({INDEX(words,m,0),""},SEQUENCE(1,d,before+1))))),NA())),IF(ISNA(found),self(self,clues,words,sizes,groups,r+dr,c+dc,i+1,dr,dc),found)))),MAKEARRAY(ROWS(grid),COLUMNS(grid),LAMBDA(r,c,TEXTJOIN("/",TRUE,UNIQUE({find(find,acrossclue,acrossletters,acrosssize,R4:R,r,c,1,0,-1);find(find,downclue,downletters,downsize,Y4:Y,r,c,1,-1,0)})))))
+```
+
+## Dropquote, in `P14`
+
+```
+=LET(bank,$B$4:$N$7,used,$B$8:$N$11,ticks,$B$14:$N$15,abc,ARRAYFORMULA(CHAR(SEQUENCE(26,1,65))),count,LAMBDA(t,ARRAYFORMULA(LEN(t)-LEN(SUBSTITUTE(t,abc,"")))),unused,LAMBDA(a,b,LET(n,ARRAYFORMULA(count(a)-count(b)),CONCATENATE(ARRAYFORMULA(REPT(abc,IF(n>0,n,0)))))),letters,LAMBDA(x,c,UPPER(CONCATENATE(INDEX(x,0,c)))),options,MAKEARRAY(1,COLUMNS(bank),LAMBDA(r,c,"["&LOWER(unused(letters(bank,c),letters(used,c)))&"]")),CONCATENATE(MAP(ticks,{options;options},LAMBDA(tick,o,IF(tick=TRUE,o,"")))))
 ```
