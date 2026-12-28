@@ -1,6 +1,7 @@
 {
   "discord_bot_token": "",
   "master_spreadsheet": "",
+  "template_spreadsheet": "",
   "puzzle_cell_name": "",
   "puzzle_cell_solution": "",
   "puzzle_cell_progress": "",

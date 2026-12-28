@@ -14,6 +14,7 @@ import functools
 import inspect
 import logging
 import re
+import time
 from typing import AbstractSet, Any, Callable, NamedTuple
 
 import discord
@@ -27,7 +28,7 @@ from bot.core.answers import (
 )
 from bot.core.given import GivenOnMini
 from bot.store.answer_data import AnswerData
-from bot.core import category_layout, category_order, drive_sharing, file_tabs, hunt_archive, media_gc, mod_invite, register_tabs, role_gate, sheet_location, sheet_moves, sheet_ops, voice
+from bot.core import category_layout, category_order, drive_sharing, file_tabs, hunt_archive, media_gc, mod_invite, register_tabs, role_gate, sheet_location, sheet_moves, sheet_ops, sheet_templates, voice
 from bot.core.placements import (
     answer_state, auto_place, effective_placements, eligible_targets, every_answer_has_a_meta,
     is_multi_answer, place, place_all, place_on_join, set_answer_feeds_nothing, set_puzzle_feeds_nothing, unplace, unplace_all,
@@ -560,6 +561,8 @@ class PuzzleService:
         # scheduled tasks (held so they are not garbage-collected mid-run).
         self._given_matching_refresh: dict = {}
         self._given_matching_tasks: set = set()
+        # The templates last read, and when to read them again (monotonic).
+        self._templates: tuple[float, list] = (0.0, [])
 
     async def safe_rename(self, channel, name, ctx=None):
         """Rename a Discord channel without waiting out its rename limit.
@@ -7907,6 +7910,69 @@ class PuzzleService:
         SheetsJsonDb.commit(sheet)
         await self._announce_sheet(puzzle.channel_id, sheet.puzzle_name,
                                    additional_sheet_location(hunt, sheet).url, added_by)
+        return sheet
+
+    async def list_templates(self) -> list:
+        """The puzzle templates on offer (sheet_templates.Template), [] when the
+        site has no template workbook. Remembered for CACHE_SECONDS."""
+        if not config.template_spreadsheet:
+            return []
+        until, templates = self._templates
+        if time.monotonic() < until:
+            return templates
+        gsheet_cog = self.bot.get_cog("GoogleSheets")
+        if gsheet_cog is None:
+            raise RuntimeError("gsheet_unavailable")
+        sheets = (await gsheet_cog.sheet_list(config.template_spreadsheet))["sheets"]
+        templates = sheet_templates.offered(sheets)
+        self._templates = (time.monotonic() + sheet_templates.CACHE_SECONDS, templates)
+        return templates
+
+    @pushes_board()
+    async def add_template(self, guild, hunt, puzzle, template_id, *, added_by=""):
+        """Copy a template into *puzzle*'s spreadsheet, right after its own tab, as
+        an extra sheet titled "Template (Puzzle)". It is a solver tab, recorded as
+        a registered one is (register_tabs.is_registered): the bot never writes
+        its cells, and it follows the puzzle's renames and moves.
+
+        The caller holds the puzzle's lock (sheet_ops.add_template). Announces it
+        and refreshes the pin. Raises RuntimeError(slug), refusals.TEMPLATE_REFUSALS."""
+        if puzzle.solved:
+            raise RuntimeError("solved_no_sheets")
+        gsheet_cog = self._gsheet_cog(hunt)
+        if gsheet_cog is None:
+            raise RuntimeError("gsheet_unavailable")
+        if not puzzle.google_page_id:
+            raise RuntimeError("puzzle_has_no_sheet")
+        templates = await self.list_templates()
+        if not templates and not config.template_spreadsheet:
+            raise RuntimeError("no_templates")
+        template = next((t for t in templates if t.page_id == str(template_id)), None)
+        if template is None:
+            raise RuntimeError("template_not_found")
+
+        home, page = gsheet_cog.spreadsheet_of(puzzle), int(template.page_id)
+        title = gsheet_cog._extra_tab_title(template.title, puzzle.name)
+        index = await gsheet_cog.get_puzzle_sheet_index(puzzle, home) + 1
+        new_page = await gsheet_cog.copy_tab(page, title, config.template_spreadsheet, home,
+                                             index=index)
+        sheet = AdditionalSheetData(
+            puzzle_id=puzzle.id, puzzle_name=template.title, solver_tab=True,
+            google_page_id=str(new_page), google_sheet_id=puzzle.google_sheet_id or "",
+            on_solved_sheet=bool(puzzle.on_solved_sheet))
+        try:
+            sheet.tab_title = await gsheet_cog.get_page_name_by_id(new_page, home) or title
+            SheetsJsonDb.commit(sheet)
+        except Exception:
+            await gsheet_cog._remove_copy(new_page, home, page)
+            raise
+        puzzle.additional_sheets.append(sheet)
+        await self._announce_sheet(puzzle.channel_id, sheet.puzzle_name,
+                                   additional_sheet_location(hunt, sheet).url, added_by)
+        try:
+            await self.notifier.refresh_info(guild, hunt, puzzle)
+        except Exception:
+            logger.exception("add_template: pin refresh failed for puzzle %s", puzzle.id)
         return sheet
 
     @pushes_board()

@@ -59,6 +59,7 @@ import { puzzleVoiceCount, voiceCreateNotices, type LiveVoice } from "../lib/voi
 import { TypedConfirmModal } from "./TypedConfirmModal";
 import { AddMiniForm } from "./MiniPuzzlePanel";
 import { minisRow } from "../lib/minisRow";
+import { TemplateMenu } from "./TemplateMenu";
 import { formatPriority, formatStatus, notifyError, priorityBadgeProps, showSheetWarning, statusBadgeProps } from "../util";
 import { trackInToast } from "../lib/progressToast";
 
@@ -547,6 +548,9 @@ export function PuzzleDrawer({ puzzle, parent = null, onOpenPuzzle, detail, voic
                   Add
                 </Button>
               </Group>
+            )}
+            {editable && !puzzle.solved && (
+              <TemplateMenu key={`template-${puzzle.id}`} puzzleId={puzzle.id} puzzleName={puzzle.name} uid={uid} />
             )}
           </Stack>
 

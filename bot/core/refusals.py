@@ -101,3 +101,14 @@ REGISTER_REFUSALS = {
                        "Try again shortly.",
     "gsheet_unavailable": "Google Sheets isn't available right now.",
 }
+
+# Why a puzzle template was not added (sheet_ops.add_template).
+TEMPLATE_REFUSALS = {
+    "solved_no_sheets": "You can't add sheets to a solved puzzle.",
+    "no_templates": "There are no templates set up on this site.",
+    "template_not_found": "That template isn't there any more. Try again and pick from the list.",
+    "puzzle_not_found": "That puzzle no longer exists.",
+    "puzzle_has_no_sheet": "This puzzle has no sheet of its own yet, so a template can't be put with it.",
+    "template_failed": "Google Sheets refused the copy, so nothing was added. Try again shortly.",
+    "gsheet_unavailable": "Google Sheets isn't available right now.",
+}

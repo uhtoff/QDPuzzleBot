@@ -325,6 +325,12 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   is always in its puzzle's spreadsheet, a hunt working sheet always in the hunt's main one**: a solve
   writes a puzzle's tab and its extras in one request, so a tab from elsewhere is copied there and the
   original deleted last. Tab ids repeat between spreadsheets: compare them per spreadsheet.
+- **Puzzle templates** (`!add_template`, the drawer's **Add a template**; spec 2026-12-28) are the visible
+  tabs of the workbook `config.template_spreadsheet` names: no table, hide a tab to stop offering it. Both
+  edges go through `sheet_ops.add_template`; the row looks like a registered tab's, so it behaves as one.
+  **A template may use no custom named function**: Google's `copyTo` turns the name into `#REF!`, even
+  where the destination has the same function. Run `ops/sheet-template/check_templates.py` after any change
+  to the workbook.
 - **Ask the puzzle's file, not the hunt's mode** (sheet engine stage 2, 2026-12-24). `hunt.sheet_mode` is
   only the default for where a NEW sheet goes; a hunt can hold tabs of its own spreadsheet and puzzles with
   files. How one puzzle's sheet behaves is asked through `bot/core/sheet_location.py`: `in_own_file(hunt,

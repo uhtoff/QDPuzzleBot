@@ -47,9 +47,9 @@ from bot.core.sheet_location import (DEFAULT_SHEET_MODE, SHEET_MODES, additional
 import bot.core.discord_channels as _channels
 from bot.core.hub_archive_run import archive_summary as _archive_summary, run_archive_to_hub
 from bot.core import matching
-from bot.core.refusals import (REGISTER_REFUSALS, MINI_REFUSALS, below_minis_message, fold_sheets_summary,
+from bot.core.refusals import (REGISTER_REFUSALS, TEMPLATE_REFUSALS, MINI_REFUSALS, below_minis_message, fold_sheets_summary,
                                 sheet_move_refusal)
-from bot.core import sheet_ops
+from bot.core import sheet_ops, sheet_templates
 from bot.core import category_layout, hunt_archive, media_gc, mod_invite, multi_team, role_panel, server_setup, team_invites
 
 logger = logging.getLogger(__name__)
@@ -371,6 +371,24 @@ def with_hunt_sheet_mutex():
                 return await func(self, ctx, *args, **kwargs)
         return wrapper
     return decorator
+
+
+async def _pick_button(ctx, lead, labels, by_name, cancelled, footnote="") -> "int | None":
+    """Offer *labels* as buttons; the index of the one clicked, or None when
+    cancelled or timed out. A message holds 25 buttons, so past twenty it says
+    how to name one instead (*by_name*)."""
+    shown = labels[:20]
+    view = ChoiceView(ctx.author.id, [
+        *((str(i), label[:80], discord.ButtonStyle.primary) for i, label in enumerate(shown)),
+        ("cancel", "Cancel", discord.ButtonStyle.secondary)], timeout=60.0)
+    more = f"\n…and {len(labels) - len(shown)} more: use {by_name}." if len(labels) > len(shown) else ""
+    view.message = await ctx.send(f"{lead}{more}{footnote}"[:1900], view=view,
+                                  allowed_mentions=discord.AllowedMentions.none())
+    await view.wait()
+    if view.value in (None, "cancel"):
+        await ctx.send(f":x: Cancelled. {cancelled}")
+        return None
+    return int(view.value)
 
 
 class Puzzles(commands.Cog):
@@ -2396,21 +2414,59 @@ class Puzzles(commands.Cog):
 
     async def _pick_tab(self, ctx, lead, tabs, footnote=""):
         """Offer *tabs* (register_tabs.FoundTab) as buttons; the one clicked, or
-        None when cancelled or timed out. A message holds 25 buttons."""
-        shown = tabs[:20]
-        view = ChoiceView(ctx.author.id, [
-            *((str(i), f"{t.title} · {t.place}"[:80], discord.ButtonStyle.primary)
-              for i, t in enumerate(shown)),
-            ("cancel", "Cancel", discord.ButtonStyle.secondary)], timeout=60.0)
-        more = (f"\n…and {len(tabs) - len(shown)} more: use `!register_sheet <tab name>`."
-                if len(tabs) > len(shown) else "")
-        view.message = await ctx.send(f"{lead}{more}{footnote}"[:1900], view=view,
-                                      allowed_mentions=discord.AllowedMentions.none())
-        await view.wait()
-        if view.value in (None, "cancel"):
-            await ctx.send(":x: Cancelled. Nothing was registered.")
-            return None
-        return shown[int(view.value)]
+        None when cancelled or timed out."""
+        at = await _pick_button(ctx, lead, [f"{t.title} · {t.place}" for t in tabs],
+                                "`!register_sheet <tab name>`", "Nothing was registered.", footnote)
+        return None if at is None else tabs[at]
+
+    # No mutex decorator: sheet_ops.add_template takes the puzzle's lock, and the
+    # menu below waits for a person.
+    @commands.command()
+    async def add_template(self, ctx, *, name: str = ""):
+        """*Add a ready-made sheet for a type of puzzle, such as a crossword.*
+
+        Usage: `!add_template` · `!add_template <template name>`
+        Example: `!add_template acrostic`
+        Run in the channel of a puzzle that isn't solved. The template is copied
+        beside the puzzle's own tab as "Acrostic (Puzzle)" and listed with its
+        sheets. Part of a name is enough. With no name, or one that fits several,
+        it offers them as buttons.
+        Dashboard: **Add a template** in the puzzle's drawer, under Sheets."""
+        puzzle = self.get_puzzle(ctx)
+        hunt = self.get_hunt(ctx)
+        if puzzle is None or hunt is None:
+            return await ctx.send(":x: Run this in a puzzle's channel.")
+        if puzzle.solved:
+            return await ctx.send(f":x: {TEMPLATE_REFUSALS['solved_no_sheets']}")
+        try:
+            templates = await self.service.list_templates()
+            if not templates:
+                raise RuntimeError("no_templates")
+            wanted = name.strip().strip('"').strip()
+            matches = sheet_templates.matching(templates, wanted)
+            if len(matches) == 1:
+                template = matches[0]
+            else:
+                if matches:
+                    lead = f"More than one template fits **{wanted}**. Which one?"
+                elif wanted:
+                    lead = f"No template is called **{wanted}**. Is it one of these?"
+                else:
+                    lead = f"Which template should **{puzzle.name}** have?"
+                offered = matches or templates
+                at = await _pick_button(ctx, lead, [t.title for t in offered],
+                                        "`!add_template <template name>`", "Nothing was added.")
+                if at is None:
+                    return None
+                template = offered[at]
+            async with ctx.typing():
+                await sheet_ops.add_template(self.service, ctx.guild, hunt, puzzle.id,
+                                             template.page_id, added_by=ctx.author.display_name)
+        except RuntimeError as exc:
+            if str(exc) not in TEMPLATE_REFUSALS:
+                raise
+            return await ctx.send(f":x: {TEMPLATE_REFUSALS[str(exc)]}")
+        return None  # the service announced it in this channel
 
     # -- The deliberate sheet moves (sheet engine stage 4) -----------------------
     #

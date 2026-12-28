@@ -427,6 +427,11 @@ Need a scratch sheet, a grid copy, a second workspace? In the puzzle's drawer, u
 **Sheets**, type a name (optional) and click **Add**. Each extra sheet is listed there with
 a link. Extra sheets can be added while the puzzle is unsolved.
 
+For some types of puzzle there is a ready-made sheet: crosswords, acrostics, marching bands
+and more. Click **Add a template** under **Sheets** and pick one. A copy is added to the
+puzzle's spreadsheet, right after its own tab, and listed with its other sheets. If you don't
+see the button, this site has no templates set up.
+
 Organisers have two buttons beside each one, and they do the same whoever made the tab:
 
 - **Unlink** takes it off the list. The tab stays in Google Sheets, and can be registered
@@ -450,7 +455,8 @@ which puzzle it is for) go under **Hunt working sheets**, in the hunt info line 
 of the board, with the same two buttons.
 
 *From Discord:* `!add_sheet grid-copy` in the puzzle's channel (anywhere else in the hunt
-it makes a hunt working sheet); `!list_sheets` lists them with their numbers. Organisers:
+it makes a hunt working sheet); `!add_template acrostic` adds a template, and with no name
+offers them all; `!list_sheets` lists the sheets with their numbers. Organisers:
 `!unlink_sheet 2` takes number 2 off the list and keeps its tab; `!remove_sheet 2` deletes
 the tab, without asking first.
 
@@ -1879,6 +1885,7 @@ slash commands, which autocomplete as you type.
 | Fix the puzzle's link | `!link https://hunt.example/puzzles/actual-page` |
 | Start or find the voice channel | `!voice` (or `!vc`) |
 | Add a scratch sheet | `!add_sheet grid-copy` (`!list_sheets` lists them) |
+| Add a ready-made sheet, such as a crossword | `!add_template crossword` |
 | List the group's puzzles | `!list_puzzles` |
 | Refresh the pinned message | `!info` |
 | Get help | `!help`, or `!help solve` for one command |

@@ -175,6 +175,7 @@ EXPECTED = [
     # onto one of these, or off one of the tiers above, has to be written down.
     ("add_mini", "anyone"),
     ("register_sheet", "anyone"),      # like add_sheet; it deletes nothing
+    ("add_template", "anyone"),        # like add_sheet
     ("add_sheet", "anyone"),           # Create area; only removal is gated
     ("answers", "anyone"),
     ("feeders", "anyone"),

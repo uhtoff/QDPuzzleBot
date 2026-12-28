@@ -464,16 +464,45 @@ async def update_puzzle(puzzle_id):
 
 # --- Additional sheets (any member of the hunt's guild, like !add_sheet) -----
 
+@actions_bp.route("/sheet-templates", methods=["GET"])
+@login_required
+async def list_sheet_templates():
+    """The puzzle templates a sheet can be made from (`!add_template`), the same
+    for every hunt; [] on a site that has none."""
+    cog = puzzles_cog()
+    if cog is None:
+        return jsonify({"error": "bot_unavailable"}), 503
+    try:
+        templates = await cog.service.list_templates()
+    except (RuntimeError, HttpError):
+        logger.exception("could not read the template workbook")
+        return jsonify({"error": "gsheet_unavailable"}), 503
+    return jsonify({"templates": [{"id": t.page_id, "name": t.title} for t in templates]})
+
+
 @actions_bp.route("/puzzles/<int:puzzle_id>/sheets", methods=["POST"])
 @login_required
 async def add_sheet(puzzle_id):
-    """Create an additional working sheet (name optional), via the bot."""
+    """Create an additional working sheet via the bot: a blank one (body
+    {"name"}, optional), or a copy of a template (body {"template": its id})."""
     ctx, hunt_obj, cog, guild, err = await _route_ctx(_visible_hunt_for_puzzle(puzzle_id))
     if err:
         return err
     assert ctx is not None and hunt_obj is not None and cog is not None
 
     body = await request.get_json(silent=True) or {}
+    if "template" in body:
+        template = body["template"]
+        if not isinstance(template, str) or not template.isdecimal():
+            return jsonify({"error": "bad_request"}), 400
+        try:
+            sheet = await sheet_ops.add_template(
+                cog.service, guild, hunt_obj, puzzle_id, template,
+                added_by=_display_name(current_user() or {}))
+        except RuntimeError as exc:
+            return jsonify({"error": _error_slug(exc)}), 409
+        await _audit("add_template", puzzle_id=puzzle_id, hunt_uid=ctx["hunt"]["uid"])
+        return _added_sheet(hunt_obj, sheet)
     name = (body.get("name") or "").strip()
 
     from bot.store import PuzzleJsonDb
@@ -492,11 +521,15 @@ async def add_sheet(puzzle_id):
             return jsonify({"error": _error_slug(exc)}), 400
         except (discord.RateLimited, discord.HTTPException) as exc:
             return _discord_error_response(exc)
-        return jsonify({
-            "ok": True,
-            "sheet": {"id": sheet.id, "name": sheet.puzzle_name, "page_id": sheet.google_page_id,
-                      "url": additional_sheet_location(hunt_obj, sheet).url},
-        })
+        return _added_sheet(hunt_obj, sheet)
+
+
+def _added_sheet(hunt_obj, sheet):
+    return jsonify({
+        "ok": True,
+        "sheet": {"id": sheet.id, "name": sheet.puzzle_name, "page_id": sheet.google_page_id,
+                  "url": additional_sheet_location(hunt_obj, sheet).url},
+    })
 
 
 @actions_bp.route("/puzzles/<int:puzzle_id>/sheets/<int:sheet_id>", methods=["DELETE"])

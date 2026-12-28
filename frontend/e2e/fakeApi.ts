@@ -356,6 +356,9 @@ export class FakeApi {
   /** Hand-added tabs nobody has registered (GET/POST /hunts/<uid>/unregistered-tabs). */
   unregisteredTabs: { spreadsheet_id: string; page_id: string; title: string; place: string; url: string; puzzle_id: number | null }[] = [];
 
+  /** The site's puzzle templates (GET /sheet-templates); none unless a test sets them. */
+  templates: { id: string; name: string }[] = [];
+
   /** Set: the answer to every unlink or delete of a sheet. */
   sheetRefusal: Reply | null = null;
 
@@ -418,6 +421,7 @@ export class FakeApi {
       if (p === "/api/hunts") return json(fx.hunts);
       if (p === `/api/hunts/${HUNT_UID}`) return json(this.detail);
       if (p === `/api/hunts/${HUNT_UID}/unregistered-tabs`) return json({ tabs: clone(this.unregisteredTabs), unread: [] });
+      if (p === "/api/sheet-templates") return json({ templates: clone(this.templates) });
       if (p === "/api/guilds") return json({ guilds: fx.guilds });
       if (p === "/api/evidence") return json(clone(this.evidence));
       if (/^\/api\/hunts\/[^/]+\/canvases$/.test(p)) return json({ canvases: [] });
@@ -436,6 +440,13 @@ export class FakeApi {
     }
     if (method === "POST" && p === `/api/hunts/${HUNT_UID}/unregistered-tabs`) return this.registerTab(b);
     // Deleting a sheet and unlinking one: off the list either way (the tab itself is not faked).
+    if (method === "POST" && (m = p.match(/^\/api\/puzzles\/(\d+)\/sheets$/)) && "template" in b) {
+      const t = this.templates.find((x) => x.id === b.template);
+      if (!t) return json({ error: "template_not_found" }, 409);
+      const sheet = { id: 950 + Number(t.id), name: t.name, page_id: t.id, url: `https://docs.google.com/spreadsheets/d/x/edit#gid=${t.id}` };
+      this.eachCopy(+m[1], (pz) => { pz.sheets = [...pz.sheets, sheet]; });
+      return json({ ok: true, sheet });
+    }
     if ((m = p.match(/^\/api\/(puzzles|hunts)\/([\w-]+)\/sheets\/(\d+)(\/unlink)?$/)) && method === (m[4] ? "POST" : "DELETE")) {
       if (this.sheetRefusal) return this.sheetRefusal;
       const keep = (x: { id: number }) => x.id !== +m![3];

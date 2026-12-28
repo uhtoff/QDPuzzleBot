@@ -1,9 +1,8 @@
 # Adding a puzzle template to a puzzle: design
 
 2026-12-28. Asked for by the user. Decided with the user: the bot copies from a workbook the user
-owns, and templates must be self-contained. **Not built.** It goes to the templates' author for
-comment first. It is a new feature, so it falls under the freeze before MIT 2027; when to build it
-is the user's decision.
+owns, and templates must be self-contained. **Built for staging the same day**, as an exception to the
+freeze before MIT 2027 (user's decision), so that the templates' author can try it on the test site.
 
 ## How this works in real life
 
@@ -43,7 +42,8 @@ is the user's decision.
 - Web: a route listing the templates, and a template choice on `POST /puzzles/<id>/sheets`. The list is cached briefly.
 - Also `docs/commands.md`, the user guide, and before/after pictures of the drawer before committing.
 
-Left to the builder: cache length, the exact control in the drawer, route names.
+Chosen in the build: the list is remembered for five minutes; the drawer has a menu button under the Add
+row, absent when there are no templates; `GET /api/sheet-templates`; `ops/sheet-template/check_templates.py` is rule 5's check.
 Not included: templates for hunt working sheets, choosing one when a puzzle is created, uploading templates.
 
 ## What was tested (2026-12-28, throwaway spreadsheets, since deleted)
@@ -53,7 +53,7 @@ Not included: templates for hunt working sheets, choosing one when a puzzle is c
 - Broken by rule 3 as the author made them: Basic Crossword, 1-2-3 Crossword, Dropquote, Rows Garden.
   All four are rewritten below.
 - Rows Garden rewritten (below): same grid as the original in five cases, same highlighted answers,
-  and the grid formula survives a copy to a blank spreadsheet. Tested on the example tab, not the blank one.
+  and the grid formula survives a copy to a blank spreadsheet. The blank tab gives the original's grid too.
 - One edit, median of five, through the API: 1.83 s original, 1.02 s new grid, 0.50 s with the
   new highlighting too; about 0.47 s of that is the round trip. Browser lag was not measured.
 - Known difference: a multi-letter square such as `[SE]` stays "SE" in a reversed bloom (was "ES").

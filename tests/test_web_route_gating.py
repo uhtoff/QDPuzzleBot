@@ -114,6 +114,7 @@ UNGATED_BY_DECISION = [
     ("POST", "/puzzles/<int:puzzle_id>/meta"),      # retag: Tag area, open on the bang edge
     ("POST", "/puzzles/<int:puzzle_id>/minis"),     # Create area
     ("POST", "/puzzles/<int:puzzle_id>/sheets"),    # Create area; only removal is gated
+    ("GET", "/sheet-templates"),                    # names of templates; the same for every hunt
     ("POST", "/puzzles/<int:puzzle_id>/solve"),
     ("POST", "/puzzles/<int:puzzle_id>/voice"),     # any hunt member, like !voice
     ("POST", "/puzzles/<int:puzzle_id>/unsolve"),

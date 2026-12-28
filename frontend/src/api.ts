@@ -164,6 +164,10 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
       return "Someone is typing in that tab, so it was left where it is. Try again in a moment.";
     case "puzzle_has_no_sheet":
       return "That puzzle has no sheet of its own yet, so a tab can't be put with it.";
+    case "template_not_found":
+      return "That template isn't there any more. Refresh and pick from the list.";
+    case "template_failed":
+      return "Google Sheets refused the copy, so nothing was added. Try again shortly.";
     case "register_failed":
       return "Google Sheets refused the change, so the tab was left as it was. Try again shortly.";
     case "gsheet_unavailable":
@@ -469,6 +473,27 @@ export function useAddSheet(uid: string) {
   return useMutation({
     mutationFn: ({ puzzleId, name }: { puzzleId: number; name: string }) =>
       apiSend<{ ok: boolean }>(`/api/puzzles/${puzzleId}/sheets`, "POST", { name }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
+  });
+}
+
+/** A ready-made sheet for a type of puzzle: a tab of the site's template workbook. */
+export type SheetTemplate = { id: string; name: string };
+
+/** The templates on offer, the same for every hunt. The bot remembers them for five minutes too. */
+export function useSheetTemplates() {
+  return useQuery({
+    queryKey: ["sheet-templates"],
+    queryFn: () => apiGet<{ templates: SheetTemplate[] }>("/api/sheet-templates").then((r) => r.templates),
+    staleTime: 5 * 60_000,
+  });
+}
+
+export function useAddTemplate(uid: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ puzzleId, template }: { puzzleId: number; template: string }) =>
+      apiSend<{ ok: boolean }>(`/api/puzzles/${puzzleId}/sheets`, "POST", { template }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
   });
 }
