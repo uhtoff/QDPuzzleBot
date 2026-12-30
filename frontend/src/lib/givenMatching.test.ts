@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   applyGivenOps, checkGivenExpectedInput, confirmedOps, givenAlsoOnMinis, givenCanUnplace, givenExpectUnchanged, givenHint,
-  givenOverfill, givenOverfillPrompt, givenPanelBusy, givenRows, givenTap, givenTotals, reconcileGivenPanel,
+  givenOverfill, givenOverfillPrompt, givenPanelBusy, givenRows, givenTap, givenTotals, nextGivenSort, reconcileGivenPanel, sortGivenRows,
   reconcileGivenSelection, type GivenPanelState, type GivenSelection,
 } from "./givenMatching";
 import {
@@ -23,6 +23,39 @@ describe("the fixture counts", () => {
     groupId: OXTAIL, assigned: 1, pending: 0, expected: 1, confirmed: false, need: 0 }));
   it("Mock Turtle", () => expect(givenCount(mini(MOCK_TURTLE), fx.given_answers!)).toEqual({
     groupId: MOCK_TURTLE, assigned: 1, pending: 0, expected: null, confirmed: true, need: null }));
+});
+
+describe("sortGivenRows", () => {
+  const p = givenFixture();
+  p.given_answers![0].answer = "ZEBRAS"; // ARIEL's row: first in the list, last by name, 6 long
+  const rows = givenRows(p, "all", "");
+  const ids = (...args: [Parameters<typeof sortGivenRows>[1], ReadonlySet<number>?]) => sortGivenRows(rows, ...args).map((r) => r.id);
+  it("no sort is the list's own order", () => expect(ids(null)).toEqual([ARIEL, BAKER, CAROL, DELTA, MOCK_SOUP]));
+  it("answer, both ways", () => {
+    expect(ids({ col: "answer", dir: "asc" })).toEqual([BAKER, CAROL, DELTA, MOCK_SOUP, ARIEL]);
+    expect(ids({ col: "answer", dir: "desc" })).toEqual([ARIEL, MOCK_SOUP, DELTA, CAROL, BAKER]);
+  });
+  it("len, both ways, ties in list order", () => {
+    expect(ids({ col: "len", dir: "asc" })).toEqual([BAKER, CAROL, DELTA, ARIEL, MOCK_SOUP]);
+    expect(ids({ col: "len", dir: "desc" })).toEqual([MOCK_SOUP, ARIEL, BAKER, CAROL, DELTA]);
+  });
+  it("on, with answers on no mini last both ways", () => {
+    expect(ids({ col: "on", dir: "asc" })).toEqual([MOCK_SOUP, ARIEL, BAKER, CAROL, DELTA]);
+    expect(ids({ col: "on", dir: "desc" })).toEqual([BAKER, ARIEL, MOCK_SOUP, CAROL, DELTA]);
+  });
+  it("pinned rows come first, the sort applying within them", () => {
+    const pinned = new Set([ARIEL, DELTA]);
+    expect(ids(null, pinned)).toEqual([ARIEL, DELTA, BAKER, CAROL, MOCK_SOUP]);
+    expect(ids({ col: "answer", dir: "asc" }, pinned)).toEqual([DELTA, ARIEL, BAKER, CAROL, MOCK_SOUP]);
+  });
+  it("a heading sorts, reverses, then goes back to the list's order; another heading starts afresh", () => {
+    const asc = nextGivenSort(null, "len");
+    expect(asc).toEqual({ col: "len", dir: "asc" });
+    const desc = nextGivenSort(asc, "len");
+    expect(desc).toEqual({ col: "len", dir: "desc" });
+    expect(nextGivenSort(desc, "len")).toBeNull();
+    expect(nextGivenSort(desc, "on")).toEqual({ col: "on", dir: "asc" });
+  });
 });
 
 describe("givenRows", () => {

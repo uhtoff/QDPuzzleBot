@@ -18,6 +18,7 @@ import { AddToGroupPicker } from "./AddToGroupPicker";
 import { KINDS, kindAccentVar } from "./MetaBadge";
 import { ConfirmModal } from "./ConfirmModal";
 import { rowActivate } from "../lib/rowActivate";
+import { usePinnedRows } from "../lib/usePinnedRows";
 import { UndoToasts } from "../lib/undoToasts";
 import { DIVIDER, FILL_BANNER_BG, FILL_BANNER_BORDER, ROW_LINE, rowBg } from "../lib/matchingColours";
 
@@ -156,9 +157,11 @@ function MatchingPanelInner({ detail, uid, layout, show }: PanelProps) {
   // The Unassigned number follows Show, so metas can be left out of it (user, 2026-12-27).
   const totals = useMemo(() => huntTotals(board, display, scope), [board, display, scope]);
   const allRows = useMemo(() => allMatchRows(display, board), [display, board]);
+  const { keys: pinned, viewport } = usePinnedRows(sel.kind === "fill" ? sel.groupId : null,
+    (id) => allRows.filter((r) => isOnMeta(r, id)).map((r) => r.key));
   const { answers, unsolved } = useMemo(
-    () => buildRows(display, { filter, find, sort, board, scope: listScope }),
-    [display, filter, find, sort, board, listScope],
+    () => buildRows(display, { filter, find, sort, board, scope: listScope, pinned }),
+    [display, filter, find, sort, board, listScope, pinned],
   );
   const feedsNothingCount = allRows.filter((r) => r.state === "excluded").length;
 
@@ -456,7 +459,7 @@ function MatchingPanelInner({ detail, uid, layout, show }: PanelProps) {
           />
         </Group>
       </Stack>
-      <ScrollArea h={PANE_H}>
+      <ScrollArea h={PANE_H} viewportRef={viewport}>
         <Table highlightOnHover stickyHeader verticalSpacing={4}>
           <Table.Thead>
             <Table.Tr>

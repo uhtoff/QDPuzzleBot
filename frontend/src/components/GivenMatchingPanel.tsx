@@ -12,11 +12,14 @@ import {
 import { planEdit } from "../lib/given";
 import {
   applyGivenOps, checkGivenExpectedInput, confirmedOps, givenAlsoOnMinis, givenCanUnplace, givenExpectUnchanged, givenHint,
-  givenOverfill, givenOverfillPrompt, givenPanelBusy, givenRows, givenTap, givenTotals, reconcileGivenPanel,
-  type GivenFilter, type GivenOp, type GivenPanelState, type GivenPending, type GivenRow, type GivenSelection, type GivenTap,
+  givenOverfill, givenOverfillPrompt, givenPanelBusy, givenRows, givenTap, givenTotals, nextGivenSort,
+  reconcileGivenPanel, sortGivenRows,
+  type GivenFilter, type GivenOp, type GivenPanelState, type GivenPending, type GivenRow, type GivenSelection, type GivenSort,
+  type GivenSortCol, type GivenTap,
 } from "../lib/givenMatching";
 import { formatExpected, formatNeed, givenCount } from "../lib/matching";
 import { rowActivate } from "../lib/rowActivate";
+import { usePinnedRows } from "../lib/usePinnedRows";
 import type { HuntDetail, MiniPuzzle, Puzzle } from "../types";
 import { notifyError } from "../util";
 import { ConfirmModal } from "./ConfirmModal";
@@ -60,6 +63,7 @@ export function GivenMatchingPanel({ puzzle, detail, layout, initialFilter = "un
   const [sel, setSel] = useState<GivenSelection>(NONE);
   const [filter, setFilter] = useState<GivenFilter>(initialFilter);
   const [find, setFind] = useState("");
+  const [sort, setSort] = useState<GivenSort>(null);
   const [tab, setTab] = useState<"answers" | "minis">("answers");
   const [sheetOpen, setSheetOpen] = useState(false);
   const [confirm, setConfirm] = useState<Confirming | null>(null);
@@ -70,8 +74,10 @@ export function GivenMatchingPanel({ puzzle, detail, layout, initialFilter = "un
 
   const given = puzzle.given_answers ?? [];
   const minis = puzzle.mini_puzzles;
-  const rows = useMemo(() => givenRows(puzzle, filter, find), [puzzle, filter, find]);
   const allRows = useMemo(() => givenRows(puzzle, "all", ""), [puzzle]);
+  const { keys: pinned, viewport } = usePinnedRows(sel.kind === "fill" ? sel.miniId : null,
+    (id) => allRows.filter((r) => r.on.some((m) => m.id === id)).map((r) => r.id));
+  const rows = useMemo(() => sortGivenRows(givenRows(puzzle, filter, find), sort, pinned), [puzzle, filter, find, sort, pinned]);
   const feedsNothingCount = useMemo(() => givenRows(puzzle, "feeds_nothing", "").length, [puzzle]);
   const totals = useMemo(() => givenTotals(puzzle), [puzzle]);
   const matchingSheet = puzzle.sheets?.find((s) => s.matching && s.url) ?? null;
@@ -266,6 +272,9 @@ export function GivenMatchingPanel({ puzzle, detail, layout, initialFilter = "un
     </Group>
   );
 
+  const sortBy = (col: GivenSortCol) => setSort((s) => nextGivenSort(s, col));
+  const arrow = (col: GivenSortCol) => (sort?.col === col ? (sort.dir === "asc" ? " ▲" : " ▼") : "");
+
   const answersPane = (
     <Stack gap="xs" style={{ flex: 1, minWidth: 0 }}>
       <Stack gap={6} px="xs" pt="xs">
@@ -273,13 +282,13 @@ export function GivenMatchingPanel({ puzzle, detail, layout, initialFilter = "un
           onChange={(e) => setFind(e.currentTarget.value)} />
         {filterChips}
       </Stack>
-      <ScrollArea.Autosize mah={paneH(phone)}>
+      <ScrollArea.Autosize mah={paneH(phone)} viewportRef={viewport}>
         <Table highlightOnHover stickyHeader verticalSpacing={phone ? 10 : 4} data-testid="given-answers-table">
           <Table.Thead>
             <Table.Tr>
-              <Table.Th>Answer</Table.Th>
-              <Table.Th ta="right" w={44}>Len</Table.Th>
-              <Table.Th>On</Table.Th>
+              <Table.Th style={{ cursor: "pointer" }} onClick={() => sortBy("answer")}>{`Answer${arrow("answer")}`}</Table.Th>
+              <Table.Th ta="right" w={56} style={{ cursor: "pointer", whiteSpace: "nowrap" }} onClick={() => sortBy("len")}>{`Len${arrow("len")}`}</Table.Th>
+              <Table.Th style={{ cursor: "pointer" }} onClick={() => sortBy("on")}>{`On${arrow("on")}`}</Table.Th>
               <Table.Th w={32} />
             </Table.Tr>
           </Table.Thead>

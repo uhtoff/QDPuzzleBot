@@ -90,3 +90,80 @@ test("a meta's Assigned count lists a target's answer on it, whatever Show says"
   await panel.getByText("Unassigned", { exact: true }).click();
   await expect(show("Non-target puzzles")).toBeChecked();
 });
+
+test("selecting a meta brings its puzzles to the top of the list, and one taken off stays in place", async ({ page, api }) => {
+  // Enough solved puzzles to scroll, with only the last two by name on The Midway.
+  const midway = api.detail.board.find((g) => g.name === "The Midway")!;
+  const like = midway.puzzles.find((p) => p.id !== midway.target_puzzle_id && p.answers.length > 0)!;
+  const round = like.rounds.find((r) => r.id === midway.tag_group_id)!;
+  for (let i = 0; i < 40; i++) {
+    const id = 9000 + i;
+    midway.puzzles.push({
+      ...structuredClone(like), id, name: `Zz ${String(i).padStart(2, "0")}`, solved: true, expected_answers: 1,
+      feeds_nothing: false, rounds: i >= 38 ? [structuredClone(round)] : [],
+      answers: [{ ...structuredClone(like.answers[0]), id, position: 1, answer: `ZZ${i}`, feeds_nothing: false,
+        placements: i >= 38 ? [midway.tag_group_id] : [] }],
+    });
+  }
+  await openMatching(page);
+  const panel = page.getByTestId("matching-panel");
+  await panel.getByText("All", { exact: true }).click();
+  const rows = panel.locator("[data-testid^='row-a:']");
+  const order = () => rows.evaluateAll((els) => els.map((e) => e.getAttribute("data-testid")!));
+  await expect(panel.getByTestId("row-a:9039:9039")).toBeAttached();
+  const before = await order();
+  expect(before.slice(-2)).toEqual(["row-a:9038:9038", "row-a:9039:9039"]);
+
+  await panel.getByTestId("row-a:9030:9030").scrollIntoViewIfNeeded();
+  await expect(rows.first()).not.toBeInViewport();
+  const last = panel.getByTestId("row-a:9039:9039");
+  const scrolled = () => last.evaluate((el) => el.closest(".mantine-ScrollArea-viewport")!.scrollTop);
+  expect(await scrolled()).toBeGreaterThan(500);
+  await panel.getByRole("button").filter({ has: page.getByText("The Midway", { exact: true }) })
+    .filter({ has: page.getByTitle("Show these") }).click({ position: { x: 5, y: 5 } });
+  await expect.poll(scrolled).toBe(0);
+  await expect(last).toBeInViewport();
+  const pinned = await order();
+  const onIt = pinned.indexOf("row-a:9039:9039") + 1;
+  expect(onIt).toBeLessThan(before.length / 2);
+  expect(pinned.slice(onIt)).toEqual(before.filter((k) => !pinned.slice(0, onIt).includes(k)));
+
+  await last.click();
+  const ask = page.getByRole("dialog").getByRole("button", { name: /remove|take/i });
+  await expect(ask).toBeVisible();
+  await ask.click();
+  await expect.poll(() => api.boardPushes).toBe(1);
+  expect(api.mutations()).toEqual([
+    { method: "POST", path: "/api/puzzles/9039/answers/9039/placement", body: { group_code: midway.group_code, mode: "remove" } },
+  ]);
+  // The board has been fetched again since. (The fixed clock keeps the row's "Saving" mark on.)
+  const at = (method: string) => api.requests.map((r) => r.method === method
+    && (method === "POST" || r.path === `/api/hunts/${HUNT_UID}`)).lastIndexOf(true);
+  await expect.poll(() => at("GET") > at("POST")).toBe(true);
+  expect(await order()).toEqual(pinned);
+  await expect(last).toBeInViewport();
+});
+
+test("selecting a group whose puzzle is already first in the list still scrolls up to it", async ({ page, api }) => {
+  addPlainGroup(api);
+  const group = api.detail.board.find((g) => g.tag_group_id === 77)!;
+  const like = api.detail.board.flatMap((g) => g.puzzles).find((p) => p.solved && p.answers.length === 1)!;
+  for (let i = 0; i < 40; i++) {
+    const id = 9000 + i;
+    group.puzzles.push({
+      ...structuredClone(like), id, name: `Aa ${String(i).padStart(2, "0")}`,
+      rounds: i === 0 ? [{ id: 77, name: "Round 3", group_code: "RNDTRE", is_target_of: false, edges: ["none"], group_type: "Group" }] : [],
+      answers: [{ ...structuredClone(like.answers[0]), id, answer: `AA${i}`, placements: [] }],
+    });
+  }
+  await openMatching(page);
+  const panel = page.getByTestId("matching-panel");
+  await panel.getByText("All", { exact: true }).click();
+  const first = panel.getByTestId("row-a:9000:9000");
+  await panel.getByTestId("row-a:9039:9039").scrollIntoViewIfNeeded();
+  await expect(first).not.toBeInViewport();
+  await panel.getByRole("button").filter({ has: page.getByText("Round 3", { exact: true }) })
+    .filter({ hasNotText: "Aa " }).click();
+  await expect(page.getByText(/^Filling Round 3/)).toBeVisible();
+  await expect(first).toBeInViewport();
+});
