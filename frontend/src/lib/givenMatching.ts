@@ -1,5 +1,6 @@
 import type { GivenAnswer, MiniPuzzle, Puzzle } from "../types";
-import { givenCount, isOverfill, type MetaCount } from "./matching";
+import { givenCount, isOverfill, pinFirst, type MetaCount } from "./matching";
+import { compareNames } from "./nameSort";
 
 // Every decision the given-answers panel makes, as pure functions: which rows show, what a tap
 // does, what the optimistic list looks like, when a placement is an over-fill. An optimistic
@@ -35,6 +36,33 @@ const onIds = (p: Puzzle, a: GivenAnswer): number[] => {
 const isUnplaced = (p: Puzzle, a: GivenAnswer) => !a.feeds_nothing && onIds(p, a).length === 0;
 const findAnswer = (p: Puzzle, id: number) => answersOf(p).find((a) => a.id === id);
 const findMini = (p: Puzzle, id: number) => p.mini_puzzles.find((m) => m.id === id);
+
+export type GivenSortCol = "answer" | "len" | "on";
+/** null is the list's own order, as the answers were given. */
+export type GivenSort = { col: GivenSortCol; dir: "asc" | "desc" } | null;
+
+/** What a click on a heading does: sort by it, reverse it, then back to the list's own order. */
+export function nextGivenSort(sort: GivenSort, col: GivenSortCol): GivenSort {
+  if (sort?.col !== col) return { col, dir: "asc" };
+  return sort.dir === "asc" ? { col, dir: "desc" } : null;
+}
+
+/** The rows sorted, with the pinned ones (those on the mini being filled) first. An answer on
+ *  no mini goes last when sorting by On, whichever way round. Ties keep the list's order. */
+export function sortGivenRows(rows: GivenRow[], sort: GivenSort, pinned?: ReadonlySet<number>): GivenRow[] {
+  const sorted = [...rows];
+  if (sort) {
+    const sign = sort.dir === "asc" ? 1 : -1;
+    const onText = (r: GivenRow) => r.on.map((m) => m.name).join(", ");
+    sorted.sort((a, b) => {
+      if (sort.col === "len") return (a.length - b.length) * sign;
+      if (sort.col === "answer") return a.answer.localeCompare(b.answer) * sign;
+      if (a.on.length === 0 || b.on.length === 0) return Number(a.on.length === 0) - Number(b.on.length === 0);
+      return compareNames(onText(a), onText(b)) * sign;
+    });
+  }
+  return pinFirst(sorted, (r) => r.id, pinned);
+}
 
 export function givenRows(p: Puzzle, filter: GivenFilter, find: string): GivenRow[] {
   const needle = find.trim().toLowerCase();

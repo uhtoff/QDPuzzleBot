@@ -532,6 +532,12 @@ function matchesFilter(r: MatchRow, f: RowFilter): boolean {
   }
 }
 
+/** `rows` with the pinned ones first, each part keeping its order. */
+export function pinFirst<T, K>(rows: T[], keyOf: (row: T) => K, pinned?: ReadonlySet<K>): T[] {
+  if (!pinned || pinned.size === 0) return rows;
+  return [...rows.filter((r) => pinned.has(keyOf(r))), ...rows.filter((r) => !pinned.has(keyOf(r)))];
+}
+
 export function buildRows(
   puzzles: Puzzle[],
   opts: {
@@ -540,6 +546,8 @@ export function buildRows(
     board?: BoardGroup[];
     /** The Show control; absent means every row. */
     scope?: RowScope;
+    /** Keys of the rows to list first (those on the selected meta), sorted among themselves. */
+    pinned?: ReadonlySet<string>;
   },
 ): { answers: MatchRow[]; unsolved: MatchRow[] } {
   const needle = opts.find.trim().toLowerCase();
@@ -561,10 +569,10 @@ export function buildRows(
     }
     return compareNames(a.puzzleName, b.puzzleName) * sign;
   };
-  rows.sort(cmp);
+  const sorted = pinFirst(rows.sort(cmp), (r) => r.key, opts.pinned);
   return {
-    answers: rows.filter((r) => !(r.answerId === null && !r.solved)),
-    unsolved: rows.filter((r) => r.answerId === null && !r.solved),
+    answers: sorted.filter((r) => !(r.answerId === null && !r.solved)),
+    unsolved: sorted.filter((r) => r.answerId === null && !r.solved),
   };
 }
 

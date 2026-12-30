@@ -970,7 +970,8 @@ answer yet) beside a table of metas showing how many answers each has
 - **Finding things.** The list starts on what is still **Unassigned**; the **All** and
   **Feeds nothing** chips show the rest. **Find a puzzle or answer** searches the rows;
   click a column heading to sort, and a meta's **Assigned** count to see just its
-  answers.
+  answers. While a meta or group is selected, what is already on it is listed first (under
+  **All**), so it is easy to take off; a row you tap stays where it is until you finish.
 - **Metas' own answers.** A meta's answer is an answer like any other: it is
   **Unassigned** until you place it (on a metameta, or on its own meta to make it feed
   itself) or mark it **Feeds nothing**, and an unsolved meta that feeds nothing yet is
@@ -1119,7 +1120,9 @@ mini nor marked as feeding nothing. A line beside them always says what the next
 
 The answers table starts on **Unplaced**, so it only shows what is left to do. The chips above it
 switch to **All** or **Feeds nothing**, and the box *Find a given answer* narrows it by text. Each
-answer shows its length (spaces not counted) and the minis it is on. The minis table shows, for each
+answer shows its length (spaces not counted) and the minis it is on. Click a heading (Answer, Len
+or On) to sort by it, again to reverse it, and a third time to go back to the order the answers were
+given in. While a mini is selected, the answers already on it are listed first under **All**. The minis table shows, for each
 mini, how many are **Assigned**, the count it **Expect**s and what it still **Need**s. Under the minis
 are two extra rows: **Feeds nothing**, and, while an answer that is placed or marked is selected,
 **Back to unplaced**.

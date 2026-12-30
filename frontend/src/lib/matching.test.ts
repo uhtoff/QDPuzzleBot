@@ -189,6 +189,19 @@ describe("buildRows", () => {
     expect(ids.indexOf("a:4:3")).toBeLessThan(ids.indexOf("a:1:1"));
     expect(rowOf(puzzles, "a:4:3").length).toBe(5);
   });
+  it("pinned rows come first in each section, the sort applying within them", () => {
+    const { puzzles } = setup();
+    for (const dir of ["asc", "desc"] as const) {
+      const plain = buildRows(puzzles, opts({ kind: "all" }, "", "puzzle", dir));
+      const [a, u] = [keys(plain.answers), keys(plain.unsolved)];
+      expect(a.length).toBeGreaterThan(3);
+      expect(u.length).toBeGreaterThan(1);
+      const pinned = new Set([a[1], a[a.length - 1], u[u.length - 1]]);
+      const r = buildRows(puzzles, { ...opts({ kind: "all" }, "", "puzzle", dir), pinned });
+      expect(keys(r.answers)).toEqual([a[1], a[a.length - 1], a[0], ...a.slice(2, -1)]);
+      expect(keys(r.unsolved)).toEqual([u[u.length - 1], ...u.slice(0, -1)]);
+    }
+  });
   it("a puzzle with one placed and one excluded answer: 2 rows under All, 0 under Unassigned", () => {
     const { puzzles } = setup();
     const p = structuredClone(puzzles);

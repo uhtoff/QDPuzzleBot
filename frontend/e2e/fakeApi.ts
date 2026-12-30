@@ -55,7 +55,7 @@ export const EVIDENCE: EvidenceItem[] = [
 ];
 
 /** The routes a test can fail or hold. */
-export type RouteKey = "placement" | "feeds_nothing" | "given_expected" | "edit" | "remove" | "rebuild" | "evidence"
+export type RouteKey = "placement" | "answer_placement" | "feeds_nothing" | "given_expected" | "edit" | "remove" | "rebuild" | "evidence"
   | "mark_create" | "mark_edit" | "mark_delete" | "media_upload" | "sheet_move" | "sheet_own" | "collect";
 export interface Sent { method: string; path: string; body: unknown }
 interface Failure { status: number; body: unknown }
@@ -67,7 +67,7 @@ const json = (body: unknown, status = 200): Reply => ({ status, body });
 const normalise = (s: string) => s.trim().replace(/\s+/g, " ").toUpperCase();
 /** The routes whose service seam is `@pushes_board()` on the server: a success publishes one
  *  board event, even when nothing changed. */
-const PUSHES_BOARD: ReadonlySet<RouteKey> = new Set(["placement", "feeds_nothing", "given_expected", "edit", "remove",
+const PUSHES_BOARD: ReadonlySet<RouteKey> = new Set(["placement", "answer_placement", "feeds_nothing", "given_expected", "edit", "remove",
   // PATCH /api/evidence/<id> notifies the board unconditionally (update_evidence's _notify_board).
   "evidence",
   // The sheet moves: after_block_move pushes the board once the tabs have new addresses, and a
@@ -523,6 +523,17 @@ export class FakeApi {
       }
       return json({ given_answers: clone(this.puzzle(pid).given_answers) });
     }
+    if ((m = p.match(/^\/api\/puzzles\/(\d+)\/answers\/(\d+)\/placement$/)) && method === "POST") {
+      if (b.mode !== "remove") return null; // place_puzzle_answer: only taking an answer off is faked
+      const [pid, id] = [+m[1], +m[2]];
+      const g = this.detail.board.find((x) => x.group_code === b.group_code);
+      if (!g) return json({ error: "bad_group_code" }, 400);
+      this.eachCopy(pid, (c) => {
+        const a = c.answers.find((x) => x.id === id)!;
+        a.placements = a.placements.filter((x) => x !== g.tag_group_id);
+      });
+      return json({ ok: true });
+    }
     if ((m = p.match(/^\/api\/puzzles\/(\d+)\/meta$/)) && method === "POST") return this.retagPlain(+m[1], b);
     if ((m = p.match(/^\/api\/evidence\/(\d+)$/)) && method === "PATCH") {
       // update_evidence, for the `used` mark only: true / false / null, anything else refused.
@@ -691,6 +702,7 @@ function routeKey(method: string, p: string): RouteKey | null {
   if (method === "GET") return null;
   if (method === "POST" && /^\/api\/hunts\/[^/]+\/media$/.test(p)) return "media_upload";
   if (/\/given\/\d+\/placement$/.test(p)) return "placement";
+  if (/\/answers\/\d+\/placement$/.test(p)) return "answer_placement";
   if (/\/given\/\d+\/feeds_nothing$/.test(p)) return "feeds_nothing";
   if (/\/given_expected$/.test(p)) return "given_expected";
   if (/\/given_matching\/rebuild$/.test(p)) return "rebuild";

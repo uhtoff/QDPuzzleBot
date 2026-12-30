@@ -350,3 +350,43 @@ test("keyboard: Enter and Space on rows do what a tap does", async ({ page, api 
   await expect(pressed(page)).toHaveCount(0);
   await expect.poll(() => api.mutations()).toEqual([post("/api/puzzles/314/given_expected", { count: 2, guess: false })]);
 });
+
+test("a mini's answers come first while it is selected, and stay put when tapped", async ({ page }) => {
+  await openPanel(page);
+  await setFilter(page, "All");
+  const table = page.getByTestId("given-answers-table");
+  const names = () => table.locator("tbody tr td:first-child").allInnerTexts();
+  const before = await names();
+  const on = ["TIDE", "FORTUNE"]; // The Wheel's, in the list's order
+  expect(before.slice(0, 2)).not.toEqual(on);
+
+  await miniRow(page, "The Wheel").click();
+  const pinned = [...on, ...before.filter((n) => !on.includes(n))];
+  await expect.poll(names).toEqual(pinned);
+  await answerRow(page, "TIDE").click();
+  await expect(onCell(page, "TIDE")).toHaveText("The Moon");
+  expect(await names()).toEqual(pinned);
+
+  await miniRow(page, "The Wheel").click(); // done: back to the list's order
+  await expect.poll(names).toEqual(before);
+});
+
+test("the answers' headings sort, reverse, then go back to the list's order", async ({ page }) => {
+  await openPanel(page);
+  await setFilter(page, "All");
+  const table = page.getByTestId("given-answers-table");
+  const lens = async () => (await table.locator("tbody tr td:nth-child(2)").allInnerTexts()).map(Number);
+  const before = await lens();
+  const up = [...before].sort((a, b) => a - b);
+  expect(before).not.toEqual(up);
+  const len = table.getByRole("columnheader", { name: /^Len/ });
+  await len.click();
+  await expect(len).toHaveText("Len ▲");
+  expect(await lens()).toEqual(up);
+  await len.click();
+  await expect(len).toHaveText("Len ▼");
+  expect(await lens()).toEqual([...up].reverse());
+  await len.click();
+  await expect(len).toHaveText("Len");
+  expect(await lens()).toEqual(before);
+});
