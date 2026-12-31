@@ -1512,6 +1512,8 @@ export interface ReconcileResult {
   kept_channels?: number;
   kept_tabs?: number;
   in_use_unknown?: boolean;
+  // How many the orphan delete could not delete; they stay listed.
+  failed?: number;
   // The half that was run; the server echoes it.
   part?: ReconcilePart;
 }

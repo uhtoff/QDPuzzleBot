@@ -1814,7 +1814,9 @@ class Puzzles(commands.Cog):
             lines += [f"- {kind}: {n}"
                       + (" (nothing done, needs a person)" if kind in NEEDS_A_PERSON else "")
                       for kind, n in sorted(counts.items())]
-        else:
+        elif not report.failures:
+            # With a failure something may not have been looked at: don't say
+            # there is nothing to do.
             lines.append(f"- no {checked} changes needed")
         # The Meta Matching repair says what it did in full (old tab, notes).
         lines += [f":wrench: {a.detail}" for a in report.actions

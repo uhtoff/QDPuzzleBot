@@ -78,4 +78,13 @@ describe("orphansDeletedMessage", () => {
       "Deleted 0 orphan(s). The bot couldn't check what is in use, so nothing more was " +
       "deleted. Run it again to finish.");
   });
+
+  it("says how many could not be deleted", () => {
+    expect(orphansDeletedMessage({ deleted: 2, failed: 0 })).toBe("Deleted 2 orphan(s).");
+    expect(orphansDeletedMessage({ deleted: 2, failed: 1 })).toBe(
+      "Deleted 2 orphan(s). 1 could not be deleted.");
+    expect(orphansDeletedMessage({ deleted: 0, kept_tabs: 1, failed: 2, in_use_unknown: true })).toBe(
+      "Deleted 0 orphan(s). 1 tab was kept: in use now. 2 could not be deleted. " +
+      "The bot couldn't check what is in use, so nothing more was deleted. Run it again to finish.");
+  });
 });

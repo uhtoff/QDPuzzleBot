@@ -1778,13 +1778,17 @@ class PuzzleService:
         *before*: the ids of those there when the run started (_main_tab_ids). A
         newer one is left out: an extra sheet, a mini, a template or an unsolved
         puzzle gets its tab first and its record after, under locks this run does
-        not hold. The next run judges it. With None nothing is offered."""
+        not hold. The next run judges it. With None nothing is offered.
+        Whenever the scan can't be made, the report gets a failure saying so: an
+        empty list of orphans would read as "there are none"."""
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is None:
             return
+        unread = ("sheet tabs", "the tabs couldn't be read, so stray tabs weren't looked for")
         if before is None:
             logger.warning("reconcile: no orphan scan of hunt %s's tabs: those there at the "
                            "start are not known", hunt.id)
+            report.add_failure(*unread)
             return
         # The hunt's live spreadsheet -- in a files hunt, the reference one.
         spreadsheet = gsheet_cog.get_spreadsheet_id()
@@ -1792,6 +1796,7 @@ class PuzzleService:
             sheets = (await gsheet_cog.sheet_list(spreadsheet))["sheets"]
         except Exception:  # noqa: BLE001
             logger.exception("reconcile: could not list tabs for orphan scan")
+            report.add_failure(*unread)
             return
         # The records are read AFTER the tabs, so a tab listed here that has been
         # recorded since the run started counts. If they cannot be read, offer
@@ -1800,6 +1805,7 @@ class PuzzleService:
             unused = self._unused_tabs(hunt, spreadsheet, sheets)
         except Exception:  # noqa: BLE001
             logger.exception("reconcile: could not read which tabs are in use for orphan scan")
+            report.add_failure(*unread)
             return
         for page, title in unused:
             if page in before:
@@ -1816,14 +1822,19 @@ class PuzzleService:
         The list is as old as the run plus the wait for a confirm, so each channel
         and tab is looked up again just before it goes. One that belongs to
         something now is kept and moved to report.in_use_channels or in_use_tabs.
+        One that is deleted (or a channel already gone) is taken off its list, so
+        what stays on report.orphan_channels and orphan_tabs is what is still there.
         If that can't be read, nothing more is deleted, of either kind, and
         report.in_use_unknown is set.
 
         The caller holds no lock. Each check and its delete run under the hunt's
-        create lock, which a puzzle or group being made holds until its channel
-        and tab are recorded. With it, for a channel: layout_lock, under which an
-        extract makes a chat; for a tab: register_lock, held while a tab is
-        registered. All are released between two deletes."""
+        create lock, which `!puzzle` and the dashboard's creates hold until the
+        channel and tab are recorded. Minis, and a target made by changing a
+        group's type, are made without it: for their tabs there is only the check
+        itself, and the scan's leaving out tabs made since the run started
+        (_collect_orphan_tabs). With the create lock, for a channel: layout_lock,
+        under which an extract makes a chat; for a tab: register_lock, held while
+        a tab is registered. All are released between two deletes."""
         if part not in RECONCILE_PARTS:
             raise ValueError(f"unknown reconcile part {part!r}")
         deleted = 0
@@ -1832,6 +1843,7 @@ class PuzzleService:
             async with hunt_create_lock(hunt.id), category_layout.layout_lock:
                 channel = guild.get_channel(channel_id)
                 if channel is None:
+                    report.orphan_channels.remove((channel_id, name))
                     continue
                 try:
                     in_use = category_layout.channels_in_use([channel_id])
@@ -1849,6 +1861,7 @@ class PuzzleService:
                 try:
                     await channel.delete(reason="reconcile: orphan channel (no DB puzzle)")
                     deleted += 1
+                    report.orphan_channels.remove((channel_id, name))
                 except Exception:  # noqa: BLE001
                     logger.exception("reconcile: failed to delete orphan channel %s", channel_id)
                     failures += 1
@@ -1875,6 +1888,7 @@ class PuzzleService:
                     try:
                         await gsheet_cog.delete_sheet_tab(sheet_id, spreadsheet)
                         deleted += 1
+                        report.orphan_tabs.remove((sheet_id, title))
                     except Exception:  # noqa: BLE001
                         logger.exception("reconcile: failed to delete orphan tab %s", sheet_id)
                         failures += 1

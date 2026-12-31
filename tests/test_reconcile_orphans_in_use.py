@@ -10,6 +10,7 @@ import pytest
 
 from bot.core import category_layout
 from bot.core.locks import hunt_create_lock
+from bot.core.reconcile import ReconcileReport
 from tests.conftest import make_hunt_ctx, make_web_app
 from tests.fake_guild import World, puzzles_cog, replies, typed_in
 
@@ -192,8 +193,49 @@ async def test_the_dashboard_keeps_them_and_says_how_many(settle):
         second = await post()
 
     assert (first["deleted"], first["kept_channels"], first["in_use_unknown"]) == (3, 1, False)
-    assert first["orphan_channels"] and "date" not in [
-        c["name"] for c in first["orphan_channels"]]     # not offered for deletion again
+    assert first["orphan_channels"] == []     # none left, and none offered again
+    assert first["failed"] == 0
     assert "date" in _names(w)
     assert (second["deleted"], second["kept_channels"], second["in_use_unknown"]) == (0, 0, True)
     assert "stray-3" in _names(w)
+
+
+def _refuse(w, channel):
+    """Discord refuses to delete *channel*."""
+    w.guild.get_channel(channel.id).delete = AsyncMock(side_effect=RuntimeError("Missing Access"))
+
+
+async def test_only_a_refused_channel_stays_listed():
+    w = _world()
+    _refuse(w, w.strays[1])
+    report = ReconcileReport(orphan_channels=[(ch.id, ch.name) for ch in w.strays])
+    with w.patched():
+        assert await w.svc.delete_orphans(w.guild, w.hunt, report, part="discord") == (2, 1)
+    assert report.orphan_channels == [(w.strays[1].id, "stray-1")]
+
+
+async def test_a_channel_already_gone_is_not_left_listed():
+    w = _world()
+    report = ReconcileReport(orphan_channels=[(987654, "long-gone")])
+    with w.patched():
+        assert await w.svc.delete_orphans(w.guild, w.hunt, report, part="discord") == (0, 0)
+    assert report.orphan_channels == []
+
+
+async def test_the_dashboard_says_what_could_not_be_deleted(settle):
+    """The real route over the real service."""
+    w = _world()
+    _refuse(w, w.strays[1])
+    cog = MagicMock(service=w.svc)
+    client = make_web_app("actions", cog=cog).test_client()
+    route_ctx = AsyncMock(return_value=(make_hunt_ctx(), w.hunt, cog, w.guild, None))
+    with w.patched(), patch("bot.web.auth.session", {"user": {"id": 1, "username": "t"}}), \
+            patch("bot.web.actions._route_ctx", route_ctx), \
+            patch("bot.web.actions._visible_hunt_by_uid", MagicMock()), \
+            patch("bot.web.actions._audit", AsyncMock()):
+        resp = await client.post("/api/hunts/U1/reconcile?mode=apply-orphans&part=discord",
+                                 json={"confirmed_orphans": [ch.name for ch in w.strays]})
+        body = await resp.get_json()
+    assert resp.status_code == 200
+    assert (body["deleted"], body["failed"]) == (2, 1)
+    assert [c["name"] for c in body["orphan_channels"]] == ["stray-1"]

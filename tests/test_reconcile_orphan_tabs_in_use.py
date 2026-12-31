@@ -186,7 +186,7 @@ async def test_a_puzzle_still_being_made_is_waited_for(w):
             _made(w, 50, "Date", 90)
         done, report = await deleting
     assert done == (1, 0) and "Date" in w.sheets.tabs
-    assert report.orphan_tabs == [(91, "Old two")]
+    assert report.in_use_tabs == [(90, "Old one")] and report.orphan_tabs == []
 
 
 async def test_the_locks_are_free_between_two_deletes(w):
@@ -297,3 +297,69 @@ async def test_the_dashboard_says_what_was_kept(w):
             body["in_use_unknown"]) == (1, 0, 1, False)
     assert "Old one" in w.sheets.tabs and "Old one" not in [
         t["title"] for t in body["orphan_tabs"]]
+
+
+async def test_only_a_refused_tab_stays_listed(w):
+    real = w.sheets.delete_sheet_tab.side_effect
+
+    async def delete(page, spreadsheet_id=None):
+        if page == 90:
+            raise RuntimeError("protected")
+        await real(page, spreadsheet_id)
+    w.sheets.delete_sheet_tab.side_effect = delete
+    with w.patched():
+        done, report = await _delete(w, (90, "Old one"), (91, "Old two"))
+    assert done == (1, 1)
+    assert report.orphan_tabs == [(90, "Old one")]
+
+
+UNREAD = "the tabs couldn't be read, so stray tabs weren't looked for"
+
+
+def _break_tabs(w, exit_):
+    """A patch under which the orphan scan leaves by *exit_*: "start" (both
+    listings as the run begins fail), "end" (the scan's own listing) or "records"."""
+    from bot.core import puzzle_service as ps
+    real = w.svc._collect_orphan_tabs
+
+    async def collect(*args):
+        if exit_ == "end":
+            w.sheets.unreadable = 1
+        if exit_ == "records":
+            ps.SheetsJsonDb.get_by_hunt.side_effect = RuntimeError("database gone")
+        return await real(*args)
+    if exit_ == "start":
+        w.sheets.unreadable = 2
+        w.sheets.get_page_name_by_id = AsyncMock(return_value="Plum")
+    return patch.object(w.svc, "_collect_orphan_tabs", collect)
+
+
+@pytest.mark.parametrize("mode", [(), ("apply",)])
+@pytest.mark.parametrize("exit_", ["start", "end", "records"])
+async def test_discord_says_the_tabs_were_not_looked_at(w, exit_, mode):
+    with _break_tabs(w, exit_), puzzles_cog(w) as cog:
+        ctx = await typed_in(w, cog, w.guild.get_channel(w.hunt.channel_id))
+        words = (*mode, "sheets")
+        await cog.reconcile.callback(cog, ctx, *words)
+        said = replies(ctx)
+    assert len(said) == 1
+    assert said[0].count(UNREAD) == 1 and ":warning: failures:" in said[0]
+    assert "changes needed" not in said[0]
+
+
+@pytest.mark.parametrize("mode", ["report", "apply"])
+@pytest.mark.parametrize("exit_", ["start", "end", "records"])
+async def test_the_dashboard_is_told_the_tabs_were_not_looked_at(w, exit_, mode):
+    cog = MagicMock(service=w.svc)
+    client = make_web_app("actions", cog=cog).test_client()
+    route_ctx = AsyncMock(return_value=(make_hunt_ctx(), w.hunt, cog, w.guild, None))
+    with w.patched(), _break_tabs(w, exit_), \
+            patch("bot.web.auth.session", {"user": {"id": 1, "username": "t"}}), \
+            patch("bot.web.actions._route_ctx", route_ctx), \
+            patch("bot.web.actions._visible_hunt_by_uid", MagicMock()), \
+            patch("bot.web.actions._audit", AsyncMock()):
+        resp = await client.post(f"/api/hunts/U1/reconcile?mode={mode}&part=sheets")
+        body = await resp.get_json()
+    assert resp.status_code == 200
+    assert body["failures"] == [{"target": "sheet tabs", "error": UNREAD}]
+    assert body["orphan_tabs"] == []

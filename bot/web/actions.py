@@ -4277,10 +4277,12 @@ async def reconcile(uid):
     It limits the orphan delete the same way.
 
     Returns {ok, part, actions, orphan_channels, orphan_tabs, stray_files,
-    deleted, kept_channels, kept_tabs, in_use_unknown, failures}. stray_files (files hunts) are
-    reported only, never deleted. kept_channels, kept_tabs: how many of each the
-    orphan delete left because they belong to something now; in_use_unknown: it
-    stopped because that could not be read.
+    deleted, failed, kept_channels, kept_tabs, in_use_unknown, failures}.
+    orphan_channels, orphan_tabs: what is still there. stray_files (files hunts)
+    are reported only, never deleted. failed: how many the orphan delete could
+    not delete. kept_channels, kept_tabs: how many of each it left because they
+    belong to something now; in_use_unknown: it stopped because that could not
+    be read.
     """
     ctx, hunt_obj, cog, guild, err = await _route_ctx(
         _visible_hunt_by_uid(uid), tier="organiser")
@@ -4304,7 +4306,7 @@ async def reconcile(uid):
     apply = mode in ("apply", "apply-orphans")
     report = await cog.service.reconcile(guild, hunt_obj, apply=apply, part=part)
 
-    deleted = 0
+    deleted = failed = 0
     if mode == "apply-orphans":
         confirmed = set(body.get("confirmed_orphans") or [])
         report_orphan_names = {name for _, name in report.orphan_channels} | \
@@ -4314,9 +4316,8 @@ async def reconcile(uid):
                 "error": "orphan_confirmation_mismatch",
                 "expected": sorted(report_orphan_names),
             }), 400
-        deleted_count, _ = await cog.service.delete_orphans(
+        deleted, failed = await cog.service.delete_orphans(
             guild, hunt_obj, report, part=part)
-        deleted = deleted_count
 
     await _audit("reconcile", hunt_uid=uid,
                  detail=f"mode={mode}" + ("" if part == PART_ALL else f" part={part}"))
@@ -4335,6 +4336,7 @@ async def reconcile(uid):
                         for fid, name in report.stray_files],
         "failures": [{"target": t, "error": e} for t, e in report.failures],
         "deleted": deleted,
+        "failed": failed,
         "kept_channels": len(report.in_use_channels),
         "kept_tabs": len(report.in_use_tabs),
         "in_use_unknown": report.in_use_unknown,

@@ -48,7 +48,9 @@ export function reconcileAppliedMessage(actions: { kind: string }[]): string {
 /** What the orphan delete says it did, and what it left (as !reconcile does:
  *  _format_orphans_deleted in bot/cogs/puzzles.py). */
 export function orphansDeletedMessage(
-  result: Pick<ReconcileResult, "deleted" | "kept_channels" | "kept_tabs" | "in_use_unknown">,
+  result: Pick<
+    ReconcileResult, "deleted" | "kept_channels" | "kept_tabs" | "in_use_unknown" | "failed"
+  >,
 ): string {
   const channels = result.kept_channels ?? 0;
   const tabs = result.kept_tabs ?? 0;
@@ -58,6 +60,7 @@ export function orphansDeletedMessage(
   ].filter(Boolean).join(" and ");
   let text = `Deleted ${result.deleted} orphan(s).`;
   if (kept) text += ` ${kept} ${channels + tabs === 1 ? "was" : "were"} kept: in use now.`;
+  if (result.failed) text += ` ${result.failed} could not be deleted.`;
   if (result.in_use_unknown) {
     text += " The bot couldn't check what is in use, so nothing more was deleted. " +
       "Run it again to finish.";
@@ -111,7 +114,7 @@ export function ReconcilePanel({ uid }: { uid: string }) {
         setReport(data);
         notifications.show({
           message: orphansDeletedMessage(data),
-          color: data.in_use_unknown ? "yellow" : "green",
+          color: data.in_use_unknown || data.failed ? "yellow" : "green",
         });
         setOrphanConfirmOpen(false);
       },

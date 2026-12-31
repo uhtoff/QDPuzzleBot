@@ -787,6 +787,8 @@ def test_apply_twice_is_convergent_for_healthy_hunt():
     guild = _guild_with(channels=[chan], categories=[cat])
     _with_chat(cat, guild)
     gcog = _gcog(page_name="Tide")  # tab present
+    gcog.sheet_list = AsyncMock(return_value={"sheets": [
+        {"properties": {"sheetId": 42, "title": "Tide"}}]})
     bot = MagicMock(); bot.get_cog.return_value = gcog
     svc = PuzzleService(bot, notifier=AsyncMock())
     p = _puzzle(channel_id=111, channel_name="tide", google_page_id="42", tags=[10])
@@ -1983,7 +1985,7 @@ def _run_engine(part, *, apply):
         moves.overdue_in_hunt.return_value = [
             {"puzzle_id": 2, "kind": ps.sheet_moves.SOLVE, "attempts": 3}]
         files.group_files.return_value = [
-            {"spreadsheet_id": "GRP", "in_solved_folder": True}]
+            {"spreadsheet_id": "GRP", "in_solved_folder": True, "notes_page_id": None}]
         report = asyncio.run(svc.reconcile(_guild_with(), _files_hunt(), apply=apply, **kw))
     return report, gcog, bot, channel_m, place_m, moves, files
 
