@@ -1,24 +1,23 @@
 Reference Sheet			 	Formulae																			Conditional Formatting
 Helpful Links			 	Base Functions	Formula	Fake Cell	Fake Cell 2	Formula to Copy					Fake Array
 General Tips			 	Combine contents of cells	=CONCATENATE($CELLRANGE)			=CONCATENATE($N$3:$N$6)					Puzz	4	1								.	.				Sudoku:			1	2
-Resource	Description	Link	 	Get part of a string	=MID($CELL,starting position,length)	Mathe()magicians		=MID(G4,5,1)					l	2	2													WIP			4	5	6				8		6
+Resource	Description	Link	 	Get part of a string	=MID($CELL,starting position,length)	Treasure()hunters		=MID(G4,5,1)					l	2	2													WIP			4	5	6				8		6
 Have you tried?	Ideas for when you're stuck	https://puzzles.mit.edu/resources/haveyoutried.pdf	 	VLOOKUP	=VLOOKUP($CELL,$CELLRANGE,#,FALSE)	4		=VLOOKUP(G5,{$O$3:$O$6,$N$3:$N$6},2,FALSE)					eh	3	5								R	R							7	8						5
 "Google Sheet 
-Tricks"	Advanced Google sheet tricks	https://docs.google.com/spreadsheets/d/1mTVD0KtjbU6-wp1mvYU_abrjdCmnP9focRa1qp36rrY/edit#gid=1892885407	 	Get length	=LEN($CELL)	Math emagicians		=LEN(G6)						1	4								O	O
-			 	Get first letter	=LEFT($CELL)	Math emagicians		=LEFT(G7)					unt	0	3								Y	Y								2						5
-Word Tools			 	Make everything uppercase	=UPPER($CELL)	Math emagicians		=UPPER(G8)															G	G
+Tricks"	Advanced Google sheet tricks	https://docs.google.com/spreadsheets/d/1mTVD0KtjbU6-wp1mvYU_abrjdCmnP9focRa1qp36rrY/edit#gid=1892885407	 	Get length	=LEN($CELL)	Treasure hunters		=LEN(G6)						1	4								O	O
+			 	Get first letter	=LEFT($CELL)	Treasure hunters		=LEFT(G7)					unt	0	3								Y	Y								2						5
+Word Tools			 	Make everything uppercase	=UPPER($CELL)	Treasure hunters		=UPPER(G8)															G	G
 Resource	Description	Link	 	Combine contents of cells with delimiter	=JOIN(delimiter,$CELLRANGE)	see Fake Array		"=JOIN("","",$N$3:$N$7)"					Fake Array 2										B	B
 Nutrimatic	Anagrams, Pattern Matching	https://nutrimatic.org/	 	Switch row and columns	=TRANSPOSE($CELLRANGE)			=TRANSPOSE(N3:N6)						T	E	S	T		S	A	D		P	P							7
 Qat	Pattern Finding/Matching	https://www.quinapalus.com/qat.html	 	Count # of a specific value	=COUNTIF($CELLRANGE,value)	see Fake Array		"=COUNTIF(N3:N7,""l"")"						W			R	H	O
-Onelook	Dictionary searching and Thesaurus	https://www.onelook.com/	 	Find and replace specific values	=SUBSTITUTE($CELL,old value,new value)	Math emagicians		"=SUBSTITUTE(G12,""Arith"",""Allo"")"						O	K	A	Y		R
-Regex Dictionary	Regex dictionary	https://www.visca.com/regexdict/	 	Replace all but A-Z	"=REGEXREPLACE($CELL,""[^A-Za-z]+"","""")"	Math emagicians		"=REGEXREPLACE(G13,""[^A-Za-z]+"","""")"											R
-"Util Heavy Duty 
-Anagram Solver"	For big anagrams with lots of unknowns	https://util.in/solver	 	Convert to base 10	=DECIMAL(# in different base, source base)	10010	2	=DECIMAL(G14,H14)											Y						Pentomino reference
-IAS	Iterative Anagram Solver	https://boulter.com/anagram/	 	Split contents of cell	=SPLIT($CELL,thing to split by)	Math emagicians		"=SPLIT(G15,"" "")"
+Onelook	Dictionary searching and Thesaurus	https://www.onelook.com/	 	Find and replace specific values	=SUBSTITUTE($CELL,old value,new value)	Treasure hunters		"=SUBSTITUTE(G12,""Treasure"",""Scavenger"")"						O	K	A	Y		R
+Regex Dictionary	Regex dictionary	https://www.visca.com/regexdict/	 	Replace all but A-Z	"=REGEXREPLACE($CELL,""[^A-Za-z]+"","""")"	Treasure hunters		"=REGEXREPLACE(G13,""[^A-Za-z]+"","""")"											R
+IAS	Iterative Anagram Solver	https://boulter.com/anagram/	 	Convert to base 10	=DECIMAL(# in different base, source base)	10010	2	=DECIMAL(G14,H14)											Y						Pentomino reference
 "Wordsmith Anagram 
-Solver"	Anagram solver	http://wordsmith.org/anagram/	 	Repeat contents of cell	=REPT($CELL,# of times)	Team		=REPT(G16,3)						1						5	7					F	F		L			I		T	T	T		V				Z	Z
+Solver"	Anagram solver	http://wordsmith.org/anagram/	 	Split contents of cell	=SPLIT($CELL,thing to split by)	Treasure hunters		"=SPLIT(G15,"" "")"
 "The Word Finder 
-Anagram Solver"	Anagrams, partial anagrams	https://www.thewordfinder.com/anagram-solver/	 	Sort data by one column	=SORT($CELLRANGE,column # to sort by,TRUE)	see Fake Array		=SORT(N3:P7,3,TRUE)									2	4							F	F			L			I			T			V					Z
+Anagram Solver"	Anagrams, partial anagrams	https://www.thewordfinder.com/anagram-solver/	 	Repeat contents of cell	=REPT($CELL,# of times)	Team		=REPT(G16,3)						1						5	7					F	F		L			I		T	T	T		V				Z	Z
+			 	Sort data by one column	=SORT($CELLRANGE,column # to sort by,TRUE)	see Fake Array		=SORT(N3:P7,3,TRUE)									2	4							F	F			L			I			T			V					Z
 			 																6							F			L			I			T			V	V	V			Z	Z
 Crosswords			 																										L	L		I
 Resource	Description	Link	 																3							Y						I												N
@@ -26,25 +25,25 @@ Wordplays	Reliable-ish Crossword solver	https://www.wordplays.com/crossword-solv
 Xwordinfo	Crossword Solver (NYT)	https://www.xwordinfo.com/	 																							Y		P	P		U		U		X	X	X		W	W			N
 Eobar	Cryptic Clue helper	https://eobar.org/Crossbar.php											Fake Array 3													Y		P			U	U	U			X				W	W		N
 Cryptic Clue Guide	Beginner's guide to cryptic clues	https://puzzling.stackexchange.com/questions/45984/cryptic-clue-guide/45985#45985		Named Functions - Main	Formula	Fake Cell	Fake Cell 2	Formula to Copy					SLANT
-Cryptics	IDs some cryptic indicators	https://cjquines.com/cryptlight/		ANSWERIZE - Removes all non-alphanumeric, capitalizes everything	=ANSWERIZE($CELL)	m'a: TH'emagici.ans		=ANSWERIZE(G25)					TORAH
-xword	Crossword Transcription	https://xword.group/		Len of ANSWERIZED string	=LEN(ANSWERIZE($CELL))	m'a: TH'emagici.ans		=LEN(ANSWERIZE(G26))					EULER
-Crossword parser	Convert image crossword to sheets	http://www.npinsker.me/puzzles/crossword/		Nutrimatic (JS function)	=NUTRIMATIC($CELL,result count)	"""o_"""		=TRANSPOSE(NUTRIMATIC(G27,3))					NIEVE												Useful Symbols
-				Automatic Nutrimatic Link	=NUTRIMATIC_LINK($CELL)	"""<aaaceghiimmnst>"""		=NUTRIMATIC_LINK(G28)					OSSIE
+Cryptics	IDs some cryptic indicators	https://cjquines.com/cryptlight/		ANSWERIZE - Removes all non-alphanumeric, capitalizes everything	=ANSWERIZE($CELL)	t'r: EA'surehunte.rs		=ANSWERIZE(G25)					TORAH
+xword	Crossword Transcription	https://xword.group/		Len of ANSWERIZED string	=LEN(ANSWERIZE($CELL))	t'r: EA'surehunte.rs		=LEN(ANSWERIZE(G26))					EULER
+Crossword parser	Convert image crossword to sheets	http://www.npinsker.me/puzzles/crossword/											NIEVE												Useful Symbols
+				Automatic Nutrimatic Link	=NUTRIMATIC_LINK($CELL)	"""<aeerrstu>"""		=NUTRIMATIC_LINK(G28)					OSSIE
 Codes and Ciphers				Split cell into one cell per character	=SPLIT_INTO_CELLS(CELL)	Team		=SPLIT_INTO_CELLS(G29)																	♟	♜	♞	♝	♛	♚		↖	↑	↗		╱
-Resource	Description	Link		INDEX_INTO - Indexes into the answerized string	=INDEX_INTO(CELL,NUMBER)	Mathem agicians	3	=INDEX_INTO(G30,H30)					Fake Array 4												♙	♖	♘	♗	♕	♔		←	✪	→		✓
+Resource	Description	Link		INDEX_INTO - Indexes into the answerized string	=INDEX_INTO(CELL,NUMBER)	Tr easurehunters	3	=INDEX_INTO(G30,H30)					Fake Array 4												♙	♖	♘	♗	♕	♔		←	✪	→		✓
 dCode	Tons of ciphers and other solvers	https://www.dcode.fr/en		ENUMERATE - Convert a cell into enumeration	=ENUMERATE(CELL)	Isn't th_s a cool function?		=ENUMERATE(G31)										1	2	3												↙	↓	↘		☀
-CyberChef	"Create modular cipher ""recipes"""	https://gchq.github.io/CyberChef/		Reverse a string	=REVERSE(CELL)	Mathem agicians		=REVERSE(G32)						4	5	6		7
+CyberChef	"Create modular cipher ""recipes"""	https://gchq.github.io/CyberChef/		Reverse a string	=REVERSE(CELL)	Treasure hunters		=REVERSE(G32)						4	5	6		7
 Cryptii	"Another modular cipher ""recipe"" tool"	https://cryptii.com/		WOF - Turns a range into a nutrimatic query, treating multi-letter cells as multiple possibilities	=WOF(CELLRANGE)	See fake array		=WOF(N3:N7)						8			9								Ⓐ	Ⓑ	Ⓒ	Ⓓ	Ⓔ	Ⓕ	Ⓖ	Ⓗ	Ⓘ	Ⓙ	Ⓚ	Ⓛ	︎Ⓜ︎
 Monkey	Decent for semaphore and braille	http://www.npinsker.me/puzzles/monkey/		Index into sentence by word	=INDEX_INTO_WORD(CELL, NUMBER)	Okay just a little	2	=INDEX_INTO_WORD(G34,H34)						10											Ⓝ	Ⓞ	Ⓟ	Ⓠ	Ⓡ	Ⓢ	Ⓣ	Ⓤ	Ⓥ	Ⓦ	Ⓧ	Ⓨ	Ⓩ
 														11												⓪	①	②	③	④	⑤	⑥	⑦	⑧	⑨	⑩
 Grid-Based Logic Puzzles														12				13
 Resource	Description	Link												14											ɪ	ɚ	ʊ		θ	ð		ŋ		♠	♥	♣	♦
-Noq	Logic Puzzle Solver	https://www.mstang.xyz/noq		Named Functions - Encodings	Formula	Fake Cell	Fake Cell 2	Formula to Copy																	ɛ	ə	ʌ		ʃ	ʒ		ʔ		♤	♡	♧	♢
+Noq	Logic Puzzle Solver	https://www.noq.solutions/		Named Functions - Encodings	Formula	Fake Cell	Fake Cell 2	Formula to Copy																	ɛ	ə	ʌ		ʃ	ʒ		ʔ		♤	♡	♧	♢
 Penpa	Create Logic Grids	https://rjrudman.github.io/penpa-edit/		A1Z26 # -> word (with MOD)	=A1Z26(CELL)	2 31 4		=A1Z26(G39)						Across				Down							æ	ɑ	ɔ		ʧ	ʤ
 Puzz Link	Create logic grids	https://puzz.link/list.html		A1Z26 letter -> #	=A1Z26(CELL)	RED		=A1Z26(G40)						1	[BL]OB			1
 Puzzle List	Big list of puzzle types	http://www.cross-plus-a.com/puzzles.htm		Braille (Letters only)	=BRAILLE(CELL)	HI THERE		"=CONCATENATE(ARRAYFORMULA(IF(MID(upper(G41),SEQUENCE(LEN(G41)),1)="" "",""/"",IFERROR(CHAR(10240 + FIND(MID(upper(G41),SEQUENCE(LEN(G41)),1), ""A B K L CIF MSP E H O R DJG NTQ U V X Z W Y"")),""""))))"						4				2							⋯	⋮	⋰	⋱
-Sudoku Solver	Sudoku solver	https://www.f-puzzles.com/		Periodic Table (# -> Symbols)	=PERIODIC_TO(CELL)	22 23 8		=PERIODIC_TO(G42)						7				3							↔	↕
-				Periodic Table (Symbol -> #)	=PERIODIC_FROM(CELL)	W H At		=PERIODIC_FROM(G43)						8	PARSLEY			4
+Sudoku Solver	Sudoku solver	https://www.f-puzzles.com/		Periodic Table (# -> Symbols)	=PERIODIC(CELL)	22 23 8		=PERIODIC(G42)						7				3							↔	↕
+						W H At		=PERIODIC(G43)						8	PARSLEY			4
 Phonetics / IPA				Scrabble sum	=SCRABBLE(CELL)	Potato		=SCRABBLE(G44)						10				5	PRANCE
 Resource	Description	Link		Convert a string to morse	=MORSE_TO(CELL)	A test?		=MORSE_TO(G45)						11				6
 Phoneme Search	Search for words using phonemes (IPA)	https://www.rhymedesk.com/phonemes		Convert a string from morse	=MORSE_FROM(CELL)	.- / - . ... - ..--..		=MORSE_FROM(G46)						12				9
@@ -57,11 +56,11 @@ Sets of things	Find sets of things by the number of things in the set	https://ph
 "List of List 
 of Lists"	"Lots of lists of things from
 Wikipedia"	https://en.wikipedia.org/wiki/List_of_lists_of_lists		Split string into all N-grams (substrings)	=NGRAMS_ALL(CELL,NUMBER)	A BIG TEAM	3	=NGRAMS_ALL(G53,H53)																	Different / new
-				Split string into separate groups of N	=NGRAMS(CELL,NUMBER)	MA#2THE MAGICIANS	3	"=JOIN("" "",ARRAYFORMULA(MID(ANSWERIZE(G54),1+H54*(sequence(CEILING(Len(ANSWERIZE(G54))/H54))-1),H54)))"																	/θ/	thigh, ether						/ð/	thy, either
-Music				Rotate string by N letters	=ROTATE(CELL,NUMBER)	MATHEMAGICIANS	5	=ROTATE(G55,H55)																	/ʃ/	shy, mission						/ʒ/	vision
-Resource	Description	Link		Eigenletters	=EIGENLETTER(CELL,CELL2)	MATHEMAGICIANS	MAGIC	=EIGENLETTER(G56,H56)																	/ʧ/	chest						/ʤ/	jest
+				Split string into separate groups of N	=NGRAMS(CELL,NUMBER)	TR#2EASURE HUNTERS	3	"=JOIN("" "",ARRAYFORMULA(MID(ANSWERIZE(G54),1+H54*(sequence(CEILING(Len(ANSWERIZE(G54))/H54))-1),H54)))"																	/θ/	thigh, ether						/ð/	thy, either
+Music				Rotate string by N letters	=ROTATE(CELL,NUMBER)	TREASUREHUNTERS	8	=ROTATE(G55,H55)																	/ʃ/	shy, mission						/ʒ/	vision
+Resource	Description	Link		Eigenletters	=EIGENLETTER(CELL,CELL2)	TREASUREHUNTERS	PLEASURE	=EIGENLETTER(G56,H56)																	/ʧ/	chest						/ʤ/	jest
 "Reverse Music
-Search"	Search for music by playing the song	Shazam AHA Music SoundHound Midomi		Subtract - Delete letters in string 2 from string 1	=SUBTRACT(CELL,CELL2)	MATHEMAGICIANS	ARITHC	=SUBTRACT(G57,H57)																	/j/	yes
+Search"	Search for music by playing the song	Shazam AHA Music SoundHound		Subtract - Delete letters in string 2 from string 1	=SUBTRACT(CELL,CELL2)	TREASUREHUNTERS	TREASURE	=SUBTRACT(G57,H57)																	/j/	yes
 "Tapping/Melody 
 Search"	Search for music by tapping or melody	https://www.musipedia.org/		Caesar	=CAESAR(CELL,SHIFT)	Primero + 3 is	3	=CAESAR(G58,H58)																	/ŋ/	sing						/ʔ/	uh-oh
 Song Facts	Music database + browse by useful categories	https://www.songfacts.com/categories		Count number of times a substring appears	=COUNT_IN(CELL,SUBSTRING)	ABSTRACTION	A	=COUNT_IN(G59,H59)
@@ -70,27 +69,26 @@ Rate Your Music	Music database	https://rateyourmusic.com/		Just all letters from
 Other								C																	/æ/	bat						/ʊ/	book							/au/	cow
 Resource	Description	Link						...																	/ɛ/	bet						/u/	boot							/ei/	bait
 "Reverse Image 
-Search"	Reverse Image Search	Huntress Yandex Google Bing Tineye																							/ɪ/	bit						/ʌ/	but							/oi/	boy
-"Util Word Search 
-Solver"	A word search / boggle solver	https://util.in/wordsearch																							/i/	beet						/ə/	ago							/ɚ/	burr
-Quipqiup	Cryptograms	https://www.quipqiup.com/																							/ɔ/	"bought (when diff. from ""bot"")"
-Photo Editor	Online Image Editor (Photoshop)	Photopea Kleki		Named Functions - Misc	Formula	Fake Cell	Fake Cell 2	Formula to Copy
-Util	Useful multipurpose tools	https://util.in/		First letters	=FIRST_LETTERS(CELL_RANGE)	See fake array 3		=FIRST_LETTERS(N24:N28)
-qhex Tools	Extraction Helper and more	https://tools.qhex.org/		Middle Letters	=MIDDLE_LETTERS(CELL_RANGE)	See fake array 3		=MIDDLE_LETTERS(N24:N28)
-Letterboxd	Film database + lists	https://letterboxd.com/		Last letters	=LAST_LETTERS(CELL_RANGE)	See fake array 3		=LAST_LETTERS(N24:N28)																	Borders
-IMDB	Movie Database	https://www.imdb.com/		Diagonal letters	=DIAGONAL_LETTERS(CELL_RANGE)	See fake array 3		=DIAGONAL_LETTERS(N24:N28)																		Alt+Shift+1: top border										1
-OCR	Image Transcription	https://www.onlineocr.net/		Prime factorise a number (small)	=FACTORIZE(CELL)	1428570		=FACTORIZE(G72)																				+2: right border							4		2
-Sheet copier	Copy from sheets w/ borders	https://partiallyorde.red/sheets-copy-paste/		Country Maps	=COUNTRY_MAP(COUNTRY_CODE)	IN		=COUNTRY_MAP(G73)																				+3: bottom border								3
-Flag ID	Help identify flags	https://flagid.org/		Country Flag	=COUNTRY_FLAG(COUNTRY_CODE)	GB		=COUNTRY_FLAG(G74)																				+4: left border
-Unicode	IDs Unicode chars from drawing	https://shapecatcher.com		Extract from grid - Given two grids, get all chars in Grid1 corresponding to marked numbers in Grid2	=EXTRACT_FROM_GRID(GRID1, GRID2)	See fake array 2		=EXTRACT_FROM_GRID(N10:V15,N16:V21)																				+6: clear borders
-Unicode parser	ID Unicodes from string	https://www.kreativekorp.com/charset/whatis/																										+7: all borders
-NPL Flat Helper	Flat Solver	http://wiki.puzzlers.org/dokuwiki/doku.php?id=solving:bases
+Search"	Reverse Image Search	Search by Image Yandex Google Bing Tineye																							/ɪ/	bit						/ʌ/	but							/oi/	boy
+Quipqiup	Cryptograms	https://www.quipqiup.com/																							/i/	beet						/ə/	ago							/ɚ/	burr
+Photo Editor	Online Image Editor (Photoshop)	Photopea Kleki																							/ɔ/	"bought (when diff. from ""bot"")"
+qhex Tools	Extraction Helper and more	https://tools.qhex.org/		Named Functions - Misc	Formula	Fake Cell	Fake Cell 2	Formula to Copy
+Letterboxd	Film database + lists	https://letterboxd.com/		First letters	=FIRST_LETTERS(CELL_RANGE)	See fake array 3		=FIRST_LETTERS(N24:N28)
+IMDB	Movie Database	https://www.imdb.com/		Middle Letters	=MIDDLE_LETTERS(CELL_RANGE)	See fake array 3		=MIDDLE_LETTERS(N24:N28)
+OCR	Image Transcription	https://www.onlineocr.net/		Last letters	=LAST_LETTERS(CELL_RANGE)	See fake array 3		=LAST_LETTERS(N24:N28)																	Borders
+Flag ID	Help identify flags	https://flagid.org/		Diagonal letters	=DIAGONAL_LETTERS(CELL_RANGE)	See fake array 3		=DIAGONAL_LETTERS(N24:N28)																		Alt+Shift+1: top border										1
+Unicode	IDs Unicode chars from drawing	https://shapecatcher.com		Prime factorise a number (small)	=FACTORIZE(CELL)	1428570		=FACTORIZE(G72)																				+2: right border							4		2
+Unicode parser	ID Unicodes from string	https://www.kreativekorp.com/charset/whatis/		Country Maps	=COUNTRY_MAP(COUNTRY_CODE)	IN		=COUNTRY_MAP(G73)																				+3: bottom border								3
+NPL Flat Helper	Flat Solver	https://www.puzzlers.org/solving-and-constructing/base-finding-tool/		Country Flag	=COUNTRY_FLAG(COUNTRY_CODE)	GB		=COUNTRY_FLAG(G74)																				+4: left border
 "Great Circle 
-Mapper"	Draw Lines On Map	http://www.gcmap.com
-Replit	Run Code In-Browser	http://repl.it/
-Wiki Crawler	Crawl wikipedia category trees	https://petscan.wmflabs.org/																							Weird Grids
+Mapper"	Draw Lines On Map	http://www.gcmap.com		Extract from grid - Given two grids, get all chars in Grid1 corresponding to marked numbers in Grid2	=EXTRACT_FROM_GRID(GRID1, GRID2)	See fake array 2		=EXTRACT_FROM_GRID(N10:V15,N16:V21)																				+6: clear borders
+Replit	Run Code In-Browser	http://repl.it/																										+7: all borders
+Wiki Crawler	Crawl wikipedia category trees	https://petscan.wmflabs.org/
 Rhyme Zone	Find rhyming words	https://www.rhymezone.com/
-Dropquote Solver	Solve dropquotes	https://cjquines.com/dropquote/		Crossword list from grid (Given a grid, get words in it)	=CROSSWORD_LIST(RANGE)	See fake array 2		=CROSSWORD_LIST(O10:T14)																	"=image(""https://cdn.discordapp.com/attachments/401190547387318274/614971627821727768/Rightslanttransparent.png"",2)"	"=image(""https://cdn.discordapp.com/attachments/401190547387318274/614970994771361800/Leftslanttransparent.png"",2)"			"=image(""https://cdn.discordapp.com/attachments/401190547387318274/614971627821727768/Rightslanttransparent.png"",2)"			"=image(""https://cdn.discordapp.com/attachments/401190547387318274/614970994771361800/Leftslanttransparent.png"",2)"			"=image(""https://cdn.discordapp.com/attachments/401190547387318274/614971627821727768/Rightslanttransparent.png"",2)"	"=image(""https://cdn.discordapp.com/attachments/401190547387318274/614970994771361800/Leftslanttransparent.png"",2)"			"=image(""https://cdn.discordapp.com/attachments/401190547387318274/614971627821727768/Rightslanttransparent.png"",2)"	"=image(""https://cdn.discordapp.com/attachments/401190547387318274/614970994771361800/Leftslanttransparent.png"",2)"				"=image(""https://cdn.discordapp.com/attachments/401190547387318274/614971627821727768/Rightslanttransparent.png"",2)"
+Dropquote Solver	Solve dropquotes	https://cjquines.com/dropquote/
+																									Weird Grids
+
+				Crossword list from grid (Given a grid, get words in it)	=CROSSWORD_LIST(RANGE)	See fake array 2		=CROSSWORD_LIST(O10:T14)																	"=image(""https://cdn.discordapp.com/attachments/401190547387318274/614971627821727768/Rightslanttransparent.png"",2)"	"=image(""https://cdn.discordapp.com/attachments/401190547387318274/614970994771361800/Leftslanttransparent.png"",2)"			"=image(""https://cdn.discordapp.com/attachments/401190547387318274/614971627821727768/Rightslanttransparent.png"",2)"			"=image(""https://cdn.discordapp.com/attachments/401190547387318274/614970994771361800/Leftslanttransparent.png"",2)"			"=image(""https://cdn.discordapp.com/attachments/401190547387318274/614971627821727768/Rightslanttransparent.png"",2)"	"=image(""https://cdn.discordapp.com/attachments/401190547387318274/614970994771361800/Leftslanttransparent.png"",2)"			"=image(""https://cdn.discordapp.com/attachments/401190547387318274/614971627821727768/Rightslanttransparent.png"",2)"	"=image(""https://cdn.discordapp.com/attachments/401190547387318274/614970994771361800/Leftslanttransparent.png"",2)"				"=image(""https://cdn.discordapp.com/attachments/401190547387318274/614971627821727768/Rightslanttransparent.png"",2)"
 																													"=image(""https://cdn.discordapp.com/attachments/401190547387318274/614970994771361800/Leftslanttransparent.png"",2)"			"=image(""https://cdn.discordapp.com/attachments/401190547387318274/614971627821727768/Rightslanttransparent.png"",2)"		"=image(""https://cdn.discordapp.com/attachments/401190547387318274/614971627821727768/Rightslanttransparent.png"",2)"			"=image(""https://cdn.discordapp.com/attachments/401190547387318274/614970994771361800/Leftslanttransparent.png"",2)"	"=image(""https://cdn.discordapp.com/attachments/401190547387318274/614971627821727768/Rightslanttransparent.png"",2)"			"=image(""https://cdn.discordapp.com/attachments/401190547387318274/614970994771361800/Leftslanttransparent.png"",2)"			"=image(""https://cdn.discordapp.com/attachments/401190547387318274/614970994771361800/Leftslanttransparent.png"",2)"
 																																													"=image(""https://cdn.discordapp.com/attachments/401190547387318274/614970994771361800/Leftslanttransparent.png"",2)"
 																									"=image(""https://cdn.discordapp.com/attachments/401190547387318274/614970994771361800/Leftslanttransparent.png"",2)"	"=image(""https://cdn.discordapp.com/attachments/401190547387318274/614971627821727768/Rightslanttransparent.png"",2)"				"=image(""https://cdn.discordapp.com/attachments/401190547387318274/614971627821727768/Rightslanttransparent.png"",2)"		"=image(""https://cdn.discordapp.com/attachments/401190547387318274/614970994771361800/Leftslanttransparent.png"",2)"													"=image(""https://cdn.discordapp.com/attachments/401190547387318274/614971627821727768/Rightslanttransparent.png"",2)"
@@ -110,13 +108,13 @@ Dropquote Solver	Solve dropquotes	https://cjquines.com/dropquote/		Crossword lis
 
 				Extract only lowercase letters	"=REGEXREPLACE($CELL,""[^a-z]+"","""")"	tX eaYm		"=REGEXREPLACE(G100,""[^a-z]+"","""")"
 				First letter of every word		A google a day		"=TEXTJOIN("""",TRUE,ARRAYFORMULA(LEFT(SPLIT(G101,"" ""),1)))"
-				Remove the nth letter of a cell		mAthemagician	7	=UPPER(LEFT(G102,H102-1)&RIGHT(G102,LEN(G102)-H102))
-				Alphabetize letters in a cell without repeats		mAthemagician		=ARRAYFORMULA(CONCATENATE(UNIQUE(SORT(MID(UPPER(G103),SEQUENCE(LEN(G103)),1)))))
-				Cycle cell to it's most alphabetical state		mAthemagician		=UPPER(INDEX(sort(arrayformula(mid(G104&G104,sequence(len(G104)),len(G104)))),1))
-				Substraction: Letters in string 1 but not string 2 (no repeats)		mAthemagician	TEAM	=concatenate(sort(unique(filter(Mid(UPPER(G105),sequence(len(G105)),1),COUNTIF(Mid(UPPER(H105),sequence(len(H105)),1), Mid(UPPER(G105),sequence(len(G105)),1))=0))))
-				Substraction: Letters in string 1 but not string 2 (no repeats, unsorted)		mAthemagician	TEAM	=concatenate(unique(filter(Mid(UPPER(G106),sequence(len(G106)),1),COUNTIF(Mid(UPPER(H106),sequence(len(H106)),1), Mid(UPPER(G106),sequence(len(G106)),1))=0)))
-				Common letters between two cells		A TEAM	mAthemagician	=concatenate(sort(filter(Mid(G107,sequence(len(G107)),1),COUNTIF(Mid(H107,sequence(len(H107)),1), Mid(G107,sequence(len(G107)),1)))))
-				Common letters between two cells (no repeats)		A TEAM	mAthemagician	=concatenate(sort(unique(filter(Mid(G108,sequence(len(G108)),1),COUNTIF(Mid(H108,sequence(len(H108)),1), Mid(G108,sequence(len(G108)),1))))))
+				Remove the nth letter of a cell		tReasurehunters	7	=UPPER(LEFT(G102,H102-1)&RIGHT(G102,LEN(G102)-H102))
+				Alphabetize letters in a cell without repeats		tReasurehunters		=ARRAYFORMULA(CONCATENATE(UNIQUE(SORT(MID(UPPER(G103),SEQUENCE(LEN(G103)),1)))))
+				Cycle cell to it's most alphabetical state		tReasurehunters		=UPPER(INDEX(sort(arrayformula(mid(G104&G104,sequence(len(G104)),len(G104)))),1))
+				Substraction: Letters in string 1 but not string 2 (no repeats)		tReasurehunters	TEAM	=concatenate(sort(unique(filter(Mid(UPPER(G105),sequence(len(G105)),1),COUNTIF(Mid(UPPER(H105),sequence(len(H105)),1), Mid(UPPER(G105),sequence(len(G105)),1))=0))))
+				Substraction: Letters in string 1 but not string 2 (no repeats, unsorted)		tReasurehunters	TEAM	=concatenate(unique(filter(Mid(UPPER(G106),sequence(len(G106)),1),COUNTIF(Mid(UPPER(H106),sequence(len(H106)),1), Mid(UPPER(G106),sequence(len(G106)),1))=0)))
+				Common letters between two cells		A TEAM	tReasurehunters	=concatenate(sort(filter(Mid(G107,sequence(len(G107)),1),COUNTIF(Mid(H107,sequence(len(H107)),1), Mid(G107,sequence(len(G107)),1)))))
+				Common letters between two cells (no repeats)		A TEAM	tReasurehunters	=concatenate(sort(unique(filter(Mid(G108,sequence(len(G108)),1),COUNTIF(Mid(H108,sequence(len(H108)),1), Mid(G108,sequence(len(G108)),1))))))
 				Longest substring of a given word such that it's in alphabetical order		oxygen		"=INDEX(SORT({flatten(ARRAYFORMULA(ifna(regexextract(MID(UPPER(G109),MOD(SEQUENCE(LEN(G109),LEN(G109)),LEN(G109))+1,FLOOR(SEQUENCE(LEN(G109),LEN(G109))/LEN(G109))),""^A*B*C*D*E*F*G*H*I*J*K*L*M*N*O*P*Q*R*S*T*U*V*W*X*Y*Z*$""),""""))),flatten(ARRAYFORMULA(LEN(ifna(regexextract(MID(UPPER(G109),MOD(SEQUENCE(LEN(G109),LEN(G109)),LEN(G109))+1,FLOOR(SEQUENCE(LEN(G109),LEN(G109))/LEN(G109))),""^A*B*C*D*E*F*G*H*I*J*K*L*M*N*O*P*Q*R*S*T*U*V*W*X*Y*Z*$""),""""))))},2,FALSE),1,1)"
 				Alphabetize words	"=JOIN("" "",SORT(TRANSPOSE(SPLIT(A1,"" ""))))"	Silver Blue Black		"=JOIN("" "",SORT(TRANSPOSE(SPLIT(G110,"" ""))))"
 				Nutrimatic - Anagram sections	"=LOWER(""<""&CONCATENATE(ARRAYFORMULA(""(""&$CELLRANGE&"")""))&"">"")"			"=LOWER(""<""&CONCATENATE(ARRAYFORMULA(""(""&N9:N12&"")""))&"">"")"						MAKE_CROSSWORD output
@@ -139,7 +137,7 @@ Dropquote Solver	Solve dropquotes	https://cjquines.com/dropquote/		Crossword lis
 
 				Nutrimatic	Copy these in a Nutrimatic Query
 				_ for any letter, specific letters otherwise	wh__l_f_______		"=HYPERLINK(""https://nutrimatic.org/?q=""&F130&""&comp=2000000"",""Nutri"")"
-				Anagrammed letters	<mathemagicians>		"=HYPERLINK(""https://nutrimatic.org/?q=""&F131&""&comp=2000000"",""Nutri"")"
+				Anagrammed letters	<treasurehunters>		"=HYPERLINK(""https://nutrimatic.org/?q=""&F131&""&comp=2000000"",""Nutri"")"
 				1 letter from each, in order	[red][orange][yellow][blue]		"=HYPERLINK(""https://nutrimatic.org/?q=""&F132&""&comp=2000000"",""Nutri"")"
 				Anagram sections	"""<(an)(ari)(cy)(thm)>"""		"=HYPERLINK(""https://nutrimatic.org/?q=""&F133&""&comp=2000000"",""Nutri"")"
 				Single word only	"""_la_"""		"=HYPERLINK(""https://nutrimatic.org/?q=""&F134&""&comp=2000000"",""Nutri"")"
@@ -150,14 +148,14 @@ Dropquote Solver	Solve dropquotes	https://cjquines.com/dropquote/		Crossword lis
 				`word in Nutri	(One letter changed)	maybe	"=LOWER(TEXTJOIN(""|"",true,ARRAYFORMULA(LEFT(G139,SEQUENCE(LEN(G139))-1)&""_""&RIGHT(G139,LEN(G139)-SEQUENCE(LEN(G139))))))"
 				Subsequence		maybe	"=JOIN(""?"",SPLIT_INTO_CELLS(G140))&""?"""
 
-				OpenAI	Have OpenAI reply to your questions			Edit secret key in JS to make it work
-				OpenAI reply	"=AI(""Text for AI to reply to"")"	capital of Argentina (just the answer)		=AI(G143)
-				Categorise	=CATEGORIZE(categories,input)	Asia	London	=CATEGORIZE(G144:G149,H144)
-						Europe
-						North America
-						South America
-						Africa
-						Oceania
+
+
+
+
+
+
+
+
 
 				Regex	Copy these in a REGEXREPLACE or REGEXMATCH
 				Lowercase only	[^a-z]+
@@ -165,3 +163,124 @@ Dropquote Solver	Solve dropquotes	https://cjquines.com/dropquote/		Crossword lis
 				First letter x	\bx.*
 				Last latter x	.*x\b
 				Alphabetical order word	^A*B*C*D*E*F*G*H*I*J*K*L*M*N*O*P*Q*R*S*T*U*V*W*X*Y*Z*$
+
+
+				Named Functions - More Encodings & Ciphers	Formula	Fake Cell	Fake Cell 2	Formula to Copy
+				Every way to spell a word in element symbols (one per column)	=BFG_AS_ELEMENTS(CELL)	BACON		=BFG_AS_ELEMENTS(G160)
+				Braille dot numbers -> letters (0 = space, contractions too)	=BFG_BRAILLE(CELL)	125 24 0 2345 125 15 1235 15		=BFG_BRAILLE(G161)
+				Morse, either direction (works out which)	=BFG_MORSE(CELL)	SOS		=BFG_MORSE(G162)
+				Morse, either direction (works out which)	=BFG_MORSE(CELL)	... --- ...		=BFG_MORSE(G163)
+				Semaphore: two arm directions per letter, pairs separated by spaces	=BFG_SEMAPHORE(CELL)	S SW S W		=BFG_SEMAPHORE(G164)
+				Word value, A=1 ... Z=26 (CAPITALS only)	=BFG_WORD_VALUE(CELL)	HELLO		=BFG_WORD_VALUE(G165)
+				Substitution cipher: decode with the cipher alphabet (CAPITALS)	=BFG_CIPHER_DECRYPT(CELL,CIPHER_ALPHABET)	ITSSG	QWERTYUIOPASDFGHJKLZXCVBNM	=BFG_CIPHER_DECRYPT(G166,H166)
+				Substitution cipher: build the key from a known plaintext (- = unknown)	=BFG_CIPHER_KEY(CIPHERTEXT,PLAINTEXT)	ITSSG	HELLO	=BFG_CIPHER_KEY(G167,H167)
+
+				Vigenere decrypt (spacing and punctuation kept)	=BFG_VIGENERE_DECRYPT(CELL,KEY)	LXFOPV EF RNHR	LEMON	=BFG_VIGENERE_DECRYPT(G169,H169)
+				Vigenere encrypt (CAPITALS only: lower case is left alone)	=BFG_VIGENERE_ENCRYPT(CELL,KEY)	ATTACK AT DAWN	LEMON	=BFG_VIGENERE_ENCRYPT(G170,H170)
+				Bitwise XOR of two binary strings	=BFG_XOR(CELL,CELL2)	1010	0110	=BFG_XOR(G171,H171)
+				Atbash cipher (spacing and punctuation kept)	=BFG_ATBASH(CELL)	ATTACK AT DAWN		=BFG_ATBASH(G172)
+				Binary -> letters (can have inconsistent number of bits)	=BFG_BINARY(CELL)	1000 101 1100 01100 1111		=BFG_BINARY(G173)
+				3-trit ternary -> letters	=BFG_TERNARY(CELL)	022 12 110 110 120		=BFG_TERNARY(G174)
+				US state abbreviation <-> State	=BFG_STATES(CELL)	AK		=BFG_STATES(G175)
+				Named Functions - Numbers & Bases	Formula	Fake Cell	Fake Cell 2	Formula to Copy
+				Base N -> base 10	=BFG_BASE_10(CELL,BASE)	FF	16	=BFG_BASE_10(G177,H177)
+				Base 10 -> base N (negative bases work too)	=BFG_BASE_N(NUMBER,BASE)	255	16	=BFG_BASE_N(G178,H178)
+				Base 10 -> base N (negative bases work too)	=BFG_BASE_N(NUMBER,BASE)	10	-2	=BFG_BASE_N(G179,H179)
+				Letters -> number, like column letters (A=1, Z=26, AA=27)	=BFG_BASE_ALPHA_FROM(CELL)	AB		=BFG_BASE_ALPHA_FROM(G180)
+				Number -> letters, like column letters	=BFG_BASE_ALPHA_TO(NUMBER)	28		=BFG_BASE_ALPHA_TO(G181)
+				Digital root (sum digits until one is left)	=BFG_DIGITAL_ROOT(NUMBER)	9875		=BFG_DIGITAL_ROOT(G182)
+				Factorial	=BFG_FACTORIAL(NUMBER)	5		=BFG_FACTORIAL(G183)
+				Named Functions - More Letter Manipulation	Formula	Fake Cell	Fake Cell 2	Formula to Copy
+				Letters two strings share, with repeats (FALSE) or once each (TRUE)	=BFG_COMMON_LETTERS(CELL,CELL2,NO_REPEATS)	TREASUREHUNTERS	TEAMMATE	=BFG_COMMON_LETTERS(G185,H185,FALSE)
+				Same as BFG_COMMON_LETTERS	=BFG_LETTER_AND(CELL,CELL2,NO_REPEATS)	TREASUREHUNTERS	TEAMMATE	=BFG_LETTER_AND(G186,H186,TRUE)
+				Letters in exactly one of the two strings	=BFG_LETTER_XOR(CELL,CELL2)	PLANET	PLATE	=BFG_LETTER_XOR(G187,H187)
+				Letters of the alphabet a string does not use	=BFG_LETTER_NOT(CELL)	THE QUICK BROWN FOX		=BFG_LETTER_NOT(G188)
+				Letter bank: letters sorted, TRUE = each once	=BFG_LETTER_BANK(CELL,NO_REPEATS)	MISSISSIPPI	True	=BFG_LETTER_BANK(G189,H189)
+				Letter frequency table	=BFG_FREQUENCY(RANGE)	MISSISSIPPI		=BFG_FREQUENCY(G190)
+
+
+
+				Reorder letters by a list of positions	=BFG_PERMUTE(CELL,POSITIONS)	CAT	2 1 3	=BFG_PERMUTE(G194,H194)
+				Rotate a string left by N	=CYCLE_STRING(CELL,NUMBER)	ABCDE	2	=CYCLE_STRING(G195,H195)
+				Letter N of a string, wrapping round the end	=BFG_LOOP_INDEX(CELL,NUMBER)	ABC	5	=BFG_LOOP_INDEX(G196,H196)
+				Word N of a sentence (same as INDEX_INTO_WORD)	=INDEX_INTO_SENTENCE(CELL,NUMBER)	Okay just a little	2	=INDEX_INTO_SENTENCE(G197,H197)
+				Named Functions - Grids & Ranges	Formula	Fake Cell	Fake Cell 2	Formula to Copy
+				Number a crossword grid (# = black square)	=BFG_CROSSWORD_NUMBER(GRID)	grid in formula		"=BFG_CROSSWORD_NUMBER({"""","""","""";"""",""#"","""";"""","""",""""})"
+
+
+				Number every non-# cell in reading order	=BFG_ACROSTIC_NUMBER(GRID)	grid in formula		"=BFG_ACROSTIC_NUMBER({""A"",""#"",""B"";""C"",""D"",""#""})"
+
+				Double acrostic: fill a numbered grid from the clue answers (clues = letters row over numbers row, K:M below)	=BFG_DOUBLE_ACROSTIC(GRID,CLUES)	grid in formula	clues in K:M	=BFG_DOUBLE_ACROSTIC({1,2,3},K205:M206)
+										T	A	C
+										3	1	2
+				Game of Life: next generation (1 = alive; input grid in Q:U)	=BFG_LIFE(RANGE)	grid in Q:U		=BFG_LIFE(Q207:U211)								0	0	0	0	0
+																0	0	1	0	0
+																0	0	1	0	0
+																0	0	1	0	0
+																0	0	0	0	0
+				Spiral of * (rows, columns)	=BFG_SPIRAL(ROWS,COLUMNS)	5	5	=BFG_SPIRAL(G212,H212)
+
+
+
+
+				Count separate regions of one letter in a grid	=COMPONENT_COUNT(GRID,LETTER)	grid in formula	A	"=COMPONENT_COUNT({""A"",""A"",""B"";""B"",""A"",""B"";""A"",""B"",""B""},H217)"
+				Read a letter grid in the order a number grid gives	=NUMBERED_GRID(LETTER_GRID,NUMBER_GRID)	grids in formula		"=NUMBERED_GRID({""C"",""A"",""T""},{3,1,""""})"
+
+				Crossword from grid + answers (BFG version of MAKE_CROSSWORD)	=BFG_MAKE_CROSSWORD(GRID,ACROSS_NUMBERS,ACROSS_WORDS,DOWN_NUMBERS,DOWN_WORDS)	See Fake Array 4		=BFG_MAKE_CROSSWORD(O31:U37,O40:O48,P40:P48,S40:S46,T40:T46)
+
+
+
+
+
+
+				Add GAP blank rows after every GROUP rows	=BFG_RESPACE(RANGE,GAP,GROUP)	1	2	"=BFG_RESPACE({""A"";""B"";""C"";""D""},G227,H227)"
+
+
+
+
+
+				Sort by answer length (letters and digits only)	=SORT_BY_LENGTH(RANGE)	list in formula		"=SORT_BY_LENGTH({""PEAR"";""FIG"";""BANANA""})"
+
+
+				Items in the first range that are not in the second	=SUBTRACT_RANGE(RANGE,RANGE2)	lists in formula		"=SUBTRACT_RANGE({""RED"";""GREEN"";""BLUE""},{""GREEN""})"
+
+				Turn a range into an array literal to paste into a formula	=BFG_CONSTRUCT(RANGE)	See Fake Array		=BFG_CONSTRUCT(N3:N7)
+				Put pieces in order by following from -> to links (pieces / from / to in K:M)	=CYCLIC_ORDER(RANGE,FROM,TO)	pieces in K:M		=CYCLIC_ORDER(K239:K241,L239:L241,M239:M241)		ZLE	2	3
+										HUNT	3	4
+										PUZ	1	2
+
+				Same as CYCLIC_ORDER	=CYCLE_EXTRACT(RANGE,FROM,TO)	pieces in K:M above		=CYCLE_EXTRACT(K239:K241,L239:L241,M239:M241)
+
+
+				Rotate (turn) a range 90 deg cw	=BFG_ROTATE(RANGE)	See Right								1	2	3		=BFG_ROTATE(O246:Q248)
+														4	5	6
+														7	8	9
+				Flip a range horizontally	=BFG_FLIP_H(RANGE)	See Right								1	2	3		=BFG_FLIP_H(O249:Q251)
+														4	5	6
+														7	8	9
+				Flip a range vertically	=BFG_FLIP_V(RANGE)	See Right								1	2	3		=BFG_FLIP_V(O252:Q254)
+														4	5	6
+														7	8	9
+
+				Named Functions - More Misc	Formula	Fake Cell	Fake Cell 2	Formula to Copy
+				Apply a function N times	=BFG_ITERATE(LAMBDA(x,...),START,N)	1	10	=BFG_ITERATE(LAMBDA(x,x*2),G257,H257)
+				Progress bar from a range of checkboxes	=BFG_PROGRESS(RANGE)	list in formula		=BFG_PROGRESS({TRUE,FALSE,TRUE,TRUE})
+				Lego set name from its number (looks it up on brickset.com)	=BFG_LEGO_SET(NUMBER)	10179		=BFG_LEGO_SET(G259)
+				Prints Chess emoji	=BFG_CHESS()									=BFG_CHESS()
+
+				Letters a partly known Braille cell could be (dots 1-6: 1 = raised, 0 = flat, ? = unknown)	=BFG_BRAILLE_OPTIONS(PATTERN)	1?0000		=BFG_BRAILLE_OPTIONS(G262)
+				Enumeration of a phrase (punctuation kept)	=BFG_ENUMERATE(CELL)	MERRY-GO-ROUND		=BFG_ENUMERATE(G263)
+				Split a string into groups of N letters	=BFG_GROUPS(CELL,GROUP_SIZE)	ABCDEFG	3	=BFG_GROUPS(G264,H264)
+				Named Functions - Even More	Formula	Fake Cell	Fake Cell 2	Formula to Copy
+				Same as PERIODIC	=ATOMIC(CELL)	22 23 8		=ATOMIC(G266)
+				Scrabble score ([ ] = double, { } = triple, ( ) = zero)	=BFG_SCRABBLE(CELL)	QU[I]{Z}		=BFG_SCRABBLE(G267)
+				Scrabble value of one tile	=BFG_SCRABBLE_TILE(LETTER)	Q		=BFG_SCRABBLE_TILE(G268)
+				Take one string's letters away from another (result sorted)	=BFG_LETTER_SUBTRACT(CELL,CELL2)	TEAMMATE	MEAT	=BFG_LETTER_SUBTRACT(G269,H269)
+				Put the spacing and punctuation of one text onto another	=BFG_REPUNCT(LETTERS,PATTERN)	ZGGZXPZGWZDM	ATTACK AT DAWN	=BFG_REPUNCT(G270,H270)
+				Repeat a string to an exact length	=BFG_SELF_PAD(CELL,LENGTH)	LEMON	12	=BFG_SELF_PAD(G271,H271)
+				Row of letters -> pattern (blank = _, several letters = [ ])	=WOF(RANGE)	list in formula		"=WOF({""C"","""",""TH""})"
+				Rotate (turn) a range 90 deg ccw	=TURN(RANGE)	See Right		=TURN(K273:M274)		1	2	3
+										4	5	6
+
+
+				The alphabet as a column (here: letter N of it)	=BFG_ALPHABET()	5		=INDEX(BFG_ALPHABET(),G277)
