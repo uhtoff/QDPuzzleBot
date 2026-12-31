@@ -187,6 +187,18 @@ async def test_fold_rejects_bad_destinations(web, dest_id, slug):
     web.cog.service.consolidate_to.assert_not_awaited()
 
 
+async def test_fold_refused_for_its_destination_says_why(web):
+    from bot.core.errors import FoldRefused
+    web.cog.service.consolidate_to.side_effect = FoldRefused(
+        "bad_destination", "Why, and what to do.")
+    resp = await web.client.post("/api/tag_groups/5/consolidate",
+                                 json={"destination_tag_group_id": 6})
+    assert resp.status_code == 400
+    assert await resp.get_json() == {"error": "bad_destination",
+                                     "message": "Why, and what to do."}
+    web.audit.assert_not_awaited()
+
+
 # --- a fold carries sheets (sheet engine stage 4) ----------------------------
 
 @pytest.mark.asyncio

@@ -64,7 +64,7 @@ from bot.core.locks import (_PUZZLE_LOCKS, puzzle_lock, puzzles_lock, convert_lo
                             group_type_done, hunt_create_lock,
                             hunt_sheet_lock, run_group_locked,
                             GROUP_MISSING, GROUP_BUSY, GROUP_DONE)
-from bot.core.errors import ChannelNameClash, SheetRefreshError
+from bot.core.errors import ChannelNameClash, FoldRefused, SheetRefreshError
 from bot.core.refusals import ALREADY_SOLVED
 from bot.core.name_list import MAX_NAMES, NameList, split_names
 from bot.core.reconcile import NEEDS_A_PERSON, PART_ALL, PART_DISCORD, PART_SHEETS
@@ -4229,6 +4229,16 @@ class Puzzles(commands.Cog):
                 f"for {hunt.name} - {tag_group.name}"
             )
 
+    def _target_of_chat(self, ctx):
+        """``(group, its target)`` when this channel is a targeted group's own
+        general chat, where a convert is about that group; else (None, None)."""
+        group = self.get_tag_group(ctx)
+        if (group is None or not group.target_puzzle_id
+                or group.chat_channel_id != ctx.channel.id):
+            return None, None
+        target = PuzzleJsonDb.get_by_attr(id=group.target_puzzle_id)
+        return (group, target) if target is not None else (None, None)
+
     async def _run_convert_to_type(
         self, ctx, new_type, channel_type, *, error_if_not_meta, wrong_state_msg, success_msg,
     ):
@@ -4237,9 +4247,16 @@ class Puzzles(commands.Cog):
         channel type, which is_target state is valid to convert from
         (error_if_not_meta: True = metas only, False = non-metas only,
         None = any — convert_to_type promotes a bare puzzle in place), and the
-        wrong-state/success message text. Mirrors the web equivalent,
-        _convert_to_type_handler (bot/web/actions.py)."""
-        if (puzzle := self.get_puzzle(ctx)) is None:
+        wrong-state/success message text. *success_msg* is given the group, what
+        to call the puzzle, and the summary. Mirrors the web equivalent,
+        _convert_to_type_handler (bot/web/actions.py).
+
+        In a targeted group's own chat it acts on that group's target, except for
+        the one that only promotes a non-target (!convert_to_meta)."""
+        chat_group = None
+        if (puzzle := self.get_puzzle(ctx)) is None and error_if_not_meta is not False:
+            chat_group, puzzle = self._target_of_chat(ctx)
+        if puzzle is None:
             # A plain Group's chat channel has no puzzle: the promote commands
             # promote the group itself, as the dashboard's change-type does.
             tag_group = self.get_tag_group(ctx)
@@ -4256,17 +4273,26 @@ class Puzzles(commands.Cog):
         # puzzle is re-read under it, and its state checked there (G4), rather
         # than trusting the pre-lock snapshot.
         try:
-            tag_group, summary = await self._convert_to_type_locked(
-                ctx, puzzle, new_type, error_if_not_meta=error_if_not_meta,
-                wrong_state_msg=wrong_state_msg)
+            if chat_group is None:
+                tag_group, summary = await self._convert_to_type_locked(
+                    ctx, puzzle, new_type, error_if_not_meta=error_if_not_meta,
+                    wrong_state_msg=wrong_state_msg)
+            else:   # the chat's group is what was meant, so its target must still be this
+                tag_group, summary = await self._convert_to_type_locked(
+                    ctx, puzzle, new_type, require_target=chat_group.id)
         except RuntimeError as e:
+            if chat_group is not None and str(e) == "target_changed":
+                await ctx.send(f":x: {chat_group.name}'s target has just changed, so nothing "
+                               "was changed. Run the command again.")
+                return
             # A mini's refusal code ("is_mini") is spoken as its one sentence.
             await ctx.send(f":x: {MINI_REFUSALS.get(str(e), e)}")
             return
         self.set_tag_group(ctx, tag_group)
         self.set_channel_type(ctx, channel_type)
         await self.info(ctx, update=True)
-        await ctx.send(success_msg(tag_group, summary))
+        what = "this puzzle" if chat_group is None else puzzle.name
+        await ctx.send(success_msg(tag_group, what, summary))
 
     async def _convert_to_type_locked(self, ctx, puzzle, new_type, *, require_target=None,
                                       error_if_not_meta=None, wrong_state_msg="",
@@ -4282,8 +4308,9 @@ class Puzzles(commands.Cog):
         refuses with RuntimeError(wrong_state_msg), as the web twin
         _convert_to_type_handler does.
 
-        ``require_target=<tag_group id>`` (!make_target's retype, and
-        !convert_to_group, whose question named that group) refuses with
+        ``require_target=<tag_group id>`` (!make_target's retype, a convert typed
+        in the group's chat, and !convert_to_group, whose question named that
+        group) refuses with
         RuntimeError("target_changed") when, under the locks, the puzzle is no
         longer THAT group's target: convert_to_type would otherwise promote it
         into a NEW group of its own, or retype a different group.
@@ -4835,8 +4862,8 @@ class Puzzles(commands.Cog):
             ctx, "Metapuzzle", "Metapuzzle",
             error_if_not_meta=False,
             wrong_state_msg="This puzzle is already a metapuzzle.",
-            success_msg=lambda tag_group, summary: (
-                ":white_check_mark: I've converted this puzzle into a metapuzzle within the "
+            success_msg=lambda tag_group, what, summary: (
+                f":white_check_mark: I've converted {what} into a metapuzzle within the "
                 f"category, other puzzles can now be tagged to it using its meta code {tag_group.group_code}."
             ),
         )
@@ -4848,17 +4875,17 @@ class Puzzles(commands.Cog):
 
         Usage: `!convert_to_capstone`
         Example: `!convert_to_capstone`
-        Run in the puzzle's channel. A regular puzzle is promoted in place
-        (like !convert_to_meta, but straight to capstone); a meta's feeders
-        flip feeds → informs. Organisers/admins only. In a plain group's chat it
-        changes the group: a puzzle there with the group's name is offered as its
-        capstone, or a new one is made."""
+        Run in the puzzle's channel, or a meta group's own general chat. A regular
+        puzzle is promoted in place (like !convert_to_meta, but straight to
+        capstone); a meta's feeders flip feeds → informs. Organisers/admins only.
+        In a plain group's chat it changes the group: a puzzle there with the
+        group's name is offered as its capstone, or a new one is made."""
         await self._run_convert_to_type(
             ctx, "Capstone", "Capstone",
             error_if_not_meta=None,
             wrong_state_msg="",
-            success_msg=lambda tag_group, summary: (
-                f":white_check_mark: I've converted this puzzle into a capstone. "
+            success_msg=lambda tag_group, what, summary: (
+                f":white_check_mark: I've converted {what} into a capstone. "
                 f"Other puzzles can inform it using its code {tag_group.group_code}. {summary}"
             ),
         )
@@ -4870,7 +4897,8 @@ class Puzzles(commands.Cog):
 
         Usage: `!convert_to_runaround`
         Example: `!convert_to_runaround`
-        Run in the puzzle's channel. A regular puzzle is promoted in place;
+        Run in the puzzle's channel, or a meta group's own general chat. A regular
+        puzzle is promoted in place;
         a meta keeps its membership edges. Organisers/admins only. In a plain group's
         chat it changes the group: a puzzle there with the group's name is offered
         as its runaround, or a new one is made."""
@@ -4878,8 +4906,8 @@ class Puzzles(commands.Cog):
             ctx, "Runaround", "Runaround",
             error_if_not_meta=None,
             wrong_state_msg="",
-            success_msg=lambda tag_group, summary: (
-                f":white_check_mark: I've converted this puzzle into a runaround. {summary}"
+            success_msg=lambda tag_group, what, summary: (
+                f":white_check_mark: I've converted {what} into a runaround. {summary}"
             ),
         )
 
@@ -4901,11 +4929,7 @@ class Puzzles(commands.Cog):
             await ctx.defer()
         puzzle = self.get_puzzle(ctx)
         if puzzle is None:
-            # A targeted group's general chat: the command is about that group.
-            chat_of = self.get_tag_group(ctx)
-            if (chat_of is not None and chat_of.target_puzzle_id
-                    and chat_of.chat_channel_id == ctx.channel.id):
-                puzzle = PuzzleJsonDb.get_by_attr(id=chat_of.target_puzzle_id)
+            _chat_group, puzzle = self._target_of_chat(ctx)
         if puzzle is None:
             await ctx.channel.send(":x: This doesn't appear to be a puzzle.")
             return
@@ -4972,15 +4996,16 @@ class Puzzles(commands.Cog):
 
         Usage: `!convert_to_metapuzzle`
         Example: `!convert_to_metapuzzle`
-        Run in a meta puzzle's channel; feeders revert to the 'feeds' edge.
+        Run in a meta puzzle's channel, or its group's own general chat; feeders
+        revert to the 'feeds' edge.
         Organisers/admins only. In a plain group's chat it changes the group, as
         `!convert_to_meta` does there."""
         await self._run_convert_to_type(
             ctx, "Metapuzzle", "Metapuzzle",
             error_if_not_meta=True,
             wrong_state_msg="This puzzle is not a meta. Use `!convert_to_meta` to promote a feeder.",
-            success_msg=lambda tag_group, summary: (
-                f":white_check_mark: I've converted this puzzle into a metapuzzle. {summary}"
+            success_msg=lambda tag_group, what, summary: (
+                f":white_check_mark: I've converted {what} into a metapuzzle. {summary}"
             ),
         )
 
@@ -5087,6 +5112,11 @@ class Puzzles(commands.Cog):
         full = (f":x: Couldn't consolidate: the category **{dest.name}** is in is full, and it "
                 f"belongs to another group. Give **{dest.name}** its own category first, or "
                 f"choose another group.")
+
+        def refusal(exc):
+            if isinstance(exc, FoldRefused):
+                return f":x: Couldn't consolidate: {exc.message}"
+            return full if str(exc) == "destination_full" else f":x: Couldn't consolidate ({exc})."
         try:
             async with puzzles_lock([meta.target_puzzle_id]):
                 await self.service.consolidate_to(
@@ -5106,12 +5136,9 @@ class Puzzles(commands.Cog):
                         await self.service.consolidate_to(
                             ctx.guild, hunt, meta, dest, force=True, warnings=warnings)
                 except RuntimeError as exc2:
-                    return await ctx.send(full if str(exc2) == "destination_full"
-                                          else f":x: Couldn't consolidate ({exc2}).")
-            elif str(exc) == "destination_full":
-                return await ctx.send(full)
+                    return await ctx.send(refusal(exc2))
             else:
-                return await ctx.send(f":x: Couldn't consolidate ({exc}).")
+                return await ctx.send(refusal(exc))
         await ctx.send(
             f":white_check_mark: Consolidated **{meta.name}** into **{dest.name}**.")
         await _send_warnings(ctx, warnings)
@@ -5133,14 +5160,26 @@ class Puzzles(commands.Cog):
 
         Usage: `!convert_to_puzzle`
         Example: `!convert_to_puzzle`
-        Run in a meta puzzle's channel; other puzzles can no longer be tagged to it.
+        Run in the meta puzzle's own channel, not its group's general chat; other
+        puzzles can no longer be tagged to it.
         Its group ends, so the group's general chat is deleted: if it has one, you
         are asked first. Organisers/admins only. Alias: `!convert_to_feeder`."""
         # Hybrid-friendly sending: the question can outlast a slash command's window.
         if ctx.interaction:
             await ctx.defer()
         if (puzzle := self.get_puzzle(ctx)) is None:
-            await ctx.channel.send(":x: This doesn't appear to be a puzzle.")
+            _group, target = self._target_of_chat(ctx)
+            if target is None:
+                await ctx.channel.send(":x: This doesn't appear to be a puzzle.")
+                return
+            # The chat is deleted with its group, so not from inside it.
+            channel = ctx.guild.get_channel(target.channel_id)
+            if channel is None:
+                await ctx.send(f":x: Nothing was changed. {target.name}'s channel is gone: "
+                               "`!reconcile apply` makes it again. Then run this there.")
+                return
+            await ctx.send(f":x: Nothing was changed. Run this in {channel.mention}: it makes "
+                           f"{target.name} an ordinary puzzle and ends the group.")
             return
         elif puzzle.is_target is False:
             await ctx.channel.send(":x: This puzzle is already a feeder.")
@@ -6457,12 +6496,13 @@ class Puzzles(commands.Cog):
                              description="Rename this group, its category and channel")
     @is_organiser()
     async def rename_group(self, ctx, *, group_name: str):
-        """*Rename this group and its Discord category/channel.*
+        """*Rename this group, its Discord category/channel and its general chat.*
 
         Usage: `!rename_group new name`
         Example: `!rename_group the wonderland`
         Run from the group's target-puzzle channel, or from a regular group's
-        channel. Organisers/admins only. Alias: `!rename_metapuzzle`.
+        channel. Its general chat (`<group>-general`) is renamed too.
+        Organisers/admins only. Alias: `!rename_metapuzzle`.
         Does NOT rename the target puzzle."""
         tag_group = self._resolve_group_for_rename(ctx)
         if tag_group is None:

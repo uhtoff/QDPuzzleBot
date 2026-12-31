@@ -41,7 +41,9 @@ from bot.store.hunt_data import HuntData
 from bot.core.locks import (GROUP_BUSY, group_file_lock, hunt_create_lock, rollup_lock,
                             puzzle_lock, run_group_locked)
 from bot.core.team_name import clean_team_name
-from bot.core.errors import ChannelNameClash, OldTargetNotDeleted, SheetRefreshError
+from bot.core.errors import (
+    ChannelNameClash, FoldRefused, OldTargetNotDeleted, SheetRefreshError,
+)
 from bot.core.sheet_tables import (
     EVIDENCE_TABLE_NAME, MATCHING_FEEDERS_TABLE_NAME, MATCHING_METAS_TABLE_NAME,
     AmbiguousTables, contribution_table_name, given_answers_table_name, given_minis_table_name, select_table,
@@ -1378,14 +1380,19 @@ class PuzzleService:
                     if fresh is not None:
                         await step(fresh)
 
-            # Before the step, so that one which fails cannot leave what may be
-            # a plain group's chat on the orphan list, which gets deleted.
-            if (not tag_group.chat_channel_id and not tag_group.has_target
-                    and tag_group.id not in found):
-                kept.update(ch.id for ch in group_chat.spare_channels(
-                    guild, tag_group, taken | relinked))
-
             try:
+                # Before the step, so that one which fails cannot leave what may be
+                # a plain group's chat on the orphan list, which gets deleted.
+                if (not tag_group.chat_channel_id and not tag_group.has_target
+                        and tag_group.id not in found):
+                    try:
+                        spares = group_chat.spare_channels(guild, tag_group, taken | relinked)
+                    except Exception:
+                        # Which of them may be the chat is not known: keep them all.
+                        home = category_layout.primary_category(guild, tag_group)
+                        kept.update(ch.id for ch in (home.text_channels if home else ()))
+                        raise
+                    kept.update(ch.id for ch in spares)
                 if not apply:
                     await step(tag_group)
                 elif await run_group_locked(
@@ -7603,7 +7610,8 @@ class PuzzleService:
         Raises RuntimeError("no_target_puzzle") if meta's target is missing,
         "discord_error" if the one request that moves the channels failed, or a
         chat would not move (channels already moved stay moved; try again),
-        "bad_destination" if the destination has no category, "destination_full" if
+        "bad_destination" (a FoldRefused, whose message says why) if the destination
+        has no category or lives in one this fold deletes, "destination_full" if
         it lives in another group's category that has no room for every channel that moves,
         or "would_overflow" if placing the channels would push the destination past
         the soft cap and not *force*. Returns *destination*. *warnings*: a list that
@@ -7615,12 +7623,21 @@ class PuzzleService:
         if dest_primary is None:
             dest_primary = category_layout._home_category(guild, destination)
         if dest_primary is None:
-            raise RuntimeError("bad_destination")
+            raise FoldRefused(
+                "bad_destination",
+                f"{destination.name} has no Discord category to fold into. "
+                "Choose another group.")
 
         chat = group_chat.channel(guild, meta)
         used_chat = (chat if chat is not None
                      and await group_chat.has_posts(chat, self.bot.user.id) else None)
         moves, owned = self._channels_to_consolidate(guild, hunt, meta, used_chat)
+        if dest_primary.id in {category.id for category in owned}:
+            raise FoldRefused(
+                "bad_destination",
+                f"{destination.name} is in {meta.name}'s own Discord category, and a fold "
+                f"deletes that category. Give {destination.name} its own category first, or "
+                "choose another group.")
         moving_chats: list[tuple[Any, Any]] = (
             [(used_chat, meta)] if used_chat is not None else [])
         for category in owned:

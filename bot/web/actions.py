@@ -51,7 +51,7 @@ from bot.core.answers import (
     MAX_ANSWER_LENGTH, AnswerCountShort, AnswerTooLong, answer_count, is_declared,
     normalize_answer, would_reopen_on_remove,
 )
-from bot.core.errors import ChannelNameClash, SheetRefreshError
+from bot.core.errors import ChannelNameClash, FoldRefused, SheetRefreshError
 from bot.core.reconcile import PART_ALL, PART_SHEETS, RECONCILE_PARTS
 from bot.core.given import (
     MAX_GIVEN_PER_PASTE, GivenOnMini, GivenTooLong, TooManyGiven, duplicates, given_key,
@@ -3424,6 +3424,8 @@ async def consolidate_category(tag_group_id):
         async with puzzles_lock([meta.target_puzzle_id]):
             await cog.service.consolidate_to(
                 guild, hunt_obj, meta, dest, force=force, warnings=unfinished)
+    except FoldRefused as exc:
+        return jsonify({"error": str(exc), "message": exc.message}), 400
     except RuntimeError as exc:
         if str(exc) == "would_overflow":
             return jsonify({"error": "would_overflow"}), 409

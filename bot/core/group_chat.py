@@ -164,10 +164,11 @@ def adoptable(guild, groups) -> dict:
     return found
 
 
-def adopt(guild, hunt) -> list:
+def adopt(guild, hunt, recorded: "list | None" = None) -> list:
     """Record the chat of each of *hunt*'s groups that has none stored, making,
     renaming and deleting nothing. Returns the plain groups with a category for
-    which none was found."""
+    which none was found. *recorded*: a list each chat is added to as it is
+    recorded, so the caller has them even if a later one fails."""
     missing = []
     groups = TagGroupJsonDb.get_all(hunt.id)
     chats = adoptable(guild, groups)
@@ -178,6 +179,8 @@ def adopt(guild, hunt) -> list:
         if found is not None:
             TagGroupJsonDb.set_chat_channel(group.id, found.id)
             group.chat_channel_id = found.id
+            if recorded is not None:
+                recorded.append(found)
         elif (not group.has_target
               and category_layout.primary_category(guild, group) is not None):
             missing.append(group)

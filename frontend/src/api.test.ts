@@ -50,6 +50,14 @@ describe("friendlyError mini refusals", () => {
   });
 });
 
+describe("friendlyError bad_destination", () => {
+  it("shows the server's reason, with a fallback", () => {
+    const msg = "Plum is in Fern's own Discord category, and a fold deletes that category.";
+    expect(friendlyError({ error: "bad_destination", message: msg }, 400)).toBe(msg);
+    expect(friendlyError({ error: "bad_destination" }, 400)).toMatch(/no Discord category/);
+  });
+});
+
 describe("friendlyError teams_still_playing", () => {
   it("shows the server's message, with a fallback", () => {
     const msg = "2 team(s) are still playing **Big Hunt** — archive their servers to the hub first.";

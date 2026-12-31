@@ -141,19 +141,34 @@ class Settings(commands.Cog):
 
     async def _adopt_group_chats(self):
         """Record the chat channel of every group made before chats were stored,
-        in every hunt, archived ones included."""
+        in every hunt, archived ones included. Ends with one log line saying
+        what was done, also when that was nothing: the check after a deploy."""
+        recorded = hunts_with = failed = unlisted = 0
         for guild in list(self.bot.guilds):
             try:
                 hunts = HuntJsonDb.get_all_for_guild(guild.id)
             except Exception:
                 logger.exception("could not list the hunts of guild %s", guild.id)
+                unlisted += 1
                 continue
             for hunt in hunts:
+                chats: list = []
                 try:
-                    group_chat.adopt(guild, hunt)
+                    group_chat.adopt(guild, hunt, chats)
                 except Exception:
                     logger.exception("could not adopt the group chats of hunt %s", hunt.id)
+                    failed += 1
+                recorded += len(chats)
+                hunts_with += bool(chats)
                 await asyncio.sleep(0)
+
+        def count(number, noun):
+            return f"{number} {noun}{'' if number == 1 else 's'}"
+        line = (f"group chats at start-up: recorded {recorded} in {count(hunts_with, 'hunt')}, "
+                f"{count(failed, 'hunt')} failed")
+        if unlisted:
+            line += f", and the hunts of {count(unlisted, 'server')} could not be listed"
+        logger.info(line)
 
     @commands.Cog.listener()
     async def on_guild_join(self, guild):

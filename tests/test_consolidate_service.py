@@ -443,6 +443,43 @@ def _assert_folded(w):
     assert {"fern", "fennel"} <= set(w.names_in("Plum"))
 
 
+@pytest.mark.parametrize("force", [False, True])
+@pytest.mark.parametrize("split", [False, True])
+async def test_fold_into_a_group_living_in_ones_own_category_is_refused(split, force):
+    """Plum lives in Fern's category, which folding Fern would delete."""
+    w = World()
+    w.fern = w.group(3, "Fern", posts=[SOMEONE])
+    w.plum = w.group(1, "Plum", home=_named(w, "Fern"), posts=[SOMEONE])
+    w.puzzle(31, "Fennel", _named(w, "Fern"), {3: "feeds"})
+    if split:
+        # Plum in Fern's other category, not its first.
+        solved = w.split(w.fern)
+        for ch in (w.guild.get_channel(w.plum.category_id), w.guild.get_channel(PLUM_CHAT)):
+            ch.category_id = ch.really_in = solved.id
+    before = [(c.id, c.name, c.really_in, c.position) for c in w.guild.channels]
+    home = w.fern.category_id
+    with pytest.raises(RuntimeError, match="^bad_destination$") as refused:
+        await _fold(w, force=force)
+    assert refused.value.message == (
+        "Plum is in Fern's own Discord category, and a fold deletes that category. Give Plum "
+        "its own category first, or choose another group.")
+    assert [(c.id, c.name, c.really_in, c.position) for c in w.guild.channels] == before
+    assert w.guild.moves == [] and w.fern.category_id == home
+    assert _named(w, "Fern") is not None
+    w.group_db.commit.assert_not_called()
+    w.group_db.set_chat_channel.assert_not_called()
+
+
+async def test_two_groups_living_in_a_third_ones_category_can_still_fold():
+    """Fern has no category of its own to delete, so nothing is in the way."""
+    w = World()
+    w.elm = w.group(2, "Elm")
+    w.fern = w.group(3, "Fern", home=_named(w, "Elm"), posts=[SOMEONE])
+    w.plum = w.group(1, "Plum", home=_named(w, "Elm"), posts=[SOMEONE])
+    await _fold(w)
+    assert w.category_of(FERN_CHAT) == "Elm"
+
+
 async def test_fold_deletes_a_chat_nobody_has_used():
     w = _fold_world()
     await _fold(w)

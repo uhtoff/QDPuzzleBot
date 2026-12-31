@@ -621,3 +621,147 @@ async def test_voice_finds_the_hunt_from_a_chat(moved_to_general):
          patch("bot.cogs.voice.PuzzleJsonDb", w.puzzle_db), \
          patch("bot.cogs.voice.HuntJsonDb", w.hunt_db):
         assert _hunt_for(chat) is old
+
+
+# --- the other converts in a targeted group's own chat (Ruling U) ------------
+
+_RETYPES = [("convert_to_capstone", "Capstone"), ("convert_to_runaround", "Runaround"),
+            ("convert_to_metapuzzle", "Metapuzzle")]
+
+
+def _held_now(*ids):
+    from bot.core.locks import _PUZZLE_LOCKS
+    return {i for i in ids if _PUZZLE_LOCKS[i].locked()}
+
+
+async def _retype(w, command, chat, convert=None):
+    """*command* in the channel called *chat*: (convert_to_type, locks held in it, ctx, cog)."""
+    held = []
+
+    async def fake(guild, hunt, puzzle, new_type, **_kw):
+        held.append(_held_now(10, 20, 31))
+        group = next(g for g in w.groups if g.target_puzzle_id == puzzle.id)
+        group.type = new_type
+        return group, "2 edges changed"
+    with puzzles_cog(w) as cog:
+        cog.service.convert_to_type = AsyncMock(side_effect=convert or fake)
+        cog.info = AsyncMock()
+        ctx = await typed_in(w, cog, _channel(w, chat))
+        await asyncio.wait_for(getattr(cog, command).callback(cog, ctx), timeout=5)
+        return cog.service.convert_to_type, held, ctx, cog
+
+
+@pytest.mark.parametrize("command, new_type", _RETYPES)
+@pytest.mark.parametrize("chat, meta", [("plum-general", 10), ("fern-general", 20)])
+async def test_a_retype_in_a_targeted_chat_acts_on_that_group(command, new_type, chat, meta):
+    w, _plum, _fern = _folded()
+    w.puzzle(31, "Fennel", w.general, {meta // 10: "feeds"})
+    converted, held, ctx, cog = await _retype(w, command, chat)
+
+    converted.assert_awaited_once()
+    assert (converted.await_args.args[2].id, converted.await_args.args[3]) == (meta, new_type)
+    assert held == [{meta, 31}]           # the target and every member, as from its channel
+    cog.info.assert_awaited_once_with(ctx, update=True)
+    name = {10: "Plum", 20: "Fern"}[meta]
+    [reply] = replies(ctx)
+    assert reply.startswith(f":white_check_mark: I've converted {name} into a {new_type.lower()}.")
+    assert reply.endswith("2 edges changed")
+
+
+@pytest.mark.parametrize("command, new_type", _RETYPES)
+async def test_a_retype_in_the_metas_channel_is_as_it_was(command, new_type):
+    w, _plum, _fern = _folded()
+    converted, _held, ctx, _cog = await _retype(w, command, "plum")
+    assert converted.await_args.args[2].id == 10
+    assert replies(ctx)[0].startswith(
+        f":white_check_mark: I've converted this puzzle into a {new_type.lower()}.")
+
+
+@pytest.mark.parametrize("command, new_type", _RETYPES)
+async def test_a_retype_in_a_plain_groups_chat_still_promotes_it(command, new_type):
+    w, _plum, _fern = _folded()
+    category = w.guild.category("Moss")
+    moss = w.group_row(3, "Moss", category=category,
+                       chat=w.guild.channel("moss-general", category))
+    with puzzles_cog(w) as cog:
+        cog._promote_plain_group = AsyncMock()
+        cog.service.convert_to_type = AsyncMock()
+        ctx = await typed_in(w, cog, _channel(w, "moss-general"))
+        await getattr(cog, command).callback(cog, ctx)
+        cog._promote_plain_group.assert_awaited_once_with(ctx, moss, new_type)
+        cog.service.convert_to_type.assert_not_awaited()
+        assert replies(ctx) == []
+
+
+@pytest.mark.parametrize("command, new_type", _RETYPES)
+async def test_a_retype_elsewhere_in_the_category_is_still_refused(command, new_type):
+    w, plum, _fern = _folded()
+    w.guild.channel("side-talk", next(
+        c for c in w.guild.categories if c.id == plum.category_id))
+    converted, _held, ctx, _cog = await _retype(w, command, "side-talk")
+    converted.assert_not_awaited()
+    assert replies(ctx) == [NOT_A_PUZZLE]
+
+
+async def test_a_retype_whose_target_changed_while_it_waited_changes_nothing():
+    """Another swap got the locks first: the command was about the old target."""
+    from bot.core.locks import puzzle_lock
+    w, plum, _fern = _folded()
+    fig = w.puzzle(31, "Fig", w.general, {})
+    with puzzles_cog(w) as cog:
+        cog.service.convert_to_type = AsyncMock()
+        ctx = await typed_in(w, cog, _channel(w, "plum-general"))
+        async with puzzle_lock(10):
+            waiting = asyncio.create_task(cog.convert_to_capstone.callback(cog, ctx))
+            await asyncio.sleep(0.01)
+            plum.target_puzzle_id = fig.id
+        await asyncio.wait_for(waiting, timeout=5)
+        cog.service.convert_to_type.assert_not_awaited()
+    assert replies(ctx) == [":x: Plum's target has just changed, so nothing was changed. Run "
+                            "the command again."]
+
+
+async def test_convert_to_meta_in_a_targeted_chat_is_as_it_was():
+    """It promotes an ordinary puzzle, and a target is not one."""
+    w, _plum, _fern = _folded()
+    converted, _held, ctx, _cog = await _retype(w, "convert_to_meta", "plum-general")
+    converted.assert_not_awaited()
+    assert replies(ctx) == [NOT_A_PUZZLE]
+
+
+@pytest.mark.parametrize("chat, name", [("plum-general", "plum"), ("fern-general", "fern")])
+async def test_convert_to_puzzle_in_a_targeted_chat_says_where_to_run_it(chat, name):
+    w, _plum, _fern = _folded()
+    with puzzles_cog(w) as cog:
+        cog.service.convert_to_puzzle = AsyncMock()
+        cog._confirm_group_chat_goes = AsyncMock(return_value=True)
+        ctx = await typed_in(w, cog, _channel(w, chat))
+        await cog.convert_to_puzzle.callback(cog, ctx)
+        cog.service.convert_to_puzzle.assert_not_awaited()
+        cog._confirm_group_chat_goes.assert_not_awaited()
+        assert replies(ctx) == [
+            f":x: Nothing was changed. Run this in {_channel(w, name).mention}: it makes "
+            f"{name.capitalize()} an ordinary puzzle and ends the group."]
+
+
+async def test_convert_to_puzzle_in_a_chat_whose_metas_channel_has_gone():
+    w, _plum, _fern = _folded()
+    w.guild.channels.remove(_channel(w, "plum"))
+    with puzzles_cog(w) as cog:
+        cog.service.convert_to_puzzle = AsyncMock()
+        ctx = await typed_in(w, cog, _channel(w, "plum-general"))
+        await cog.convert_to_puzzle.callback(cog, ctx)
+        cog.service.convert_to_puzzle.assert_not_awaited()
+        [reply] = replies(ctx)
+    assert reply == (":x: Nothing was changed. Plum's channel is gone: `!reconcile apply` makes "
+                     "it again. Then run this there.")
+
+
+async def test_convert_to_puzzle_in_a_plain_groups_chat_is_as_it_was():
+    w, _plum, _fern = _folded()
+    w.group_row(3, "Moss", category=w.guild.category("Moss"),
+                chat=w.guild.channel("moss-general", w.general))
+    with puzzles_cog(w) as cog:
+        ctx = await typed_in(w, cog, _channel(w, "moss-general"))
+        await cog.convert_to_puzzle.callback(cog, ctx)
+        assert replies(ctx) == [NOT_A_PUZZLE]

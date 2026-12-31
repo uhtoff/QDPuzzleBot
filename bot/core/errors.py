@@ -92,6 +92,16 @@ class OldTargetNotDeleted(SheetRefreshError):
         return f"{self._deletion_note} {super()._describe()}" if stale else self._deletion_note
 
 
+class FoldRefused(RuntimeError):
+    """consolidate_to refuses this destination, before anything is changed.
+    ``str()`` is the *code*, as for the service's other refusals; *message* is
+    the sentence for people: why, and what to do."""
+
+    def __init__(self, code: str, message: str):
+        self.message = message
+        super().__init__(code)
+
+
 class ChannelNameClash(Exception):
     """A puzzle create/rename would give its Discord channel the same name as
     an existing channel in that category. Raised only in ``on_channel_clash="ask"``

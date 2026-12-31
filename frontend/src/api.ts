@@ -206,7 +206,7 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
     case "not_a_meta":
       return "Only a meta, capstone or runaround can have its own category.";
     case "bad_destination":
-      return "That group has no Discord category to fold into — pick another.";
+      return d.message || "That group has no Discord category to fold into — pick another.";
     case "same_group":
       return "Pick a different group to fold into.";
     case "destination_full":

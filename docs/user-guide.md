@@ -2110,7 +2110,8 @@ notes and makes nothing; **Make a new meta** makes a second puzzle of the same n
 
 *From Discord,* in the meta's channel: `!convert_to_capstone`, `!convert_to_runaround`,
 `!convert_to_metapuzzle`, `!convert_to_group` and `!convert_to_puzzle`, following the same
-rules. `!convert_to_group` also works from the group's general chat. It asks with buttons
+rules. All but `!convert_to_puzzle` also work from the group's general chat.
+`!convert_to_group` asks with buttons
 (**Keep … in …**, **Delete …**, **Cancel**), asks again before deleting, and changes
 nothing if you don't answer. If it deletes the channel you typed in, the reply goes to the
 group's general chat. `!convert_to_puzzle` asks before deleting a group's general chat
@@ -2164,7 +2165,8 @@ sometimes needs rearranging.
   reverse: it moves the meta and its puzzles into the destination group's category and
   deletes this meta's category — handy when you're short on categories but have channel
   room to spare. If the destination would overflow, you're asked to confirm first. If the
-  destination sits in another group's category and that is full, the fold is refused.
+  destination sits in another group's category and that is full, the fold is refused; so is
+  a fold into a group that sits in this meta's own category.
 - **The general chat in a fold:** if nobody but the bot has posted in it, it is deleted. If
   anybody has (a message sent from Puzzle Chat counts), or its history can't be read, it
   moves with the other channels and stays the group's chat. If the category it then sits

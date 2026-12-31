@@ -334,7 +334,7 @@ async def test_on_ready_adopts_every_hunt_and_one_failure_stops_nothing():
     hunts = [make_hunt(id=1), make_hunt(id=2)]
     seen = []
 
-    def adopt(g, hunt):
+    def adopt(g, hunt, recorded):
         seen.append((g, hunt.id))
         if hunt.id == 1:
             raise RuntimeError("boom")
@@ -350,6 +350,50 @@ async def test_on_ready_adopts_every_hunt_and_one_failure_stops_nothing():
 
     hdb.get_all_for_guild.assert_called_once_with(777)
     assert seen == [(guild, 1), (guild, 2)]
+
+
+def _adopted_line(caplog):
+    return [r.getMessage() for r in caplog.records
+            if r.name == "bot.cogs.settings" and r.levelname == "INFO"]
+
+
+async def test_start_up_logs_how_many_chats_it_recorded(db, caplog):
+    """Counted as they are recorded, so a hunt that fails half-way counts for
+    those it did."""
+    from bot.cogs.settings import Settings
+    caplog.set_level("INFO")
+    homes = [_category(100 * i) for i in range(1, 7)]
+    for i, home in enumerate(homes, 1):
+        _chan(1000 * i, f"g{i}", home)
+    guild = _guild(*homes)
+    guild.id = 777
+    groups = {1: [_group("G1", 100, gid=1), _group("G2", 200, gid=2)],
+              2: [_group("G3", 300, gid=3, stored=999)],          # nothing to record
+              3: [_group("G4", 400, gid=4), _group("G5", 500, gid=5)]}
+    db.tdb.get_all.side_effect = groups.__getitem__
+    db.tdb.set_chat_channel.side_effect = (
+        lambda gid, cid: (_ for _ in ()).throw(RuntimeError("gone")) if gid == 5 else None)
+    with patch("bot.cogs.settings.HuntJsonDb") as hdb:
+        hdb.get_all_for_guild.return_value = [make_hunt(id=i) for i in groups]
+        await Settings(MagicMock(guilds=[guild]))._adopt_group_chats()
+    assert _adopted_line(caplog) == [
+        "group chats at start-up: recorded 3 in 2 hunts, 1 hunt failed"]
+
+
+@pytest.mark.parametrize("listed, line", [
+    (True, "group chats at start-up: recorded 0 in 0 hunts, 0 hunts failed"),
+    (False, "group chats at start-up: recorded 0 in 0 hunts, 0 hunts failed, "
+            "and the hunts of 1 server could not be listed")])
+async def test_start_up_logs_the_line_when_nothing_was_recorded(caplog, listed, line):
+    from bot.cogs.settings import Settings
+    caplog.set_level("INFO")
+    with patch("bot.cogs.settings.HuntJsonDb") as hdb, \
+            patch("bot.cogs.settings.group_chat.adopt", return_value=[]):
+        hdb.get_all_for_guild.side_effect = (
+            None if listed else RuntimeError("gone"))
+        hdb.get_all_for_guild.return_value = [make_hunt(id=1)]
+        await Settings(MagicMock(guilds=[MagicMock(id=777)]))._adopt_group_chats()
+    assert _adopted_line(caplog) == [line]
 
 
 # ------------------------------------------------------------ has_posts

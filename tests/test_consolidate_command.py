@@ -36,6 +36,20 @@ async def test_a_full_category_the_destination_only_shares_is_said_as_that(after
     assert "is full" in said and "destination_full" not in said
 
 
+@pytest.mark.parametrize("after_question", [False, True])
+async def test_a_destination_that_cannot_take_it_is_said_in_words(after_question):
+    from bot.core.errors import FoldRefused
+    target = MagicMock(); target.id = 1
+    dest = TagGroupData(name="round-a"); dest.id = 20
+    cog, ctx = _cog_and_ctx(_meta(), MagicMock(), target, dest)
+    cog.service.consolidate_to = AsyncMock(side_effect=(
+        [RuntimeError("would_overflow")] if after_question else [])
+        + [FoldRefused("bad_destination", "Why, and what to do.")])
+    cog._confirm_destructive = AsyncMock(return_value=True)
+    await Puzzles.consolidate_to.callback(cog, ctx, "ROUNDA")
+    assert ctx.send.await_args.args == (":x: Couldn't consolidate: Why, and what to do.",)
+
+
 async def test_a_fold_that_left_something_undone_says_so():
     target = MagicMock(); target.id = 1
     dest = TagGroupData(name="round-a"); dest.id = 20

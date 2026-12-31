@@ -15,8 +15,8 @@ Puzzle Chat's unread list is **for one hunt at a time**, the one whose board you
 chat holding a message you have not read, from someone else. Your own posts and the bot's never make a row, and
 neither does a line starting `!`. Opening a chat reads it, so its row goes.
 
-Discord allows two renames of a channel in ten minutes. A channel that is renamed again and again here (Plum's emoji
-in part GE) may change late.
+Discord allows two renames of a channel in ten minutes. A channel that is renamed again and again here (Plum's and
+Cedar's emoji in part GE) may change late.
 
 "Changes" or "Deletes" at the start of a check says it writes to the test hunt. A check with neither only looks.
 
@@ -54,8 +54,10 @@ in part GE) may change late.
 ## GB: the groups that already exist (after the deploy)
 
 - [ ] **GB1** Right after the restart, the chats of the old groups are recorded and nothing in Discord has changed.
-  Willow, Aspen and Poplar have a number in `chat_channel_id`; Rowan and Hazel have NULL. There is no log line for a
-  chat that was recorded: a line "could not adopt the group chats of hunt" in `discord.log` is a failure.
+  Willow, Aspen and Poplar have a number in `chat_channel_id`; Rowan and Hazel have NULL. The bot's `discord.log` has
+  a line ending `group chats at start-up: recorded 3 in 2 hunts, 0 hunts failed`, with larger numbers if the test bot
+  has other hunts with older groups. It must say `0 hunts failed`, with nothing after it. If the bot has started again
+  since, that start's own line says `recorded 0 in 0 hunts`: look at the first one after the deploy.
   ```bash Paste into a root shell on the Plesk server (sudo -i)
   MYSQL_PWD="$(cat /etc/psa/.psa.shadow)" mysql -u admin -t puzzbot_new_test <<'SQL'
   SELECT 'PASS: Willow, Aspen, Poplar have an id, and Rowan and Hazel are NULL' AS `check`;
@@ -88,7 +90,7 @@ in part GE) may change late.
   !reconcile apply
   ```
 - [ ] **GB7** In the dashboard's **Manage** view, Maintenance, **Report (dry run)** on HT Old Chats. It reports no group chat change.
-- [ ] **GB8** Changes. Open HT Old Chats's board. With the second account post `after the update` in `#willow-general`. In the Puzzle Chat panel the row **Willow (general)** appears: open it. It shows `after the update` and does **not** show `said before the update` (that message is in Discord only).
+- [ ] **GB8** Changes. Open HT Old Chats's board. With the second account post `after the update` in `#willow-general`. In the Puzzle Chat panel the row **Willow (general)** appears: open it. It shows `after the update` and does **not** show `said before the update` (that message is in Discord only); then press **Back to**.
 
 ## GC: new groups
 
@@ -153,6 +155,22 @@ in part GE) may change late.
   ```discord In #🏃maple
   !convert_to_group
   ```
+- [ ] **GE11** Changes. Cedar is a capstone; change it from its general chat. The reply starts "I've converted Cedar into a runaround." On the board Cedar's group is a Runaround, its meta's emoji becomes 🏃, and `#cedar-general` stays.
+  ```discord In #cedar-general
+  !convert_to_runaround
+  ```
+- [ ] **GE12** Changes. The reply starts "I've converted Cedar into a metapuzzle.", and on the board Cedar's group is a Metapuzzle.
+  ```discord In #cedar-general
+  !convert_to_metapuzzle
+  ```
+- [ ] **GE13** Changes. The reply starts "I've converted Cedar into a capstone.", and on the board Cedar's group is a Capstone again.
+  ```discord In #cedar-general
+  !convert_to_capstone
+  ```
+- [ ] **GE14** It refuses: "Nothing was changed. Run this in", then a link to Cedar's meta channel. `#cedar-general` and Cedar's group are still there.
+  ```discord In #cedar-general
+  !convert_to_puzzle
+  ```
 
 ## GF: a meta made where it sits, then extracted
 
@@ -178,9 +196,9 @@ in part GE) may change late.
   !mp Oak
   !mp Yew
   ```
-- [ ] **GG2** {do} Changes. Make Oak's and Yew's chats used, in two different ways. For Oak, post `oak talk` in `#oak-general` from Discord. For Yew, the only post left must be one sent from Puzzle Chat: open HT Chats's board; with the second account post `for now` in `#yew-general`; open **Yew (general)** from its row in the panel and reply `yew talk`; then, in Discord, delete the `for now` message with the second account. Post nothing in `#elm-general`.
+- [ ] **GG2** {do} Changes. Make Oak's and Yew's chats used, in two different ways. For Oak, post `oak talk` in `#oak-general` from Discord. For Yew, the only post left must be one sent from Puzzle Chat: open HT Chats's board; with the second account post `for now` in `#yew-general`; open **Yew (general)** from its row in the panel and reply `yew talk`; then, in Discord, delete the `for now` message with the second account. Post nothing in `#elm-general`. Then press **Back to** in the panel: a chat left open there counts as read, so it would get no row later.
 - [ ] **GG3** Deletes Elm's chat. In Arrange, Elm's `⋮`, **Fold into another category…**, into **Alder**. The dialog says a used general chat moves and an unused one is deleted. `#elm-general` is gone; Elm's meta channel is in Alder's category.
-- [ ] **GG4** Changes. Fold **Oak** into Alder, then **Yew** into Alder. `#oak-general` and `#yew-general` move into Alder's category and keep their messages. Then post `after the fold` in both with the second account: each gets a row in Puzzle Chat, and opening it shows the earlier message too.
+- [ ] **GG4** Changes. Fold **Oak** into Alder, then **Yew** into Alder. `#oak-general` and `#yew-general` move into Alder's category and keep their messages. Then post `after the fold` in both with the second account: each gets a row in Puzzle Chat, and opening it shows the earlier message too. After each one, press **Back to**.
 
 ## GH: commands in a folded chat
 
@@ -207,7 +225,7 @@ in part GE) may change late.
 ## GI: the host group goes
 
 - [ ] **GI1** Deletes Alder and all its puzzles. In Arrange, Alder's `⋮`, **Delete group…**, type the name and confirm. `#oak-general` and `#yew-general` are **not** deleted: they are in the hunt's general category with their messages, as are the meta channels of Elm, Oak and Yew and the channel `#acorn`. `#alder-general` and Alder's category are gone.
-- [ ] **GI2** Changes. With the second account post `after the delete` in `#oak-general` and `#yew-general`. Each gets a row in Puzzle Chat, and opening it shows the earlier messages too.
+- [ ] **GI2** Changes. With the second account post `after the delete` in `#oak-general` and `#yew-general`. Each gets a row in Puzzle Chat, and opening it shows the earlier messages too. After each one, press **Back to**.
 
 ## GJ: ending a group, the last tab, and archiving
 

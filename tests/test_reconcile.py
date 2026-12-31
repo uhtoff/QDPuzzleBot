@@ -9,6 +9,7 @@ import discord
 import pytest
 
 import bot.core.puzzle_service as ps
+from bot.core import group_chat
 from bot.core.locks import GROUP_BUSY, hunt_create_lock, puzzles_lock
 from bot.core.puzzle_service import PuzzleService
 from bot.core.reconcile import ReconcileReport
@@ -2793,6 +2794,33 @@ def test_group_chat_step_that_fails_leaves_no_likely_chat_an_orphan(failure):
         report = _run_world(w, apply=True)
     assert [t for t, _ in report.failures] == ["group chat (Fern)"]
     assert report.orphan_channels == []
+
+
+@pytest.mark.parametrize("apply", [False, True])
+def test_group_chat_whose_channels_cannot_be_read_is_one_failure(apply):
+    """The database fails for Fern's channels alone: Fern is a failure line, none
+    of its channels is an orphan, and the groups after it are still mended."""
+    w = _world()
+    fern, _, spares = _plain(w)
+    olive = w.group(4, "Olive", chat=False)
+    stray = w.guild.channel("stray", next(c for c in w.guild.categories if c.name == "Olive"))
+    real = group_chat.spare_channels
+
+    def spare_channels(guild, group, taken=frozenset()):
+        if group.id == fern.id:
+            raise RuntimeError("database gone")
+        return real(guild, group, taken)
+    with w.patched():
+        _copies(w)
+        with patch.object(group_chat, "adoptable", return_value={}), \
+                patch.object(group_chat, "spare_channels", spare_channels):
+            report = _run_world(w, apply=apply)
+    assert report.failures == [("group chat (Fern)", "database gone")]
+    assert [c for c in report.orphan_channels if c[1] != "stray"] == []
+    assert report.orphan_channels == [(stray.id, "stray")]
+    assert ("group_chat_create", "Olive", "#olive-general") in _chat_actions(report)
+    assert bool(olive.chat_channel_id) is apply
+    assert all(w.guild.get_channel(c.id) for c in spares)
 
 
 def test_group_chat_step_waits_for_a_group_still_being_made():

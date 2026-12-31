@@ -4,7 +4,11 @@
 -- Written only by TagGroupJsonDb.set_chat_channel.
 --
 -- NULL is right for every existing row: no group has had a chat of its own.
--- Additive: code that does not know the column keeps working.
+-- Additive: code that does not know the column still runs.
+--
+-- FIX FORWARD ONLY, once chats have been made. Do not go back to older code: it
+-- does not know a `-general` chat, so its `!reconcile apply orphans` would
+-- delete it, and its change type could delete a meta.
 --
 -- Not re-runnable: a second apply fails loudly on the existing column.
 --
