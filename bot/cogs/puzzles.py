@@ -190,6 +190,8 @@ _UNSTORED_SETTING_KEYS = {
         "expected_feeding_answers_confirmed": "Use `!feeders N` (or `N?`, or `clear`).",
         "google_sheet_id": "A group's file is set by `!collect_sheets` / `!move_sheet_to`, "
                            "not by hand.",
+        "chat_channel_id": "This is the group's general chat, kept by the bot: "
+                           "`!reconcile` mends it.",
     },
 }
 
