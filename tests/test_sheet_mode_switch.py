@@ -47,6 +47,11 @@ async def _switch(hunt, mode, cog, parent="PARENT", puzzles=(), groups=()):
     return hdb
 
 
+ALLOW_URLS = call({"requests": [{"updateSpreadsheetProperties": {
+    "properties": {"importFunctionsExternalUrlAccessAllowed": True},
+    "fields": "importFunctionsExternalUrlAccessAllowed"}}]}, spreadsheet_id="NEW")
+
+
 @pytest.mark.asyncio
 async def test_tabs_to_files_moves_and_renames_existing_spreadsheet():
     hunt, cog = _hunt("tabs"), _cog()
@@ -214,11 +219,12 @@ async def test_reference_spreadsheet_trims_every_non_reference_tab_once():
     cog.batch_update = AsyncMock()
     assert await cog.create_reference_spreadsheet("H", "F") == "NEW"
     cog.copy_template.assert_awaited_once_with("H Reference", "F")
-    cog.batch_update.assert_awaited_once_with(
+    assert cog.batch_update.await_args_list == [
         # Hidden tabs too: nothing the bot makes needs "Tab template" now.
-        {"requests": [{"deleteSheet": {"sheetId": 2}}, {"deleteSheet": {"sheetId": 3}},
-                      {"deleteSheet": {"sheetId": 4}}]},
-        spreadsheet_id="NEW")
+        call({"requests": [{"deleteSheet": {"sheetId": 2}}, {"deleteSheet": {"sheetId": 3}},
+                           {"deleteSheet": {"sheetId": 4}}]},
+             spreadsheet_id="NEW"),
+        ALLOW_URLS]
 
 
 @pytest.mark.asyncio
@@ -229,7 +235,31 @@ async def test_reference_spreadsheet_sends_no_empty_batch():
         {"sheetId": 1, "title": "REFERENCE", "hidden": False}])
     cog.batch_update = AsyncMock()
     await cog.create_reference_spreadsheet("H", "F")
-    cog.batch_update.assert_not_awaited()
+    # No trim batch: only the external URL access, which a Drive copy drops.
+    assert cog.batch_update.await_args_list == [ALLOW_URLS]
+
+
+@pytest.mark.asyncio
+async def test_a_hunt_is_still_made_when_external_urls_cannot_be_allowed():
+    cog = GoogleSheets.__new__(GoogleSheets)
+    cog.copy_template = AsyncMock(return_value="NEW")
+    cog.template_tabs = AsyncMock(return_value=[
+        {"sheetId": 1, "title": "REFERENCE", "hidden": False}])
+    cog.batch_update = AsyncMock(side_effect=RuntimeError("Sheets 500"))
+    assert await cog.create_reference_spreadsheet("H", "F") == "NEW"
+    cog.batch_update.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_tab_hunts_spreadsheet_allows_external_urls_too():
+    cog = GoogleSheets.__new__(GoogleSheets)
+    cog._notify_retry = MagicMock()
+    cog.batch_update = AsyncMock()
+    with patch("bot.cogs.puzzles_gsheet.get_drive", MagicMock()), \
+         patch("bot.cogs.puzzles_gsheet.execute_with_retry",
+               AsyncMock(side_effect=[{"id": "NEW"}, {}])):
+        assert await cog.create_hunt_spreadsheet("H") == "NEW"
+    assert cog.batch_update.await_args_list == [ALLOW_URLS]
 
 
 @pytest.mark.asyncio
