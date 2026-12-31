@@ -34,7 +34,7 @@ from bot.core.pin_images import images_field_value, pin_images_for
 from bot.core.team_name import TEAM_NAME_MAX, TeamNameTooLong
 from bot.core.constants import (DEFAULT_HEADER_STYLE, HEADER_FULL, HEADER_STYLES,
                                 HEADER_STYLE_LABELS, ADMIN_ROLES, ORGANISER_ROLES, ORGANISER_ROLE_NAMES, STATUSES, PRIORITIES, format_status, format_priority)
-from bot.core import hub_channel, role_gate, setup_emoji, template_link, usage
+from bot.core import group_chat, hub_channel, role_gate, setup_emoji, template_link, usage
 from bot.core.media_ingest import ingest_image_bytes
 from bot.core.media_store import MediaRejected
 from bot.core.media_tiling import schedule_tiling
@@ -2242,7 +2242,7 @@ class Puzzles(commands.Cog):
             target = PuzzleJsonDb.get_by_attr(id=tag_group.target_puzzle_id)
             pinned = target.channel_id if target is not None else None
         elif tag_group is not None:
-            chat = category_layout.group_chat_channel(guild, tag_group)
+            chat = group_chat.channel(guild, tag_group)
             pinned = chat.id if chat is not None else None
         else:
             hunt = HuntJsonDb.get_by_attr(category_id=category.id)

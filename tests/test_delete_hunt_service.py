@@ -82,13 +82,14 @@ async def test_delete_hunt_deletes_group_chat_channel():
     gsheet.delete_puzzle_spreadsheet = AsyncMock()
     gsheet.delete_hunt_spreadsheet = AsyncMock()
 
-    group = MagicMock(id=9, category_id=100)
+    group = MagicMock(id=9, category_id=100, chat_channel_id=555)
     group.has_target = False
     category = MagicMock(id=100)
     category.channels = []
     category.delete = AsyncMock()
     guild.categories = [category]
     chat_ch = MagicMock(id=555)
+    guild.get_channel = MagicMock(side_effect={555: chat_ch}.get)
 
     with patch("bot.core.puzzle_service.HuntJsonDb"), \
          patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
@@ -97,9 +98,7 @@ async def test_delete_hunt_deletes_group_chat_channel():
          patch("bot.core.puzzle_service.category_layout.delete_group_categories",
                AsyncMock(return_value=False)), \
          patch.object(svc, "_gsheet_cog", return_value=gsheet), \
-         patch.object(svc, "_safe_delete_channel", AsyncMock(return_value=True)) as safe_delete, \
-         patch("bot.core.puzzle_service.category_layout.group_chat_channel",
-               return_value=chat_ch):
+         patch.object(svc, "_safe_delete_channel", AsyncMock(return_value=True)) as safe_delete:
         pdb.get_all_from_hunt.return_value = []
         rdb.get_all.return_value = [group]
         tgcdb.get_for_group.return_value = []
@@ -119,7 +118,7 @@ async def test_delete_hunt_tears_down_split_round_categories():
     gsheet.delete_puzzle_spreadsheet = AsyncMock()
     gsheet.delete_hunt_spreadsheet = AsyncMock()
 
-    group = MagicMock(id=9, category_id=100)
+    group = MagicMock(id=9, category_id=100, chat_channel_id=0)
     guild.categories = []
 
     with patch("bot.core.puzzle_service.HuntJsonDb"), \
@@ -129,9 +128,7 @@ async def test_delete_hunt_tears_down_split_round_categories():
          patch.object(svc, "_gsheet_cog", return_value=gsheet), \
          patch.object(svc, "_safe_delete_channel", AsyncMock(return_value=True)), \
          patch("bot.core.puzzle_service.category_layout.delete_group_categories",
-               AsyncMock(return_value=True)) as delete_group_cats, \
-         patch("bot.core.puzzle_service.category_layout.group_chat_channel",
-               return_value=None):
+               AsyncMock(return_value=True)) as delete_group_cats:
         pdb.get_all_from_hunt.return_value = []
         rdb.get_all.return_value = [group]
 
@@ -152,7 +149,7 @@ async def test_delete_hunt_tears_down_categories_before_deleting_group_row():
     gsheet.delete_puzzle_spreadsheet = AsyncMock()
     gsheet.delete_hunt_spreadsheet = AsyncMock()
 
-    group = MagicMock(id=9, category_id=100)
+    group = MagicMock(id=9, category_id=100, chat_channel_id=0)
     guild.categories = []
 
     manager = MagicMock()
@@ -166,9 +163,7 @@ async def test_delete_hunt_tears_down_categories_before_deleting_group_row():
          patch.object(svc, "_gsheet_cog", return_value=gsheet), \
          patch.object(svc, "_safe_delete_channel", AsyncMock(return_value=True)), \
          patch("bot.core.puzzle_service.category_layout.delete_group_categories",
-               delete_group_cats), \
-         patch("bot.core.puzzle_service.category_layout.group_chat_channel",
-               return_value=None):
+               delete_group_cats):
         manager.attach_mock(rdb.delete, "tag_group_delete")
         pdb.get_all_from_hunt.return_value = []
         rdb.get_all.return_value = [group]

@@ -77,11 +77,11 @@ async def test_tidy_category_pins_metaless_groups_chat_channel():
     guild._state.http.bulk_channel_update = AsyncMock()
     ctx = MagicMock(); ctx.guild = guild; ctx.send = AsyncMock()
     ctx.channel = chans[0]; ctx.channel.category = category
-    cog._tag_group_for_channel = MagicMock(return_value=MagicMock(has_target=False))
+    cog._tag_group_for_channel = MagicMock(
+        return_value=MagicMock(has_target=False, chat_channel_id=3))
+    guild.get_channel = MagicMock(side_effect={3: chans[1]}.get)
 
-    with patch("bot.cogs.puzzles.PuzzleJsonDb") as db, \
-            patch("bot.cogs.puzzles.category_layout.group_chat_channel",
-                  return_value=chans[1]):
+    with patch("bot.cogs.puzzles.PuzzleJsonDb") as db:
         db.get_solved_by_channel_ids.return_value = {21: False}
         await Puzzles.tidy_category.callback(cog, ctx)
 
@@ -102,14 +102,15 @@ async def test_tidy_category_adds_a_missing_divider_then_sorts_around_it():
     guild._state.http.bulk_channel_update = AsyncMock()
     ctx = MagicMock(); ctx.guild = guild; ctx.send = AsyncMock()
     ctx.channel = chans[0]; ctx.channel.category = category
-    cog._tag_group_for_channel = MagicMock(return_value=MagicMock(has_target=False))
+    cog._tag_group_for_channel = MagicMock(
+        return_value=MagicMock(has_target=False, chat_channel_id=3))
+    guild.get_channel = MagicMock(side_effect={3: chans[1]}.get)
 
     async def add(g, cat):
         cat.text_channels.append(_channel(SOLVE_DIVIDER, 99, 3))
         return True
 
     with patch("bot.cogs.puzzles.PuzzleJsonDb") as db, \
-            patch("bot.cogs.puzzles.category_layout.group_chat_channel", return_value=chans[1]), \
             patch("bot.cogs.puzzles.category_layout.add_missing_divider",
                   AsyncMock(side_effect=add)) as added:
         db.get_solved_by_channel_ids.return_value = {31: True, 21: False}

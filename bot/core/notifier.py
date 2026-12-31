@@ -109,20 +109,10 @@ class Notifier(abc.ABC):
 
 
 def group_info_channel(guild, tag_group):
-    """The channel holding a group chat's pinned welcome (a bare Group's, or the
-    chat a targeted group kept), or None if it has none."""
-    from bot.core import category_layout
-    channel = category_layout.group_chat_channel(guild, tag_group)
-    if channel is None and not tag_group.has_target:
-        # A channel-home Group: category_id IS its channel. Never for a
-        # targeted group, whose channel home is the target's own channel.
-        channel = guild.get_channel_or_thread(getattr(tag_group, "category_id", 0))
-        import discord
-        if isinstance(channel, discord.CategoryChannel):
-            # A chatless bare Group: category_id names its category, which
-            # holds no pin to refresh.
-            return None
-    return channel
+    """The channel holding a group's pinned welcome (its chat), or None if it
+    has none."""
+    from bot.core import group_chat
+    return group_chat.channel(guild, tag_group)
 
 
 # ------------------------------------------------------------------ null

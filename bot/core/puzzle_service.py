@@ -28,7 +28,7 @@ from bot.core.answers import (
 )
 from bot.core.given import GivenOnMini
 from bot.store.answer_data import AnswerData
-from bot.core import category_layout, category_order, drive_sharing, file_tabs, hunt_archive, media_gc, mod_invite, register_tabs, role_gate, sheet_location, sheet_moves, sheet_ops, sheet_templates, voice
+from bot.core import category_layout, category_order, drive_sharing, file_tabs, group_chat, hunt_archive, media_gc, mod_invite, register_tabs, role_gate, sheet_location, sheet_moves, sheet_ops, sheet_templates, voice
 from bot.core.placements import (
     answer_state, auto_place, effective_placements, eligible_targets, every_answer_has_a_meta,
     is_multi_answer, place, place_all, place_on_join, set_answer_feeds_nothing, set_puzzle_feeds_nothing, unplace, unplace_all,
@@ -1501,23 +1501,14 @@ class PuzzleService:
     @staticmethod
     def _reserved_channel_ids(guild, hunt, puzzles, rounds):
         """Channels reconcile must never hand to a puzzle: every puzzle's own
-        channel, the hunt's general channel, and each group's chat channel (the
-        chat in its category, metaless or targeted, or a channel-home group's
-        channel)."""
+        channel, the hunt's general channel, each group's stored chat, and a
+        channel-home group's channel."""
         ids = {p.channel_id for p in puzzles if p.channel_id}
         if getattr(hunt, "channel_id", None):
             ids.add(hunt.channel_id)
-        target_channel_ids = {p.id: p.channel_id for p in puzzles}
         for group in rounds:
-            # A metaless group's chat, or the chat a targeted group kept (never
-            # the target's own channel, which is reserved above as a puzzle's).
             if guild is not None:
-                # 0, not None, when the target isn't in hand: every hunt puzzle
-                # is in `puzzles`, so there is nothing left to look up.
-                target_channel_id = target_channel_ids.get(
-                    getattr(group, "target_puzzle_id", 0)) or 0
-                chat = category_layout.group_chat_channel(
-                    guild, group, target_channel_id=target_channel_id)
+                chat = group_chat.channel(guild, group)
                 if chat is not None:
                     ids.add(chat.id)
             if getattr(group, "category_id", None):
@@ -3152,12 +3143,11 @@ class PuzzleService:
         """Bare Group → targeted type: create a meta puzzle for the group and
         repurpose the group's existing general chat channel as the meta channel.
 
-        The meta channel name (clean_channel_name(name)) equals the group's general
-        channel name, so create_puzzle's get_or_create_channel finds the existing
-        channel and returns created=False, leaving the puzzle unlinked. We adopt
-        that channel onto the meta and swap its pin to the meta welcome. (In the
-        rare case create_puzzle made a fresh channel instead — e.g. the general
-        channel had gone missing — we retire the leftover general channel.)
+        The chat is first renamed to the meta channel's name, so create_puzzle's
+        get_or_create_channel finds it and returns created=False, leaving the
+        puzzle unlinked. We adopt that channel onto the meta, swap its pin to
+        the meta welcome and stop recording it as the chat. (If create_puzzle
+        made a fresh channel instead, we retire the leftover general channel.)
 
         We deliberately do NOT delete-then-recreate: channel.delete() only evicts
         the channel from discord.py's cache on the later CHANNEL_DELETE gateway
@@ -3187,12 +3177,11 @@ class PuzzleService:
 
         chat = None
         if guild is not None:
-            # Find the general chat by its bare name FIRST, then pre-rename it to
-            # the glyphed target name so create_puzzle (which now computes the
-            # glyphed name) matches it as created=False and we adopt it in place —
-            # otherwise create_puzzle spawns a fresh glyphed channel and we'd
-            # wrongly retire (delete) this channel and its history.
-            chat = category_layout.group_chat_channel(guild, tag_group)
+            # Pre-rename the chat to the glyphed target name so create_puzzle
+            # matches it as created=False and we adopt it in place — otherwise
+            # create_puzzle spawns a fresh channel and we'd wrongly retire
+            # (delete) this channel and its history.
+            chat = group_chat.channel(guild, tag_group)
             if chat is not None and created:
                 want = self._desired_target_channel_name(guild, hunt, tag_group)
                 if self.needs_rename(chat, want):
@@ -3204,14 +3193,15 @@ class PuzzleService:
                 on_channel_clash="adopt",
             )
 
-        adopted = False
+        adopted = retired = False
         if chat is not None:
             if puzzle.channel_id and puzzle.channel_id != chat.id:
-                # create_puzzle made a fresh meta channel (general channel was gone):
-                # retire the now-duplicate general channel. A reused member with
-                # its own channel keeps the chat as the group's general chat.
-                if created:
-                    await self._safe_delete_channel(guild, chat.id)
+                # create_puzzle made a fresh meta channel: retire the
+                # now-duplicate general channel. A reused member with its own
+                # channel keeps the chat as the group's general chat, and so
+                # does a group with no category (its chat is its only home).
+                if created and category_layout.primary_category(guild, tag_group) is not None:
+                    retired = await self._safe_delete_channel(guild, chat.id)
             elif not puzzle.channel_id:
                 # create_puzzle reused the general channel by name but left it
                 # unlinked (created=False): adopt it as the meta channel.
@@ -3220,6 +3210,10 @@ class PuzzleService:
                 puzzle.channel_mention = getattr(chat, "mention", None)
                 PuzzleJsonDb.commit(puzzle)
                 adopted = True
+            if retired or puzzle.channel_id == chat.id:
+                # A channel is never both a puzzle's and a group's chat.
+                TagGroupJsonDb.set_chat_channel(tag_group.id, None)
+                tag_group.chat_channel_id = 0
 
         tag_group.target_puzzle_id = puzzle.id
         TagGroupJsonDb.commit(tag_group)
@@ -3671,6 +3665,8 @@ class PuzzleService:
             channel = guild.get_channel(channel_id)
             if channel is not None:
                 await self.safe_rename(channel, clean_channel_name(tag_group.name))
+                TagGroupJsonDb.set_chat_channel(tag_group.id, channel.id)
+                tag_group.chat_channel_id = channel.id
                 await self.notifier.refresh_group_info(guild, hunt, tag_group)
         return True
 
@@ -3731,8 +3727,7 @@ class PuzzleService:
         target_channel_id = getattr(target, "channel_id", 0) or 0
         if target_channel_id and tag_group.category_id == target_channel_id:
             return False
-        if category_layout.group_chat_channel(
-                guild, tag_group, target_channel_id) is not None:
+        if group_chat.channel(guild, tag_group) is not None:
             return False
         return any(
             PuzzleJsonDb.check_duplicates_in_hunt(name, hunt.id)
@@ -6196,14 +6191,7 @@ class PuzzleService:
         # only deletes the divider and the category (Discord does not cascade),
         # so the chat was orphaned at guild root.
         if guild is not None:
-            # The target's row is already deleted, so hand its channel id over
-            # rather than let group_chat_channel look it up (and miss it).
-            target_channel_id = next(
-                (p.channel_id for p in all_puzzles
-                 if tag_group.target_puzzle_id and p.id == tag_group.target_puzzle_id),
-                None) or 0
-            group_chat_ch = category_layout.group_chat_channel(
-                guild, tag_group, target_channel_id=target_channel_id)
+            group_chat_ch = group_chat.channel(guild, tag_group)
             if group_chat_ch is not None:
                 if not await self._safe_delete_channel(guild, group_chat_ch.id):
                     failed_channels.append(tag_group.name)
@@ -8735,25 +8723,10 @@ class PuzzleService:
         is_group = round_type == "Group"
         try:
             # Every group clones the hunt's template category and gets the solved
-            # divider. A Group (no target) also gets a plain text channel for chat,
-            # made first so it sits above the divider.
+            # divider. A Group (no target) also gets a general chat, made first
+            # so it sits above the divider.
             new_category = await ref_category.clone(name=new_category_name)
             await new_category.edit(position=ref_category.position + 1)
-            if is_group:
-                group_text_channel, _created_flag = await get_or_create_channel(
-                    guild=guild, category=new_category,
-                    channel_name=clean_channel_name(name), channel_type="text",
-                )
-            if SOLVE_CATEGORY is False:
-                # Below everything: a Group's just-made chat channel may not be
-                # in the category cache yet, so go one past its own position.
-                divider_position = (group_text_channel.position + 1
-                                    if group_text_channel is not None
-                                    else bottom_position(new_category))
-                await get_or_create_channel(
-                    guild=guild, category=new_category, channel_name=SOLVE_DIVIDER,
-                    channel_type="text", position=divider_position,
-                )
 
             # Store the cloned category so puzzles assigned to the group land under
             # it (category_layout resolves category_id against guild.categories;
@@ -8772,6 +8745,19 @@ class PuzzleService:
             )
             # Initial commit so the row has an id (rollback safety).
             TagGroupJsonDb.commit(new_round)
+
+            if is_group:
+                group_text_channel = await group_chat.make(guild, new_round, new_category)
+            if SOLVE_CATEGORY is False:
+                # Below everything: a Group's just-made chat channel may not be
+                # in the category cache yet, so go one past its own position.
+                divider_position = (group_text_channel.position + 1
+                                    if group_text_channel is not None
+                                    else bottom_position(new_category))
+                await get_or_create_channel(
+                    guild=guild, category=new_category, channel_name=SOLVE_DIVIDER,
+                    channel_type="text", position=divider_position,
+                )
 
             if is_group:
                 # Its own spreadsheet, in a groups hunt (user, 2026-12-25).
@@ -10766,7 +10752,6 @@ class PuzzleService:
         # file when on_solved_sheet — and on_solved_sheet is only ever set when the
         # hunt has a solved sheet, which is deleted here too (review M20).
         puzzles = PuzzleJsonDb.get_all_from_hunt(hunt.id)
-        channel_by_puzzle = {p.id: p.channel_id for p in puzzles}
         for puzzle in puzzles:
             PuzzleJsonDb.delete(puzzle.id)
             if guild is not None and puzzle.channel_id:
@@ -10797,10 +10782,7 @@ class PuzzleService:
             # rows FK-cascade off the tag_group row, so deleting it first would wipe the
             # rows delete_group_categories below needs to read.
             if guild is not None and tag_group.category_id:
-                # Puzzle rows are already deleted: pass the target's channel id.
-                group_chat_ch = category_layout.group_chat_channel(
-                    guild, tag_group,
-                    target_channel_id=channel_by_puzzle.get(tag_group.target_puzzle_id) or 0)
+                group_chat_ch = group_chat.channel(guild, tag_group)
                 if group_chat_ch is not None:
                     await self._safe_delete_channel(guild, group_chat_ch.id)
                 # Split rounds own several categories (unsolved/solved/overflow);

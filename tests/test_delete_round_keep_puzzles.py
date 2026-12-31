@@ -234,6 +234,7 @@ async def test_keep_puzzles_group_type_deletes_chat_channel_keeps_feeder():
     hunt = make_hunt(category_id=500)
     tag_group = make_round(id=5, category_id=100, target_puzzle_id=0)
     tag_group.name = "Loose Ends"
+    tag_group.chat_channel_id = 800
 
     feeder = make_puzzle(id=2, channel_id=902, tags=[5])
     feeder_ch = MagicMock(id=902); feeder_ch.category_id = 100; feeder_ch.edit = AsyncMock()
@@ -426,6 +427,7 @@ async def test_keep_puzzles_empty_target_less_round_still_deletes_chat_channel()
     hunt = make_hunt(category_id=500)
     tag_group = make_round(id=5, category_id=100, target_puzzle_id=0)
     tag_group.name = "Loose Ends"
+    tag_group.chat_channel_id = 800
 
     chat_ch = MagicMock(id=800); chat_ch.name = "loose-ends"; chat_ch.delete = AsyncMock()
 

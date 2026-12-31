@@ -250,11 +250,13 @@ async def test_create_group_stores_category_id_not_text_channel():
     new_cat.edit = AsyncMock()
     notifier = MagicMock()
     notifier.welcome = AsyncMock()
+    guild.create_text_channel = AsyncMock(return_value=MagicMock(id=333, position=3))
 
     with patch("bot.core.puzzle_service.TagGroupJsonDb") as rdb, \
+         patch("bot.core.group_chat.TagGroupJsonDb"), \
          patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
          patch("bot.core.puzzle_service.get_or_create_channel",
-               AsyncMock(return_value=(MagicMock(id=333), True))):
+               AsyncMock(return_value=(MagicMock(id=444), True))):
         rdb.check_duplicates_in_hunt.return_value = False
         pdb.check_duplicates_in_hunt.return_value = False
         rdb.commit.side_effect = lambda r: setattr(r, "id", 5)
@@ -285,9 +287,15 @@ async def test_create_group_makes_its_chat_channel_and_a_solved_divider():
     notifier.welcome = AsyncMock()
     # The chat channel's real position (731) is past the old hard-coded 500,
     # and the brand-new channel is not in new_cat's cache yet (channels=[]).
-    made = AsyncMock(return_value=(MagicMock(id=333, position=731), True))
+    chat = MagicMock(id=333, position=731)
+    guild.create_text_channel = AsyncMock(return_value=chat)
+    made = AsyncMock(return_value=(MagicMock(id=444), True))
+    order = MagicMock()
+    order.attach_mock(guild.create_text_channel, "chat")
+    order.attach_mock(made, "other")
 
     with patch("bot.core.puzzle_service.TagGroupJsonDb") as rdb, \
+         patch("bot.core.group_chat.TagGroupJsonDb") as chat_db, \
          patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
          patch("bot.core.puzzle_service.get_or_create_channel", made):
         rdb.check_duplicates_in_hunt.return_value = False
@@ -298,9 +306,12 @@ async def test_create_group_makes_its_chat_channel_and_a_solved_divider():
             guild, _svc_hunt(), "New Group",
             notifier=notifier, meta_puzzle_name=False, round_type="Group")
 
-    names = [c.kwargs["channel_name"] for c in made.await_args_list]
-    assert names == ["new-group", SOLVE_DIVIDER]        # chat channel first, divider after
-    divider = made.await_args_list[1].kwargs
+    guild.create_text_channel.assert_awaited_once_with("new-group-general", category=new_cat)
+    chat_db.set_chat_channel.assert_called_once_with(5, 333)
+    assert [c.kwargs["channel_name"] for c in made.await_args_list] == [SOLVE_DIVIDER]
+    assert [c[0] for c in order.mock_calls] == ["chat", "other"]   # chat first, divider after
+    assert notifier.welcome.await_args.kwargs["channel"] is chat
+    divider = made.await_args_list[0].kwargs
     assert (divider["category"], divider["position"]) == (new_cat, 732)
 
 

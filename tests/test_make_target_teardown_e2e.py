@@ -1,5 +1,6 @@
 """make_group_target then !convert_to_group, end to end through the REAL
-category_layout (group_chat_channel / primary_category are not mocked).
+category_layout and group_chat (neither group_chat.channel nor
+primary_category is mocked).
 
 The feature rescues game state, so the Group teardown may delete the target
 ONLY on positive evidence that it is the bot-made meta of a `!r` round: a
@@ -182,6 +183,7 @@ async def test_bot_made_meta_with_no_chat_is_deleted_and_its_channel_repurposed(
     gsheet.delete_puzzle_spreadsheet.assert_awaited_once_with(meta)
     assert group.target_puzzle_id == 0
     svc.safe_rename.assert_awaited_once_with(meta_ch, clean_channel_name("Alpha"))
+    assert group.chat_channel_id == 555   # found by its id from here on
 
 
 @pytest.mark.asyncio

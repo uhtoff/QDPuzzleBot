@@ -209,6 +209,7 @@ async def test_two_concurrent_bang_group_creates_make_one_group():
     guild = MagicMock()
     guild.channels = []
     guild.categories = [ref_category]
+    guild.create_text_channel = AsyncMock(side_effect=lambda *a, **kw: _group_channel())
 
     try:
         with _null_notifier(), \

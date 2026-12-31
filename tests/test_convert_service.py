@@ -358,18 +358,18 @@ class TestTeardownWithKeptChat:
         with patch("bot.core.puzzle_service.PuzzleJsonDb") as mpdb, \
              patch("bot.core.puzzle_service.TagGroupJsonDb") as mrdb, \
              patch("bot.core.puzzle_service.HuntJsonDb") as mhdb, \
-             patch("bot.core.puzzle_service.category_layout") as mcl:
+             patch("bot.core.puzzle_service.group_chat") as mgc:
             mpdb.commit.side_effect = lambda p: None
             mrdb.commit.side_effect = lambda r: committed_targets.append(r.target_puzzle_id)
             mrdb.get_by_attr.return_value = group
             mhdb.get_by_attr.return_value = hunt
-            mcl.group_chat_channel.return_value = chat
+            mgc.channel.return_value = chat
             if raises is None:
                 await cog.service.convert_to_type(guild, hunt, puz, "Group")
             else:
                 with pytest.raises(raises):
                     await cog.service.convert_to_type(guild, hunt, puz, "Group")
-        return puz, group, mpdb, mcl, guild, seen
+        return puz, group, mpdb, mgc, guild, seen
 
     @pytest.mark.asyncio
     async def test_tab_demote_failure_still_refreshes_group_pin_and_saves(self, cog):
@@ -392,7 +392,7 @@ class TestTeardownWithKeptChat:
     @pytest.mark.asyncio
     async def test_teardown_with_kept_chat_demotes_not_deletes(self, cog):
         gsheet = MagicMock(); gsheet.delete_puzzle_spreadsheet = AsyncMock()
-        puz, group, mpdb, mcl, guild, _seen = await self._run(cog, gsheet=gsheet)
+        puz, group, mpdb, mgc, guild, _seen = await self._run(cog, gsheet=gsheet)
         gsheet.delete_puzzle_spreadsheet.assert_not_awaited()
         mpdb.delete.assert_not_called()
         cog.service.safe_rename.assert_not_awaited()
@@ -401,8 +401,8 @@ class TestTeardownWithKeptChat:
         mpdb.delete_tag_edge.assert_called_once_with(7, 42, "target")
         assert puz.edges_for(42) == {"none"}
         assert group.target_puzzle_id == 0
-        # The lookup excluded the target's own channel.
-        mcl.group_chat_channel.assert_called_once_with(guild, group, 555)
+        # The kept chat is what spares the target: the group's stored one.
+        mgc.channel.assert_called_once_with(guild, group)
 
     @pytest.mark.asyncio
     async def test_kept_chat_demote_is_db_first_and_refreshes_welcomes(self, cog):
@@ -450,17 +450,20 @@ class TestConvertTagGroupType:
         guild = MagicMock()
         with patch("bot.core.puzzle_service.PuzzleJsonDb") as mpdb, \
              patch("bot.core.puzzle_service.TagGroupJsonDb") as mrdb, \
-             patch("bot.core.puzzle_service.category_layout") as mcl:
+             patch("bot.core.puzzle_service.category_layout"), \
+             patch("bot.core.puzzle_service.group_chat") as mgc:
             mpdb.commit.side_effect = lambda p: None
             mrdb.commit.side_effect = lambda r: None
             chat = MagicMock(); chat.id = 321
-            mcl.group_chat_channel.return_value = chat
+            mgc.channel.return_value = chat
             g, summary = await cog.service.convert_tag_group_type(guild, make_hunt(), group, "Metapuzzle")
         cog.service.create_puzzle.assert_awaited_once()
         # create_puzzle returned a puzzle with its own channel (id 111) != the
         # general channel (321) — the fresh-channel branch retires the leftover.
         cog.service._safe_delete_channel.assert_awaited_once_with(guild, 321)
         assert group.target_puzzle_id == 99
+        # The retired channel is no longer recorded as the chat.
+        mrdb.set_chat_channel.assert_called_once_with(42, None)
         assert group.type == "Metapuzzle"
 
     @pytest.mark.asyncio
@@ -483,16 +486,20 @@ class TestConvertTagGroupType:
         guild = MagicMock()
         with patch("bot.core.puzzle_service.PuzzleJsonDb") as mpdb, \
              patch("bot.core.puzzle_service.TagGroupJsonDb") as mrdb, \
-             patch("bot.core.puzzle_service.category_layout") as mcl:
+             patch("bot.core.puzzle_service.category_layout"), \
+             patch("bot.core.puzzle_service.group_chat") as mgc:
             mpdb.commit.side_effect = lambda p: None
             mrdb.commit.side_effect = lambda r: None
             chat = MagicMock(); chat.id = 321; chat.name = "bag"; chat.mention = "<#321>"
-            mcl.group_chat_channel.return_value = chat
+            mgc.channel.return_value = chat
             await cog.service.convert_tag_group_type(guild, make_hunt(), group, "Metapuzzle")
         assert new_meta.channel_id == 321                       # adopted in place
         cog.service._safe_delete_channel.assert_not_awaited()   # nothing to retire
         cog.service.notifier.refresh_info.assert_awaited_once()  # pin -> meta welcome
         assert group.target_puzzle_id == 99
+        # The chat is now the meta's channel, so it is no longer the chat.
+        mrdb.set_chat_channel.assert_called_once_with(42, None)
+        assert group.chat_channel_id == 0
 
     @pytest.mark.asyncio
     async def test_bare_group_promote_prerenames_chat_to_glyph_and_adopts(self, cog):
@@ -520,16 +527,46 @@ class TestConvertTagGroupType:
         chat = MagicMock(); chat.id = 321; chat.name = "bag"; chat.mention = "<#321>"
         with patch("bot.core.puzzle_service.PuzzleJsonDb") as mpdb, \
              patch("bot.core.puzzle_service.TagGroupJsonDb") as mrdb, \
-             patch("bot.core.puzzle_service.category_layout") as mcl:
+             patch("bot.core.puzzle_service.category_layout"), \
+             patch("bot.core.puzzle_service.group_chat") as mgc:
             mpdb.commit.side_effect = lambda p: None
             mrdb.commit.side_effect = lambda r: None
-            mcl.group_chat_channel.return_value = chat
+            mgc.channel.return_value = chat
             await cog.service.convert_tag_group_type(guild, make_hunt(), group, "Metapuzzle")
         # A promoted bare Group owns its category, so it's a primary target -> starred.
         cog.service.safe_rename.assert_awaited_once_with(chat, "⭐🧩-bag")  # pre-rename
         cog.service._safe_delete_channel.assert_not_awaited()            # adopted, not retired
         assert new_meta.channel_id == 321
         assert group.target_puzzle_id == 99
+        # The chat is now the meta's channel, so it is no longer the chat.
+        mrdb.set_chat_channel.assert_called_once_with(42, None)
+        assert group.chat_channel_id == 0
+
+    @pytest.mark.asyncio
+    async def test_bare_group_promote_never_retires_a_channel_homes_chat(self, cog):
+        # A group with no category lives in its chat: a fresh meta channel
+        # elsewhere must not delete it, and it stays recorded as the chat.
+        group = make_round(id=42, name="Bag", target_puzzle_id=0, category_id=321)
+        group.type, group.chat_channel_id = "Group", 321
+        cog.service.create_puzzle = AsyncMock(
+            return_value=make_puzzle(id=99, is_target=True, channel_id=111))
+        cog.service.set_source_mode = AsyncMock()
+        cog.service.bulk_re_edge = AsyncMock(return_value="")
+        cog.service._safe_delete_channel = AsyncMock(return_value=True)
+        cog.service.safe_rename = AsyncMock(return_value=True)
+        cog.service.notifier = MagicMock()
+        cog.service.notifier.board_changed = AsyncMock()
+        with patch("bot.core.puzzle_service.PuzzleJsonDb"), \
+             patch("bot.core.puzzle_service.TagGroupJsonDb") as mrdb, \
+             patch("bot.core.puzzle_service.category_layout") as mcl, \
+             patch("bot.core.puzzle_service.group_chat") as mgc:
+            mcl.primary_category.return_value = None
+            mgc.channel.return_value = MagicMock(id=321)
+            await cog.service.convert_tag_group_type(
+                MagicMock(), make_hunt(), group, "Metapuzzle")
+        cog.service._safe_delete_channel.assert_not_awaited()
+        mrdb.set_chat_channel.assert_not_called()
+        assert group.chat_channel_id == 321
 
     @pytest.mark.asyncio
     async def test_bare_group_to_group_is_noop(self, cog):
@@ -1139,17 +1176,18 @@ class TestPromoteRecoversAHalfDonePromote:
         guild = MagicMock()
         chat = MagicMock(); chat.id = 321; chat.name = "g"; chat.mention = "<#321>"
         with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
-                patch("bot.core.puzzle_service.TagGroupJsonDb"), \
+                patch("bot.core.puzzle_service.TagGroupJsonDb") as rdb, \
                 patch("bot.core.puzzle_service.HuntJsonDb"), \
-                patch("bot.core.puzzle_service.category_layout") as mcl:
+                patch("bot.core.puzzle_service.group_chat") as mgc:
             pdb.get_all_from_tag_group.return_value = puzzles
-            mcl.group_chat_channel.return_value = chat
+            mgc.channel.return_value = chat
             await service._promote_group_to_target(guild, MagicMock(), group, "Metapuzzle")
         service.create_puzzle.assert_not_awaited()
         service._safe_delete_channel.assert_not_awaited()
         service.safe_rename.assert_not_awaited()
         assert puzzles[1].channel_id == 444
         assert group.target_puzzle_id == 42
+        rdb.set_chat_channel.assert_not_called()
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("leftover", [True, False])

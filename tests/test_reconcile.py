@@ -69,8 +69,7 @@ def _guild_with(channels=(), categories=()):
 
 
 class _FakeCategory(SimpleNamespace):
-    """A category stub whose text_channels follow channels, as discord.py's do
-    (reconcile reads every group's chat via category_layout.group_chat_channel)."""
+    """A category stub whose text_channels follow channels, as discord.py's do."""
     @property
     def text_channels(self):
         return [c for c in self.channels
@@ -1551,11 +1550,10 @@ def test_orphan_scan_spares_a_metaless_groups_chat_channel():
     cat.channels = [chat, stray]
     guild = _guild_with(channels=[chat, stray], categories=[cat])
     svc = _service()
-    group = SimpleNamespace(id=10, category_id=500, target_puzzle_id=None, has_target=False)
+    group = SimpleNamespace(id=10, category_id=500, target_puzzle_id=None,
+                            has_target=False, chat_channel_id=333)
     with patch.object(ps.PuzzleJsonDb, "get_all_from_hunt", return_value=[]), \
-         patch.object(ps.TagGroupJsonDb, "get_all", return_value=[group]), \
-         patch.object(ps.category_layout, "group_chat_channel",
-                      side_effect=lambda g, grp, **kw: chat if grp is group else None):
+         patch.object(ps.TagGroupJsonDb, "get_all", return_value=[group]):
         report = asyncio.run(svc.reconcile(guild, _hunt(), apply=False))
     assert (222, "stray") in report.orphan_channels
     assert 333 not in [cid for cid, _ in report.orphan_channels]

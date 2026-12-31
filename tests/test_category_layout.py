@@ -1,7 +1,7 @@
 import asyncio
 
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 from bot.store.tag_group_category_data import (
     TagGroupCategoryData, ROLE_UNSOLVED, ROLE_SOLVED,
@@ -1080,32 +1080,6 @@ def test_primary_category_none_for_unset_home():
     """A channel-less group (category_id == 0) -> None."""
     guild = MagicMock(categories=[MagicMock(id=999)])
     assert layout.primary_category(guild, MagicMock(category_id=0)) is None
-
-
-# ----------------------------------------------------------------- group_chat_channel
-
-def test_group_chat_channel_none_when_no_primary_category():
-    tag_group = MagicMock(category_id=0)
-    tag_group.has_target = False
-    guild = MagicMock()
-    guild.categories = []
-    assert layout.group_chat_channel(guild, tag_group) is None
-
-
-def test_group_chat_channel_finds_by_name():
-    tag_group = MagicMock(category_id=100)
-    tag_group.name = "Loose Ends"
-    tag_group.has_target = False
-    chat_ch = MagicMock()
-    chat_ch.name = "loose-ends"
-    primary = MagicMock(id=100)
-    primary.text_channels = [chat_ch]
-    guild = MagicMock()
-    guild.categories = [primary]
-    # The candidate is checked against the puzzles table: no puzzle owns it.
-    with patch("bot.store.PuzzleJsonDb") as pdb:
-        pdb.get_solved_by_channel_ids.return_value = {}
-        assert layout.group_chat_channel(guild, tag_group) is chat_ch
 
 
 # ----------------------------------------------------------------- move_channel_to_owner

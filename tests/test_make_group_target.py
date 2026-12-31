@@ -96,6 +96,7 @@ async def _run(svc, group, puzzle, old=None, *, other_targets=None, raises=None,
          patch("bot.core.puzzle_service.TagGroupJsonDb") as mrdb, \
          patch("bot.core.puzzle_service.HuntJsonDb") as mhdb, \
          patch("bot.core.puzzle_service.category_layout") as mcl, \
+         patch("bot.core.puzzle_service.group_chat") as mgc, \
          patch("bot.core.puzzle_service.TagGroupCategoryDb") as mtgc, \
          patch("bot.core.puzzle_service.HuntCategoryDb") as mhc:
         mtgc.get_for_group.return_value = [MagicMock(category_id=cid) for cid in owned_rows]
@@ -116,7 +117,7 @@ async def _run(svc, group, puzzle, old=None, *, other_targets=None, raises=None,
         mrdb.get_by_attr.side_effect = tag_group_by_attr
         mhdb.get_by_attr.return_value = hunt
         mcl.primary_category.return_value = category if primary else None
-        mcl.group_chat_channel.return_value = chat
+        mgc.channel.return_value = chat
         mcl.tidy_category = AsyncMock(return_value=1)
         result = None
         if raises is None:

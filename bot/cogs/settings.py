@@ -4,14 +4,15 @@ Settings Cog shipped with cookiecutter-discordpy-postgres.
 The settings here are unrelated to puzzle_settings.py
 """
 
+import asyncio
 import logging
 
 import discord
 from discord.ext import commands
 
-from bot.core import server_setup
+from bot.core import group_chat, server_setup
 from bot.utils import config
-from bot.store import GuildSettings, GuildSettingsDb
+from bot.store import GuildSettings, GuildSettingsDb, HuntJsonDb
 
 logger = logging.getLogger(__name__)
 
@@ -132,6 +133,27 @@ class Settings(commands.Cog):
         # any missing rows for the guilds we're currently in.
         for guild in self.bot.guilds:
             self._ensure_guild_settings(guild)
+        # Once per process (on_ready also fires on a reconnect), and not
+        # awaited: it must not hold this listener up.
+        if not getattr(self, "_adopt_task", None):
+            self._adopt_task = asyncio.get_running_loop().create_task(
+                self._adopt_group_chats())
+
+    async def _adopt_group_chats(self):
+        """Record the chat channel of every group made before chats were stored,
+        in every hunt, archived ones included."""
+        for guild in list(self.bot.guilds):
+            try:
+                hunts = HuntJsonDb.get_all_for_guild(guild.id)
+            except Exception:
+                logger.exception("could not list the hunts of guild %s", guild.id)
+                continue
+            for hunt in hunts:
+                try:
+                    group_chat.adopt(guild, hunt)
+                except Exception:
+                    logger.exception("could not adopt the group chats of hunt %s", hunt.id)
+                await asyncio.sleep(0)
 
     @commands.Cog.listener()
     async def on_guild_join(self, guild):

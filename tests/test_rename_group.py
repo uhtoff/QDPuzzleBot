@@ -47,35 +47,35 @@ def test_plan_meta_single_category_renames_only_category():
 def test_plan_metaless_renames_category_and_text_channel():
     chan = _FakeChan(id=500, name="old-group")
     cat = _FakeCat(id=999, name="old-group", text_channels=[chan])
-    guild = _FakeGuild(categories=[cat])
+    guild = _FakeGuild(categories=[cat], channels=[chan])
     group = make_round(id=2, name="old group", target_puzzle_id=0, category_id=999)
+    group.chat_channel_id = 500
     plan = category_layout.group_rename_plan(guild, group, "New Group", _FakeDao())
-    assert plan == [(cat, "New Group"), (chan, "new-group")]
+    assert plan == [(cat, "New Group"), (chan, "new-group-general")]
 
 
-def test_plan_metaless_matches_text_channel_when_category_name_unnormalized():
+def test_plan_metaless_renames_the_stored_chat_when_category_name_unnormalized():
     # Create-time collision path: the category keeps its verbatim, space-padded
-    # name while the text channel is Discord-normalized. The planner must still
-    # find the text channel (matched via clean_channel_name of the category's name).
+    # name. The chat is found by its stored id, whatever either is called.
     chan = _FakeChan(id=500, name="old-—-other")
     cat = _FakeCat(id=999, name="old — other", text_channels=[chan])
-    guild = _FakeGuild(categories=[cat])
+    guild = _FakeGuild(categories=[cat], channels=[chan])
     group = make_round(id=20, name="old — other", target_puzzle_id=0, category_id=999)
+    group.chat_channel_id = 500
     plan = category_layout.group_rename_plan(guild, group, "New Group", _FakeDao())
-    assert plan == [(cat, "New Group"), (chan, "new-group")]
+    assert plan == [(cat, "New Group"), (chan, "new-group-general")]
 
 
-def test_plan_metaless_matches_text_channel_after_create_time_category_collision():
-    # Create-time collision appends " — <hunt>" to the CATEGORY name, but the
-    # text channel was created from clean_channel_name(raw group name) with no
-    # suffix. The planner must match the channel via the group's stored name,
-    # not the (suffixed) category name, or the channel keeps its stale name.
+def test_plan_metaless_renames_the_stored_chat_after_create_time_category_collision():
+    # Create-time collision appends " — <hunt>" to the CATEGORY name; the chat
+    # is found by its stored id and takes the new name without the suffix.
     chan = _FakeChan(id=500, name="group")
     cat = _FakeCat(id=999, name="Group — MyHunt", text_channels=[chan])
-    guild = _FakeGuild(categories=[cat])
+    guild = _FakeGuild(categories=[cat], channels=[chan])
     group = make_round(id=21, name="Group", target_puzzle_id=0, category_id=999)
+    group.chat_channel_id = 500
     plan = category_layout.group_rename_plan(guild, group, "New Group", _FakeDao())
-    assert plan == [(cat, "New Group"), (chan, "new-group")]
+    assert plan == [(cat, "New Group"), (chan, "new-group-general")]
 
 
 def test_plan_split_round_renames_all_categories():

@@ -53,7 +53,9 @@ async def test_on_ready_backfills_only_guilds_missing_a_row():
     bot = MagicMock()
     bot.guilds = [_make_guild(1, "a"), _make_guild(2, "b")]
     cog = Settings(bot)
-    with patch("bot.cogs.settings.GuildSettingsDb") as db:
+    with patch("bot.cogs.settings.GuildSettingsDb") as db, \
+         patch("bot.cogs.settings.HuntJsonDb") as hdb:
+        hdb.get_all_for_guild.return_value = []   # no group chats to adopt
         db.get.side_effect = lambda gid: GuildSettings(guild_id=2) if gid == 2 else None
         await cog.on_ready()
     db.commit.assert_called_once()
