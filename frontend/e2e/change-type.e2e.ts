@@ -1,0 +1,108 @@
+// A group's Change type, to a plain Group: what happens to its target puzzle is the person's
+// choice, kept unless they pick Delete. The Midway (group 11) has the target of the same name.
+import type { Page } from "@playwright/test";
+import type { FakeApi } from "./fakeApi";
+import { expect, openBoard, still, test, toasts } from "./helpers";
+
+const MIDWAY_GROUP = 11;
+const TARGET = 101;
+const PATH = `/api/tag_groups/${MIDWAY_GROUP}/change-type`;
+
+const KEEP = "Keep The Midway in the group";
+const DELETE = "Delete The Midway: its chat, sheet and record";
+
+async function chooseType(page: Page, type: string) {
+  await openBoard(page);
+  await page.getByText("Arrange", { exact: true }).first().click();
+  await page.getByLabel("Group actions").first().click();
+  await page.getByRole("menuitem", { name: type, exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: `Change type to ${type}` });
+  await still(dialog);
+  return dialog;
+}
+const sent = (api: FakeApi) => api.mutations();
+
+test.describe("change a group's type", () => {
+  test("confirming untouched keeps the target", async ({ page, api }) => {
+    const dialog = await chooseType(page, "Group");
+    await expect(dialog.getByRole("radio", { name: KEEP })).toBeChecked();
+    await expect(dialog.getByRole("radio", { name: DELETE })).not.toBeChecked();
+    await dialog.getByRole("button", { name: "Change type", exact: true }).click();
+
+    await expect(dialog).toHaveCount(0);
+    await expect.poll(() => sent(api)).toEqual([
+      { method: "POST", path: PATH, body: { type: "Group", on_target: "keep" } },
+    ]);
+    await expect(toasts(page).filter({ hasText: '"The Midway" is now a plain group.' })).toBeVisible();
+    await expect(toasts(page).filter({ hasText: "was deleted" })).toHaveCount(0);
+  });
+
+  test("picking Delete says what goes, and sends it with the puzzle it was picked for", async ({ page, api }) => {
+    api.changeType.target_chat_used = true;
+    const dialog = await chooseType(page, "Group");
+    await expect(dialog.getByText("People have posted in its chat.", { exact: true })).toBeVisible();
+    await dialog.getByRole("radio", { name: DELETE }).check();
+    await expect(dialog.getByText(/This can't be undone\./)).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Change type", exact: true })).toHaveCount(0);
+
+    // The dialog closes at once and a toast follows the work.
+    const held = api.hold("change_type");
+    await dialog.getByRole("button", { name: "Delete The Midway and change type" }).click();
+    await held.arrived;
+    await expect(dialog).toHaveCount(0);
+    await expect(toasts(page).filter({ hasText: 'Changing "The Midway" to a plain group…' })).toBeVisible();
+    held.release();
+
+    await expect.poll(() => sent(api)).toEqual([
+      { method: "POST", path: PATH, body: { type: "Group", on_target: "delete", expected_target_id: TARGET } },
+    ]);
+    await expect(toasts(page).filter({ hasText: '"The Midway" is now a plain group. The Midway was deleted.' })).toBeVisible();
+  });
+
+  test("a chat nobody has posted in is not said to be used", async ({ page }) => {
+    const dialog = await chooseType(page, "Group");
+    await expect(dialog.getByRole("radio", { name: DELETE })).toBeVisible();
+    await expect(dialog.getByText(/People have posted/)).toHaveCount(0);
+  });
+
+  test("a group with no category of its own offers no Delete, and says why", async ({ page, api }) => {
+    api.changeType.can_delete = false;
+    const dialog = await chooseType(page, "Group");
+    await expect(dialog.getByText("The Midway can only be kept: the group has no Discord category of its own.")).toBeVisible();
+    await expect(dialog.getByRole("radio", { name: KEEP })).toBeChecked();
+    await expect(dialog.getByRole("radio", { name: DELETE })).toHaveCount(0);
+  });
+
+  test("when the check fails Delete is not offered, and keeping still works", async ({ page, api }) => {
+    api.changeType.fails = true;
+    const dialog = await chooseType(page, "Group");
+    await expect(dialog.getByText(/^Couldn't check whether The Midway can be deleted/)).toBeVisible();
+    await expect(dialog.getByRole("radio", { name: DELETE })).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Change type", exact: true }).click();
+    await expect.poll(() => sent(api).map((r) => r.body)).toEqual([{ type: "Group", on_target: "keep" }]);
+  });
+
+  test("a target that changed meanwhile is refused, and nothing is claimed", async ({ page, api }) => {
+    const dialog = await chooseType(page, "Group");
+    await dialog.getByRole("radio", { name: DELETE }).check();
+    api.failNext("change_type", 409, { error: "target_changed" });
+    await dialog.getByRole("button", { name: "Delete The Midway and change type" }).click();
+    await expect(toasts(page).filter({ hasText: "The Midway's target changed while this was open" })).toBeVisible();
+    await expect(toasts(page).filter({ hasText: "is now a plain group" })).toHaveCount(0);
+  });
+
+  test("a long name is shown whole, in a narrow window too", async ({ page, api }) => {
+    const long = "The Ringmaster's Unreasonably Long and Winding Secret Ledger of Vanished Acrobats";
+    api.puzzle(TARGET).name = long;
+    api.changeType.target_chat_used = true;
+    const dialog = await chooseType(page, "Group");
+    await page.setViewportSize({ width: 768, height: 1024 });
+    await dialog.getByRole("radio", { name: `Delete ${long}: its chat, sheet and record` }).check();
+    const button = dialog.getByRole("button", { name: `Delete ${long} and change type` });
+    await expect(button).toBeVisible();
+    const cut = await dialog.evaluate((n) => Array.from(n.querySelectorAll("*"))
+      .filter((el) => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== "visible")
+      .map((el) => String(el.className)));
+    expect(cut).toEqual([]);
+  });
+});

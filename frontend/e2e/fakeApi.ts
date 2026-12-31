@@ -56,7 +56,7 @@ export const EVIDENCE: EvidenceItem[] = [
 
 /** The routes a test can fail or hold. */
 export type RouteKey = "placement" | "answer_placement" | "feeds_nothing" | "given_expected" | "edit" | "remove" | "rebuild" | "evidence"
-  | "mark_create" | "mark_edit" | "mark_delete" | "media_upload" | "sheet_move" | "sheet_own" | "collect";
+  | "mark_create" | "mark_edit" | "mark_delete" | "media_upload" | "sheet_move" | "sheet_own" | "collect" | "change_type";
 export interface Sent { method: string; path: string; body: unknown }
 interface Failure { status: number; body: unknown }
 interface Hold { key: RouteKey; arrived: Promise<void>; release: () => void; markArrived: () => void; gate: Promise<void> }
@@ -72,7 +72,9 @@ const PUSHES_BOARD: ReadonlySet<RouteKey> = new Set(["placement", "answer_placem
   "evidence",
   // The sheet moves: after_block_move pushes the board once the tabs have new addresses, and a
   // collect pushes it as each sheet lands and again at the end.
-  "sheet_move", "sheet_own", "collect"]);
+  "sheet_move", "sheet_own", "collect",
+  // convert_tag_group_type.
+  "change_type"]);
 
 export class FakeApi {
   readonly detail: HuntDetail;
@@ -82,6 +84,9 @@ export class FakeApi {
   readonly requests: Sent[] = [];
   /** /api requests nothing here answers: a test fails if any is left at its end. */
   readonly unmocked: string[] = [];
+  /** What the server would say of a group about to become a plain Group (the preview's fields);
+   *  `fails`: that request fails. */
+  readonly changeType = { can_delete: true, target_chat_used: false, fails: false };
   rebuildReply: unknown = { ok: true, problems: [] };
   /** Board events sent: the page's own writes echoed, and `fromOutside` pushes. */
   boardPushes = 0;
@@ -435,6 +440,14 @@ export class FakeApi {
       if ((m = p.match(/^\/api\/media\/(\d+)$/)) && this.media.has(+m[1])) return { status: 200, body: null, png: this.media.get(+m[1]) };
       if (/^\/api\/channels\/\d+\/messages$/.test(p)) return json({ messages: [] });
       if (/^\/api\/rollups\/\d+\/answers$/.test(p)) return json({ mode: "round", answers: [] });
+      if ((m = p.match(/^\/api\/tag_groups\/(\d+)\/change-type\/preview$/)) && this.group(+m[1])) {
+        if (this.changeType.fails) return json({ error: "internal" }, 500);
+        const g = this.group(+m[1])!;
+        const target = g.puzzles.find((x) => x.id === g.target_puzzle_id);
+        const can_delete = target != null && this.changeType.can_delete;
+        return json({ target: target ? { id: target.id, name: target.name } : null, can_delete,
+          target_chat_used: can_delete && this.changeType.target_chat_used });
+      }
       if (/^\/api\/avatars\/\w+\.svg$/.test(p)) return { status: 404, body: {} };
       return null;
     }
@@ -576,6 +589,25 @@ export class FakeApi {
       for (const pz of moving) this.moveSheetInto(pz.id, g.tag_group_id, file!.fileId);
       return json({ ok: true, started: true, sheets: moving.length, group: g.name }, 202);
     }
+    if ((m = p.match(/^\/api\/tag_groups\/(\d+)\/change-type$/)) && method === "POST") {
+      // change_group_type, to a plain Group only: the target is kept in the group, or deleted.
+      if (!this.detail.hunt.can_manage) return json({ error: "forbidden" }, 403);
+      const g = this.group(+m[1]);
+      if (!g) return json({ error: "round_not_found" }, 404);
+      if (b.type !== "Group") return null;
+      const onTarget = b.on_target ?? "keep";
+      if (onTarget !== "keep" && onTarget !== "delete") return json({ error: "invalid_on_target" }, 400);
+      const target = g.target_puzzle_id;
+      if (onTarget === "delete") {
+        if (typeof b.expected_target_id !== "number") return json({ error: "invalid_expected_target_id" }, 400);
+        if (b.expected_target_id !== target) return json({ error: "target_changed" }, 409);
+        if (!this.changeType.can_delete) return json({ error: "no_category_keep_only" }, 400);
+        for (const o of this.detail.board) o.puzzles = o.puzzles.filter((x) => x.id !== target);
+      }
+      g.group_type = "Group";
+      g.target_puzzle_id = 0;
+      return json({ ok: true, summary: "", ...(onTarget === "delete" ? { deleted: true } : {}) });
+    }
     if ((m = p.match(/^\/api\/puzzles\/(\d+)\/given_matching\/rebuild$/)) && method === "POST") {
       if (!this.detail.hunt.can_manage) return json({ error: "forbidden" }, 403);
       if ((this.puzzle(+m[1]).given_answers ?? []).length === 0) return json({ error: "no_given_answers" }, 400);
@@ -711,6 +743,7 @@ function routeKey(method: string, p: string): RouteKey | null {
   if (/^\/api\/puzzles\/\d+\/sheet\/move$/.test(p)) return "sheet_move";
   if (/^\/api\/puzzles\/\d+\/sheet\/own$/.test(p)) return "sheet_own";
   if (/^\/api\/tag_groups\/\d+\/collect-sheets$/.test(p)) return "collect";
+  if (/^\/api\/tag_groups\/\d+\/change-type$/.test(p)) return "change_type";
   if (/^\/api\/media\/\d+\/markup$/.test(p) && method === "POST") return "mark_create";
   if (/^\/api\/media\/\d+\/markup\/\d+$/.test(p)) return method === "DELETE" ? "mark_delete" : "mark_edit";
   return null;

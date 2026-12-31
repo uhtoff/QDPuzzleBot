@@ -4,6 +4,7 @@ import { subscribeActivity } from "./hooks/activityStream";
 import { applyMarkupChange, mergeFetched, patchMark, pendingMark, pendingToken, replaceMark, settleMark, withMark, withoutMark, type MarkPatch, type MarkPayload, type MarkupChange } from "./lib/markupCache";
 import { onAuthLost } from "./queryClient";
 import type { GivenOp } from "./lib/givenMatching";
+import type { ChangeTypePreview, OnTarget } from "./lib/changeType";
 import type {
   AdminHunt,
   RoleChoice, ActivityEvent, GivenAnswer, BoardGroup, CanvasRegion, ChatMessage, EvidenceItem, Guild, GuildSettingsPatch, GuildSettingsResponse, HuntCanvas, HuntDetail, HuntList, MarkStyle, MediaMark, PuzzleImage, RegionRole, RegionShape, RollupAnswers, CompleteResult, SetupResult, SetupStatus, TeamHuntDetail, TeamHuntSummary, User } from "./types";
@@ -184,6 +185,8 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
       return "That puzzle is already this group's target.";
     case "target_changed":
       return "This group's target changed while you were choosing — nothing was changed. Refresh and try again.";
+    case "no_category_keep_only":
+      return "This group has no Discord category of its own, so its puzzle can only be kept. Nothing was changed.";
     case "target_elsewhere":
       return "That puzzle is already another group's target, and a puzzle can only be the target of one group.";
     case "is_mini":
@@ -665,11 +668,37 @@ export function useRenameGroup(uid: string) {
 export function useChangeGroupType(uid: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ tagGroupId, type }: { tagGroupId: number; type: string }) =>
-      apiSend<{ ok: boolean; summary?: string; sheet_warning?: string }>(
-        `/api/tag_groups/${tagGroupId}/change-type`, "POST", { type },
+    // onTarget: what happens to the group's target when it becomes a plain Group.
+    // expectedTargetId goes with "delete": the puzzle the dialog named, so the server
+    // refuses when the target has since changed.
+    mutationFn: ({ tagGroupId, type, onTarget, expectedTargetId }: {
+      tagGroupId: number; type: string; onTarget?: OnTarget; expectedTargetId?: number;
+    }) =>
+      // deleted: present only when a delete was tried; whether the puzzle went.
+      apiSend<{ ok: boolean; summary?: string; sheet_warning?: string; deleted?: boolean }>(
+        `/api/tag_groups/${tagGroupId}/change-type`, "POST",
+        { type, on_target: onTarget, expected_target_id: expectedTargetId },
       ),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
+    // The target moved while the dialog was open: re-read the board.
+    onError: (err) => {
+      if (err instanceof ApiError && err.slug === "target_changed") {
+        void qc.invalidateQueries({ queryKey: ["hunt", uid] });
+      }
+    },
+  });
+}
+
+/** What may happen to a group's target when the group becomes a plain Group. */
+export function useChangeTypePreview(tagGroupId: number) {
+  return useQuery({
+    queryKey: ["change-type-preview", tagGroupId],
+    queryFn: () => apiGet<ChangeTypePreview>(`/api/tag_groups/${tagGroupId}/change-type/preview`),
+    // Always read on open: the target, and whether people have posted, can change.
+    staleTime: 0,
+    gcTime: 0,
+    // The dialog is open and waiting: say it failed after one more try, not three.
+    retry: 1,
   });
 }
 
