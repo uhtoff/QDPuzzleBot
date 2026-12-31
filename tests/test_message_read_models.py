@@ -42,5 +42,14 @@ async def test_get_hunt_by_channel_id_falls_back_to_hunt_general_channel():
 
 async def test_get_hunt_by_channel_id_none_for_unknown_channel():
     from bot.web import data
-    with patch("bot.web.data.fetch_one", side_effect=[None, None]):
+    with patch("bot.web.data.fetch_one", side_effect=[None, None, None]):
         assert await data.get_hunt_by_channel_id(999) is None
+
+
+async def test_get_hunt_by_channel_id_falls_back_to_a_groups_general_chat():
+    from bot.web import data
+    with patch("bot.web.data.fetch_one", side_effect=[None, None, {"id": 9}]) as f:
+        hunt = await data.get_hunt_by_channel_id(500)
+    assert hunt == {"id": 9}
+    sql, params = f.call_args.args
+    assert "tg.chat_channel_id = %s" in sql and params == (500,)

@@ -82,9 +82,25 @@ def _entry(cid, counts, lasts, **fields):
             "unread": counts.get(cid, {}).get("unread", 0), "last": _last(counts, lasts, cid)}
 
 
-def build_channels(hunt, puzzles, guild_snowflake, markers, counts, lasts, *, solve_markers):
-    """The response's channel list: the hunt's general channel, then each top-level
-    puzzle with a channel, in the order given. Every channel is returned, read or not.
+def _discord_url(guild_snowflake, cid):
+    return (f"https://discord.com/channels/{guild_snowflake}/{cid}"
+            if guild_snowflake else None)
+
+
+def _chat_entry(cid, guild_snowflake, counts, lasts, *, kind, name, **fields):
+    """A row for a chat that is no puzzle's: never solved, no sheet or page."""
+    return _entry(
+        cid, counts, lasts, kind=kind, **fields, puzzle_id=None, name=f"{name} (general)",
+        rounds=[], solved=False, solution=None, newly_solved=False, solved_at=None,
+        solved_by=None, sheet_url=None, page_url=None,
+        discord_url=_discord_url(guild_snowflake, cid))
+
+
+def build_channels(hunt, puzzles, guild_snowflake, markers, counts, lasts, *, solve_markers,
+                   groups=()):
+    """The response's channel list: the hunt's general channel, then each group's
+    general chat, then each top-level puzzle with a channel, in the order given.
+    Every channel is returned, read or not.
 
     *markers* (own messages folded in) drive the counts; *solve_markers* (baseline and
     read markers only) decide newly_solved, so a solve shows even when the user's own
@@ -92,13 +108,12 @@ def build_channels(hunt, puzzles, guild_snowflake, markers, counts, lasts, *, so
     out = []
     general = hunt.get("channel_id")
     if general:
-        gid = int(general)
-        out.append(_entry(
-            gid, counts, lasts, kind="general", puzzle_id=None, name=f"{hunt['name']} (general)",
-            rounds=[], solved=False, solution=None, newly_solved=False, solved_at=None,
-            solved_by=None, sheet_url=None, page_url=None,
-            discord_url=(f"https://discord.com/channels/{guild_snowflake}/{gid}"
-                         if guild_snowflake else None)))
+        out.append(_chat_entry(int(general), guild_snowflake, counts, lasts,
+                               kind="general", name=hunt["name"]))
+    for g in groups:
+        if g.get("chat_channel_id"):
+            out.append(_chat_entry(int(g["chat_channel_id"]), guild_snowflake, counts, lasts,
+                                   kind="group", name=g["name"], group_id=g["id"]))
     for p in puzzles:
         if not p.get("channel_id") or p.get("mini_of"):
             continue

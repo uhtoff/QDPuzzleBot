@@ -376,9 +376,10 @@ async def get_hunt_for_canvas(canvas_id):
 
 
 async def get_hunt_by_channel_id(channel_id):
-    """Resolve the hunt that owns a chat channel: a puzzle channel, or the hunt's
+    """Resolve the hunt that owns a chat channel: a puzzle channel, the hunt's
     own general channel (hunts.channel_id — shown by the chat extension on the
-    dashboard). Works for archived hunts too (the hunt row persists after the
+    dashboard), or a group's general chat, by the stored channel and whatever
+    category it sits in. Works for archived hunts too (the hunt row persists after the
     channel is deleted), so it authorizes frozen transcripts that a live
     channel-permission check could not."""
     hunt = await fetch_one(
@@ -388,8 +389,24 @@ async def get_hunt_by_channel_id(channel_id):
     )
     if hunt is not None:
         return hunt
-    return await fetch_one(
+    hunt = await fetch_one(
         "SELECT * FROM hunts WHERE channel_id = %s LIMIT 1", (channel_id,))
+    if hunt is not None:
+        return hunt
+    return await fetch_one(
+        "SELECT h.* FROM hunts h JOIN tag_group tg ON tg.hunt_id = h.id "
+        "WHERE tg.chat_channel_id = %s LIMIT 1", (channel_id,))
+
+
+async def get_group_chats(hunt_id):
+    """[{id, name, chat_channel_id}] for the hunt's groups that have a general
+    chat, oldest group first."""
+    return await fetch_all(
+        "SELECT id, name, chat_channel_id FROM tag_group "
+        "WHERE hunt_id = %s AND chat_channel_id IS NOT NULL AND chat_channel_id <> 0 "
+        "ORDER BY id",
+        (hunt_id,),
+    )
 
 
 def voice_fields(guild_snowflake, voice_channel_id):

@@ -606,7 +606,9 @@ async def hunt_unread(uid):
     baseline, read = parsed
     guild_snowflake = guild_or_status.get("guild_snowflake")
     puzzles = await data.get_hunt_puzzles(hunt, guild_snowflake)
+    groups = await data.get_group_chats(hunt["id"])
     ids = ([int(hunt["channel_id"])] if hunt.get("channel_id") else []) + [
+        int(g["chat_channel_id"]) for g in groups] + [
         int(p["channel_id"]) for p in puzzles
         if p.get("channel_id") and not p.get("mini_of")]
     own = await data.get_own_last_message_ids(ids, int(user["id"]), baseline)
@@ -615,7 +617,7 @@ async def hunt_unread(uid):
     lasts = await data.get_messages_by_ids([c["last_id"] for c in counts.values()])
     return jsonify({"channels": unread.build_channels(
         hunt, puzzles, guild_snowflake, markers, counts, lasts,
-        solve_markers=unread.effective_markers(ids, baseline, read, {})),
+        solve_markers=unread.effective_markers(ids, baseline, read, {}), groups=groups),
         # A string: a Discord id outgrows a JS number. The extension uses it to
         # treat the user's own live messages as read, as `own` does here.
         "self_id": str(user["id"]),
@@ -691,7 +693,8 @@ async def _member_channel_gate(user, channel_id: int, hunt, *,
 @api_bp.route("/channels/<int:channel_id>/messages", methods=["POST"])
 @login_required
 async def post_channel_message(channel_id):
-    """Reply into a puzzle channel as the logged-in member, via a relay webhook.
+    """Reply into a puzzle channel, hunt general channel or group chat as the
+    logged-in member, via a relay webhook.
 
     A webhook ignores Discord permissions, so every gate is enforced here."""
     body = await request.get_json(silent=True)

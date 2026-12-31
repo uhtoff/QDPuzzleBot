@@ -24,6 +24,7 @@ async def _ur_client(*, load=(HUNT, {"guild_snowflake": 777})):
         "counts": AsyncMock(return_value={900: {"unread": 2, "last_id": 600},
                                           901: {"unread": 4, "last_id": 700}}),
         "lasts": AsyncMock(return_value={}),
+        "groups": AsyncMock(return_value=[]),
     }
     patches = [
         patch("bot.web.auth.session", {"user": {"id": 1, "username": "t"}}),
@@ -32,6 +33,7 @@ async def _ur_client(*, load=(HUNT, {"guild_snowflake": 777})):
         patch("bot.web.api.data.get_own_last_message_ids", mocks["own"]),
         patch("bot.web.api.data.get_unread_counts", mocks["counts"]),
         patch("bot.web.api.data.get_messages_by_ids", mocks["lasts"]),
+        patch("bot.web.api.data.get_group_chats", mocks["groups"]),
     ]
     start_patches(patches)
     try:
@@ -134,3 +136,39 @@ async def test_unread_returns_the_hunts_name():
         resp = await c.post(URL, json={"baseline": "100", "read": {}})
         body = await resp.get_json()
     assert body["hunt_name"] == "Saltmarsh"
+
+
+def _ur_chat(gid, name, channel):
+    return {"id": gid, "name": name, "chat_channel_id": channel}
+
+
+async def test_unread_lists_the_general_then_the_group_chats_then_the_puzzles():
+    async with _ur_client() as c:
+        c.m["groups"].return_value = [_ur_chat(5, "Plum", 950), _ur_chat(6, "Fern", 951)]
+        c.m["own"].return_value = {951: 500}
+        c.m["counts"].return_value = {950: {"unread": 3, "last_id": 600}}
+        c.m["lasts"].return_value = {600: {"id": 600, "author_name": "Mina", "content": "hm"}}
+        resp = await c.post(URL, json={"baseline": "100", "read": {"950": "300"}})
+        body = await resp.get_json()
+    c.m["groups"].assert_awaited_once_with(10)
+    assert c.m["own"].call_args.args == ([800, 950, 951, 900, 901], 1, 100)
+    c.m["counts"].assert_awaited_once_with({800: 100, 950: 300, 951: 500, 900: 100, 901: 100})
+    chans = body["channels"]
+    assert [(e["kind"], e["channel_id"], e["name"]) for e in chans] == [
+        ("general", "800", "Saltmarsh (general)"), ("group", "950", "Plum (general)"),
+        ("group", "951", "Fern (general)"), ("puzzle", "900", "P1"), ("puzzle", "901", "P2")]
+    assert chans[1] == {
+        "channel_id": "950", "kind": "group", "group_id": 5, "puzzle_id": None,
+        "name": "Plum (general)", "rounds": [], "solved": False, "solution": None,
+        "newly_solved": False, "solved_at": None, "solved_by": None, "sheet_url": None,
+        "page_url": None, "discord_url": "https://discord.com/channels/777/950", "unread": 3,
+        "last": {"id": "600", "author_name": "Mina", "content": "hm", "created_at": None}}
+
+
+def test_a_group_with_no_chat_has_no_row():
+    from bot.web import unread
+    hunt = {"name": "H", "channel_id": None}
+    rows = unread.build_channels(
+        hunt, [], None, {}, {}, {}, solve_markers={},
+        groups=[_ur_chat(5, "Moss", None), _ur_chat(6, "Fern", 0), _ur_chat(7, "Plum", 950)])
+    assert [(r["group_id"], r["discord_url"]) for r in rows] == [(7, None)]

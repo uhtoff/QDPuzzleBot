@@ -4,7 +4,7 @@ import string
 import json
 import logging
 from mysql.connector.errors import IntegrityError
-from typing import TYPE_CHECKING, Any, Iterable, List, Optional
+from typing import TYPE_CHECKING, Any, Callable, Iterable, List, Optional
 
 if TYPE_CHECKING:
     from . import MySQLReconnector
@@ -727,12 +727,17 @@ class MySQLTagGroupJsonDb(_MySQLBaseDb):
     # can't revert them.
     SPECIAL_ATTR = ['expected_feeding_answers', 'expected_feeding_answers_confirmed',
                     'google_sheet_id', 'chat_channel_id']
+    #: Told each channel id recorded as a group's chat. Set by the message
+    #: bridge, which may have judged that channel nobody's a moment before.
+    on_chat_stored: Optional[Callable[[int], None]] = None
 
     def set_chat_channel(self, group_id: int, channel_id: Optional[int]) -> None:
         """Record (or clear, with None) the group's general chat channel
         (migration 095). Its own UPDATE (see SPECIAL_ATTR)."""
         self._exec("UPDATE `tag_group` SET `chat_channel_id` = %s WHERE `id` = %s",
                    (channel_id or None, group_id))
+        if channel_id and self.on_chat_stored is not None:
+            self.on_chat_stored(channel_id)
 
     def get_by_chat_channel(self, channel_id: int) -> Optional[TagGroupData]:
         """The group whose general chat is *channel_id*, or None."""

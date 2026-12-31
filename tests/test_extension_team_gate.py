@@ -65,6 +65,8 @@ def ask():
             get_own_last_message_ids=AsyncMock(return_value={}),
             get_unread_counts=AsyncMock(return_value={}),
             get_messages_by_ids=AsyncMock(return_value={}),
+            get_group_chats=AsyncMock(return_value=[
+                {"id": 3, "name": "SECRET-GROUP", "chat_channel_id": 902}]),
         )
         vars(d).update(data_overrides)
         new = [patch("bot.web.auth.session", {"user": {"id": 1, "username": "t"}}),
@@ -189,3 +191,64 @@ async def test_live_events_follow_the_team_role(who, visible):
             patch("bot.web.data.get_guilds_map", AsyncMock(return_value={5: {"guild_snowflake": GUILD}})):
         assert await api._channel_messages_visible(901, membership, roles) is visible
         assert await api._board_event_visible({"uid": "SECRETUID"}, membership, roles) is visible
+
+
+async def _only_a_groups_chat(sql, params=()):
+    """As the database answers for channel 902: no puzzle's, not a hunt's
+    general channel, a group's chat."""
+    return HUNT if "tg.chat_channel_id" in sql and params == (902,) else None
+
+
+@pytest.mark.parametrize("who,allowed", [(OUTSIDER, False), (STRANGER, False), (MEMBER, True)],
+                         ids=["outsider", "stranger", "member"])
+async def test_a_groups_general_chat_follows_the_team_role(ask, who, allowed):
+    """Read, reply, attachment, live events and unread, with the real channel-to-hunt
+    lookup, so it is the chat's own path that is gated."""
+    from bot.web import api, data
+    real_lookup = data.get_hunt_by_channel_id
+    chat = dict(get_hunt_by_channel_id=real_lookup, fetch_one=_only_a_groups_chat)
+
+    status, text, d = await ask(who, "api", "GET", "/api/channels/902/messages", **chat)
+    assert (status, "SECRET" in text) == ((200, True) if allowed else (404, False))
+    assert d.get_channel_messages.await_count == int(allowed)
+
+    gate = AsyncMock(return_value=("stopped after the hunt gate", 418))
+    with patch("bot.web.api._member_channel_gate", gate):
+        status, _text, _ = await ask(who, "api", "POST", "/api/channels/902/messages",
+                                     {"content": "hi"}, **chat)
+    assert status == (418 if allowed else 404)
+    assert gate.await_count == int(allowed)
+
+    status, _text, _ = await ask(who, "api", "GET", "/api/attachments/4",
+                                 get_attachment_with_channel=AsyncMock(return_value={
+                                     "channel_id": 902, "download_status": 0,
+                                     "local_path": "x", "content_type": "image/png",
+                                     "filename": "a.png"}), **chat)
+    assert status == 404        # not downloaded: nothing to serve to anyone
+
+    status, text, d = await ask(who, "api", "POST", "/api/hunts/SECRETUID/unread",
+                                {"baseline": "0", "read": {}}, **chat)
+    assert ("SECRET-GROUP (general)" in text) is allowed
+    assert d.get_group_chats.await_count == int(allowed)
+
+    membership, roles = who
+    with patch("bot.web.data.fetch_one", _only_a_groups_chat), \
+            patch("bot.web.data.get_guilds_map",
+                  AsyncMock(return_value={5: {"guild_snowflake": GUILD}})):
+        assert await api._channel_messages_visible(902, membership, roles) is allowed
+
+
+async def test_a_groups_chat_in_an_archived_hunt_is_read_only(ask):
+    from bot.web import data
+    archived = {**HUNT, "archived": 1}
+
+    async def chat_of_an_archived_hunt(sql, params=()):
+        return archived if "tg.chat_channel_id" in sql else None
+
+    with patch("bot.web.api._member_channel_gate", AsyncMock()) as gate:
+        status, text, _ = await ask(
+            MEMBER, "api", "POST", "/api/channels/902/messages", {"content": "hi"},
+            get_hunt_by_channel_id=data.get_hunt_by_channel_id,
+            fetch_one=chat_of_an_archived_hunt)
+    assert (status, "archived" in text) == (403, True)
+    gate.assert_not_awaited()
