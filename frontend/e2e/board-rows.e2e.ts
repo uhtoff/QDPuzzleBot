@@ -42,7 +42,7 @@ test.describe("R. board rows", () => {
     const greenWash = await css(pill(page, "Ring Toss", "Solved"), "backgroundColor");
     await expect(row(page, "Ring Toss")).not.toHaveCSS("background-color", greenWash);
 
-    const dimmed = await css(page.getByText("3/7 feeders solved"), "color");
+    const dimmed = await css(page.getByText("3/8 answers"), "color");
     await expect(row(page, "Ring Toss").getByText("Ring Toss", { exact: true })).toHaveCSS("color", dimmed);
     await expect(row(page, "Duck Pond").getByText("Duck Pond", { exact: true })).not.toHaveCSS("color", dimmed);
   });

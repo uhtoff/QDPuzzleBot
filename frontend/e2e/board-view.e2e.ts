@@ -8,11 +8,11 @@ test("a hunt opens on All puzzles first, then on the view last used there", asyn
   await openBoard(page);
   await expect(tabs.locator("input").first()).toHaveValue("all");
   await expect(chosen).toHaveValue("all");
-  await expect(page.getByText("3/7 feeders solved")).toHaveCount(0);
+  await expect(page.getByText("3/8 answers")).toHaveCount(0);
 
   await tabs.getByText("By group", { exact: true }).click();
-  await expect(page.getByText("3/7 feeders solved")).toBeVisible();
+  await expect(page.getByText("3/8 answers")).toBeVisible();
   await page.reload();
-  await expect(page.getByText("3/7 feeders solved")).toBeVisible();
+  await expect(page.getByText("3/8 answers")).toBeVisible();
   await expect(chosen).toHaveValue("board");
 });

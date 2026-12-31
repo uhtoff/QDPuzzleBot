@@ -61,7 +61,7 @@ import { canMakeTarget, makeTargetErrorOutcome, makeTargetLabel, makeTargetToast
 import { MakeTargetModal, type OldTarget } from "./MakeTargetModal";
 import { AddToGroupPicker } from "./AddToGroupPicker";
 import { MatchingPanel } from "./MatchingPanel";
-import { DEFAULT_SCOPE, huntTotals, overfillFor, overfillPrompt, panelPuzzles, type PendingOp, type RowScope } from "../lib/matching";
+import { DEFAULT_SCOPE, headerProgress, huntTotals, overfillFor, overfillPrompt, panelPuzzles, type PendingOp, type RowScope } from "../lib/matching";
 import { loadMatchingOpen, saveMatchingOpen } from "../lib/matchingOpen";
 import { AnswerChip, type AnswerOps } from "./AnswerChip";
 import { ConfirmModal } from "./ConfirmModal";
@@ -574,7 +574,7 @@ const Column = memo(function Column({
         <Group gap={4} wrap="nowrap">
           {!slim && (
             <Text size="xs" c="dimmed">
-              {group.num_solved_feeders}/{group.num_feeders}
+              {headerProgress(group).count}
             </Text>
           )}
           {!isUnassigned && (

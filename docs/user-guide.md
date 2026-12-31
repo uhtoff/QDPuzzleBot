@@ -199,7 +199,10 @@ live as people work.
 ### By group
 
 This view groups puzzles under their meta, mirroring the Discord categories. Each
-group's header shows its code, its answer once solved, and how many feeders are solved.
+group's header shows its code, its answer once solved, and how far along it is: the answers
+in so far out of the number the meta expects (`9/10 answers`, or `9/10?` if that number is a
+guess), or, until an expected number is set, how many of its feeders are solved. You set
+that number in the **Expect** column of **Matching**.
 A puzzle that is not solved yet has a light blue row. A solved one has a plain row, a grey
 name and its answer in bold, and sinks to the bottom of its group; solved groups fold away
 (click a header to fold or unfold any group, or **Collapse all** at the end of the filter

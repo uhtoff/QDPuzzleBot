@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { BoardGroup, GivenAnswer, MiniPuzzle, Puzzle } from "../types";
 import {
   DEFAULT_SCOPE, scopeFor,
-  allMatchRows, applyPending, buildRows, canUnassign, givenCount, inverseGroupOps, memberCount, plainGroups, checkExpectedInput, effectiveExpected, expectMinimum, formatExpected, formatNeed, groupCount, huntTotals, inverseOps,
+  allMatchRows, applyPending, buildRows, canUnassign, givenCount, inverseGroupOps, memberCount, plainGroups, checkExpectedInput, effectiveExpected, expectMinimum, headerProgress, formatExpected, formatNeed, groupCount, huntTotals, inverseOps,
   expectEditAction, isOnMeta, isOverfill, listedMetas, memberBadge, miniBadges, metaKind, miniTotal, overfillFor, overfillPrompt, opFor, panelPuzzles, reconcileSelection,
   canAlsoFeed, removeOps, retagParams, selectionHint, tapResult,
   type Selection,
@@ -872,6 +872,36 @@ const nums = (g: BoardGroup, ps: Puzzle[]) => {
   const c = groupCount(g, ps);
   return [c.assigned, c.pending, c.expected, c.need];
 };
+
+describe("headerProgress", () => {
+  // Three feeders tagged; two solved, one of them with two answers here: 3 answers, 2 feeders.
+  const two = mk(201, "Z", { solved: true, expected_answers: 2,
+    answers: [ans(901, "Z1", [FIRE]), ans(902, "Z2", [FIRE])], rounds: [rd(FIRE, ["feeds"])] });
+  const open = mk(202, "O", { rounds: [rd(FIRE, ["feeds"])] });
+  const g = (o: Partial<BoardGroup> = {}) =>
+    groupOf([target([]), feederY(), two, open], { num_feeders: 3, num_solved_feeders: 2, ...o });
+
+  it("counts answers in against Expect", () => {
+    expect(headerProgress(g({ expected_feeding_answers: 10 }))).toEqual({ count: "3/10", noun: "answers" });
+  });
+  it("marks a guessed Expect", () => {
+    expect(headerProgress(g({ expected_feeding_answers: 10, expected_feeding_answers_confirmed: false })).count).toBe("3/10?");
+  });
+  it("counts tagged feeders while Expect is unknown", () => {
+    expect(headerProgress(g())).toEqual({ count: "2/3", noun: "feeders solved" });
+  });
+  it("keeps counting answers once the meta is solved", () => {
+    expect(headerProgress(g({ expected_feeding_answers: 10, target_solved: true })).count).toBe("3/10");
+  });
+  it("uses the worked-out Expect of a target with minis", () => {
+    const ps = [target([solvedMini(1), mini(2)]), feederY()];
+    expect(headerProgress(groupOf(ps, { num_feeders: 1, num_solved_feeders: 1 }))).toEqual({ count: "2/3", noun: "answers" });
+  });
+  it("ignores a leftover Expect on a group that takes none", () => {
+    expect(headerProgress(g({ expected_feeding_answers: 10, group_type: "Runaround" })).noun).toBe("feeders solved");
+    expect(headerProgress(g({ expected_feeding_answers: 10, target_puzzle_id: 0 })).noun).toBe("feeders solved");
+  });
+});
 
 describe("groupCount with minis", () => {
   it("no minis, nothing stored: Expect stays unknown", () => {

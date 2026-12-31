@@ -39,7 +39,7 @@ import { puzzlePresenceCount, type LivePresence } from "../lib/presence";
 import { puzzleVoiceCount, voiceRowBg, type LiveVoice } from "../lib/voice";
 import { MetaBadge, getKind, kindAccentVar } from "./MetaBadge";
 import { MiniCountBadge } from "./MiniCountBadge";
-import type { MiniBadges } from "../lib/matching";
+import { headerProgress, type MiniBadges } from "../lib/matching";
 import { MiniPuzzlePanel } from "./MiniPuzzlePanel";
 import { StatusCell } from "./PuzzleEditCells";
 import { PuzzleRowActionButtons, PuzzleRowActions } from "./PuzzleRowActions";
@@ -310,6 +310,7 @@ export const BoardGroup = memo(function BoardGroup({
   sort,
 }: Props) {
   const solvedAll = group.target_solved;
+  const progress = headerProgress(group);
   const stacked = useStackedRows();
   const editable = !detail.hunt.archived;
   const isOrganiser = detail.hunt.can_manage;
@@ -435,7 +436,7 @@ export const BoardGroup = memo(function BoardGroup({
               </Tooltip>
             )}
             <Text c="dimmed" size="sm">
-              {group.num_solved_feeders}/{group.num_feeders} feeders solved
+              {progress.count} {progress.noun}
             </Text>
           </Group>
         </Accordion.Control>
