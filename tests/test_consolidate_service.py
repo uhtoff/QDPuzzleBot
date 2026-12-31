@@ -588,6 +588,27 @@ async def test_a_chat_with_no_room_in_a_category_the_destination_only_shares(use
         assert w.guild.moves == []
 
 
+@pytest.mark.parametrize("free,used,fits", [
+    (2, True, False), (3, True, True), (1, False, False), (2, False, True)])
+async def test_a_fold_into_a_shared_category_counts_everything_that_moves(
+        free, used, fits, monkeypatch):
+    """The target, its feeder and a used chat: all of them or none."""
+    import bot.core.category_layout as cl
+    w = _fold_world(posts=[SOMEONE] if used else [])
+    olive = w.group(2, "Olive", home=_named(w, "Plum"), chat=False)
+    monkeypatch.setattr(cl, "CATEGORY_SOFT_LIMIT", cl.puzzle_count(_named(w, "Plum")) + free)
+    with w.patched():
+        if fits:
+            await w.svc.consolidate_to(w.guild, w.hunt, w.fern, olive, force=True)
+            assert _named(w, "Fern") is None
+            assert {"fern", "fennel"} <= set(w.names_in("Plum"))
+        else:
+            with pytest.raises(RuntimeError, match="destination_full"):
+                await w.svc.consolidate_to(w.guild, w.hunt, w.fern, olive, force=True)
+            assert w.guild.moves == []
+            assert w.fern.category_id == _named(w, "Fern").id
+
+
 async def test_whoever_folds_is_told_of_a_category_left_standing():
     w = _fold_world()
     w.group_db.get_chat_owners.side_effect = RuntimeError("database gone")

@@ -7632,6 +7632,8 @@ class Puzzles(commands.Cog):
         Usage: `!archive_solved_manually`
         Example: `!archive_solved_manually`
         Run in a channel of the hunt. Admins/mods only.
+        A group's general chat and an unsolved puzzle's channel are moved back,
+        never deleted.
         Bang-only: no web-dashboard equivalent, by design."""
         guild = ctx.guild
         hunt = self.get_hunt(ctx)
@@ -7653,13 +7655,21 @@ class Puzzles(commands.Cog):
         # Delete the channels without many messages and move the others to the end of the main category
         # TODO Look at the channel move method
         for channel in solved_category.channels:
-            if TagGroupJsonDb.get_by_chat_channel(channel.id) is not None:
-                # A group's general chat is moved however quiet, under its own name.
+            num_messages = len([m async for m in channel.history(limit=10)])
+            try:
+                really_in = (await guild.fetch_channel(channel.id)).category_id
+            except discord.NotFound:
+                continue
+            if really_in != solved_category.id:
+                continue        # it has just left: only the cache still shows it here
+            puzzle = PuzzleJsonDb.get_by_attr(channel_id=channel.id)
+            if (TagGroupJsonDb.get_by_chat_channel(channel.id) is not None
+                    or (puzzle is not None and not puzzle.solved)):
+                # A group's general chat, or a puzzle still being worked on, is
+                # moved however quiet, under its own name.
                 last_position += 1
                 await channel.edit(category=hunt_category, position=last_position)
-                continue
-            num_messages = len([m async for m in channel.history(limit=10)])
-            if num_messages > 7:
+            elif num_messages > 7:
                 last_position += 1
                 # Category/position aren't rename-limited; apply them immediately,
                 # then defer the (strict-bucket) rename if necessary.
@@ -7668,7 +7678,13 @@ class Puzzles(commands.Cog):
             else:
                 await channel.delete(reason=self.DELETE_REASON)
         hunt_general_channel = self.get_hunt_channel(ctx)
-        await solved_category.delete(reason=self.DELETE_REASON)
+        left: list = []
+        await category_layout.delete_single_category(guild, hunt, solved_category.id, left=left)
+        if left:
+            await hunt_general_channel.send(
+                f":warning: Solved puzzles archived, but the category {left[0]} was not deleted: "
+                "a channel in it is still in use, or that couldn't be checked.")
+            return
         await hunt_general_channel.send(":white_check_mark: Solved puzzles successfully archived.")
 
     @commands.command()

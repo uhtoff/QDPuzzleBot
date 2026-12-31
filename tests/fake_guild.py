@@ -181,6 +181,9 @@ class FakeGuild:
 
     async def fetch_channel(self, id):
         await self.request()
+        channel = self.get_channel(id)
+        if channel is not None:
+            return MagicMock(id=id, category_id=channel.really_in)
         raise discord.NotFound(MagicMock(status=404, reason="gone"), "gone")
 
     async def fetch_channels(self):

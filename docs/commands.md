@@ -319,7 +319,7 @@ until it finishes.
 | `!archive_group` | group channel | Copy the group's channels into threads, then delete the category. |
 | `!archive_category` | category channel | Archive every channel in the category into threads. Usually via `!archive_group`. |
 | `!archive_channel` | channel | Archive one channel's messages into a thread, then delete it (auto-creates the destination webhook if missing). |
-| `!archive_solved_manually` | hunt channel | Tidy the hunt's `solved` category: keep busy channels (prefixed `solved-`) and any group's general chat, delete quiet ones. |
+| `!archive_solved_manually` | hunt channel | Tidy the hunt's `solved` category: keep busy channels (prefixed `solved-`), any group's general chat and any unsolved puzzle's channel, delete quiet ones. |
 
 ## Maintenance & troubleshooting
 

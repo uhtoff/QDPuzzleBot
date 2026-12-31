@@ -7362,7 +7362,7 @@ class PuzzleService:
         "discord_error" if the one request that moves the channels failed, or a
         chat would not move (channels already moved stay moved; try again),
         "bad_destination" if the destination has no category, "destination_full" if
-        it lives in another group's category that has no room for a chat that must move,
+        it lives in another group's category that has no room for every channel that moves,
         or "would_overflow" if placing the channels would push the destination past
         the soft cap and not *force*. Returns *destination*. *warnings*: a list that
         what to tell people about a category left standing is added to."""
@@ -7385,15 +7385,15 @@ class PuzzleService:
             moving_chats += [(other, TagGroupJsonDb.get_by_chat_channel(other.id))
                              for other in group_chat.other_groups_chats(category, meta)]
 
-        def no_room_for(chats):
+        def no_room_for(channels):
             """The destination's own category can be split to make room; one it
             only shares can't."""
-            arriving = [c for c in chats if c.category_id != dest_primary.id]
+            arriving = [c for c in channels if c.category_id != dest_primary.id]
             return bool(arriving) and (
                 category_layout._category_by_id(guild, destination.category_id) is None
                 and category_layout.puzzle_count(dest_primary) + len(arriving)
                 > category_layout.CATEGORY_SOFT_LIMIT)
-        if no_room_for([moving for moving, _owner in moving_chats]):
+        if no_room_for([channel for channel, _puzzle in moves]):
             raise RuntimeError("destination_full")
         incoming = sum(1 for _c, p in moves if not getattr(p, "solved", False))
         if (not force and not category_layout.is_split(destination, TagGroupCategoryDb)
@@ -10872,7 +10872,7 @@ class PuzzleService:
         # All of them are going, so a chat folded into another's category is not
         # one the teardown should keep (their puzzles' rows went above).
         going = frozenset(g.chat_channel_id for g in tag_groups if g.chat_channel_id)
-        left: list = []
+        standing_categories: list = []
         for tag_group in tag_groups:
             # TagGroupJsonDb.delete happens at the end of this iteration: tag_group_category
             # rows FK-cascade off the tag_group row, so deleting it first would wipe the
@@ -10887,7 +10887,8 @@ class PuzzleService:
                 # explicit API call). Returns False for single-category groups,
                 # which keep the legacy divider+category teardown below.
                 if not await category_layout.delete_group_categories(
-                    guild, tag_group, TagGroupCategoryDb, going=going, left=left,
+                    guild, tag_group, TagGroupCategoryDb, going=going,
+                    left=standing_categories,
                 ):
                     category = discord.utils.get(guild.categories, id=tag_group.category_id)
                     if category is not None:
@@ -10973,7 +10974,7 @@ class PuzzleService:
                 # Returns False for a still-single-category hunt, which keeps the
                 # legacy divider+category teardown below.
                 if not await category_layout.delete_group_categories(
-                    guild, hunt, HuntCategoryDb, left=left,
+                    guild, hunt, HuntCategoryDb, left=standing_categories,
                 ):
                     category = discord.utils.get(guild.categories, id=hunt.category_id)
                     if category is not None:
@@ -10992,7 +10993,7 @@ class PuzzleService:
         # reclaims from rows, so files not removed here become unreachable.
         media_gc.remove_hunt_media(hunt.id)
         HuntJsonDb.delete(hunt.id)
-        return failed_channels + [f"the category {name}" for name in left]
+        return failed_channels + [f"the category {name}" for name in standing_categories]
 
     def _hunt_categories(self, guild, hunt):
         """Every live category the hunt owns: main + solved-by-name + any

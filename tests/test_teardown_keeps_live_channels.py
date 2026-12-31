@@ -6,7 +6,7 @@ moment after it has moved, and the teardown deletes what the cache lists. And a
 group folded into the category while the delete was busy with sheets arrived
 after its channels had been looked for.
 """
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -267,3 +267,47 @@ async def test_deleting_the_hunt_still_deletes_a_folded_groups_chat():
         assert await w.svc.delete_hunt(w.guild, w.hunt) == []
     assert w.guild.channels == []
     assert w.guild.categories == []
+
+
+async def test_a_hunt_that_leaves_both_a_file_and_a_category_names_only_the_category():
+    """A permission that can't be revoked on a surviving Drive file is logged; it
+    is not a category."""
+    w = World()
+    w.plum = w.group(PLUM, "Plum")
+    w.guild.channel("stray", _category(w, "Plum"))
+    w.split(w.plum)
+    w.group_db.get_chat_owners.side_effect = RuntimeError("database gone")
+    w.hunt.drive_folder_id = "FOLDER"
+    drive = MagicMock(delete_file=AsyncMock(side_effect=RuntimeError("Drive said no")))
+    revoke = AsyncMock(return_value=["permission-1"])
+    with w.patched(), patch("bot.core.puzzle_service.media_gc"), \
+            patch("bot.core.puzzle_service.voice.hunt_voice_categories", return_value=[]), \
+            patch("bot.core.puzzle_service.drive_sharing.revoke_file_shares", revoke), \
+            patch.object(w.svc, "_gsheet_cog", return_value=drive):
+        failed = await w.svc.delete_hunt(w.guild, w.hunt)
+    revoke.assert_awaited_once()
+    assert failed == ["the category Plum", "the category Plum — solved"]
+
+
+async def test_a_groups_own_chat_is_known_by_the_group_not_a_stale_copy():
+    """The chat was made after this copy of the group was read."""
+    w = _split_world()
+    w.guild.channels.remove(w.guild.get_channel(_plum_target(w).channel_id))
+    stale = MagicMock(id=PLUM, category_id=w.plum.category_id, chat_channel_id=0)
+    left = []
+    with w.patched():
+        await category_layout.delete_group_categories(w.guild, stale, w.group_rows, left=left)
+    assert left == []
+    assert w.guild.get_channel(PLUM_CHAT) is None
+
+
+async def test_a_hunt_does_not_own_the_chat_of_the_group_with_its_number():
+    w = World()
+    w.hunt.id = FERN
+    w.group(FERN, "Fern", home=w.general, posts=[SOMEONE])
+    left = []
+    with w.patched():
+        await category_layout.delete_single_category(
+            w.guild, w.hunt, w.general.id, left=left)
+        assert category_layout._live_channel_ids(w.hunt, [FERN_CHAT], ()) == {FERN_CHAT}
+    assert left == ["General"]

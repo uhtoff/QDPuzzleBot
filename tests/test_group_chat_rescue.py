@@ -224,24 +224,73 @@ async def test_a_chat_that_cannot_be_copied_is_not_archived(world):
     assert "Plum" in [c.name for c in world.guild.categories]
 
 
-async def test_archive_solved_manually_never_deletes_a_quiet_chat():
-    """It deletes channels with few messages: a group's chat is moved instead,
-    under its own name."""
+def _solved_world():
+    """The hunt's solved category, with Fern folded into it: a used chat, a
+    solved target nobody wrote much in, and nothing else."""
     w = World()
     w.hunt.name = "Hunt"
-    solved = w.guild.category("Hunt-solved")
-    w.group(FERN, "Fern", home=solved, posts=[SOMEONE])
-    quiet = w.guild.get_channel(_target(w, w.groups[0]).channel_id)
+    w.solved = w.guild.category("Hunt-solved")
+    w.fern = w.group(FERN, "Fern", home=w.solved, posts=[SOMEONE])
+    w.quiet = _target(w, w.fern)
+    w.quiet.solved = True
+    return w
+
+
+async def _archive_solved(w):
     cog = make_cog(hunt=w.hunt)
     cog.get_solved_puzzle_category = MagicMock(return_value="Hunt-solved")
     lobby = MagicMock(send=AsyncMock())
     cog.get_hunt_channel = MagicMock(return_value=lobby)
     cog.service.safe_rename = AsyncMock()
-    with patch("bot.cogs.puzzles.TagGroupJsonDb", w.group_db):
+    with w.patched(), patch("bot.cogs.puzzles.TagGroupJsonDb", w.group_db), \
+            patch("bot.cogs.puzzles.PuzzleJsonDb", w.puzzle_db):
         await cog.archive_solved_manually.callback(cog, MagicMock(guild=w.guild, send=AsyncMock()))
-    assert w.guild.get_channel(quiet.id) is None
+    await w.settle()
+    return cog, [c.args[0] for c in lobby.send.await_args_list]
+
+
+async def test_archive_solved_manually_never_deletes_a_quiet_chat():
+    """It deletes channels with few messages: a group's chat is moved instead,
+    under its own name."""
+    w = _solved_world()
+    cog, said = await _archive_solved(w)
+    assert w.guild.get_channel(w.quiet.channel_id) is None
     assert w.category_of(FERN_CHAT) == "General"
+    assert w.solved not in w.guild.categories
+    assert "successfully" in said[-1]
     cog.service.safe_rename.assert_not_awaited()
+
+
+async def test_archive_solved_manually_moves_an_unsolved_puzzle_however_quiet():
+    w = _solved_world()
+    reopened = w.puzzle(31, "Reopened", w.solved, {FERN: "feeds"})
+    cog, _said = await _archive_solved(w)
+    assert w.category_of(reopened.channel_id) == "General"
+    cog.service.safe_rename.assert_not_awaited()
+
+
+@pytest.mark.parametrize("solved", [False, True])
+async def test_archive_solved_manually_leaves_a_channel_that_has_just_left(solved):
+    """The cache still shows it in the solved category. Solved or not, it is
+    somewhere else now: neither deleted nor fetched back."""
+    w = _solved_world()
+    olive = w.group(OLIVE, "Olive")
+    gone = w.puzzle(31, "Gone", w.solved, {OLIVE: "feeds"})
+    gone.solved = solved
+    w.guild.lag = 0.02
+    w.guild.get_channel(gone.channel_id).put_in(olive.category_id)
+    await _archive_solved(w)
+    assert w.guild.get_channel(gone.channel_id) is not None
+    assert w.category_of(gone.channel_id) == "Olive"
+
+
+async def test_archive_solved_manually_keeps_the_category_of_a_chat_the_cache_misses():
+    w = _solved_world()
+    w.group(OLIVE, "Olive", posts=[SOMEONE])
+    w.guild.get_channel(200).really_in = w.solved.id
+    _cog, said = await _archive_solved(w)
+    assert w.category_of(200) == "Hunt-solved"
+    assert "Hunt-solved" in said[-1] and "not deleted" in said[-1]
 
 
 # ---------------------------------------------------- category clean-up, for real

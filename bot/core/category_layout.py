@@ -784,9 +784,12 @@ def _live_channel_ids(owner, channel_ids, going) -> set:
     ids = [cid for cid in channel_ids if cid not in going]
     if not ids:
         return set()
-    own_chat = getattr(owner, "chat_channel_id", 0)
+    # By the group's id: *owner* may have been read before its chat was made. A
+    # hunt has no chat of this kind, and its id can equal some group's.
+    own_group = owner.id if hasattr(owner, "chat_channel_id") else None
     return (set(PuzzleJsonDb.get_solved_by_channel_ids(ids))
-            | {cid for cid in TagGroupJsonDb.get_chat_owners(ids) if cid != own_chat})
+            | {cid for cid, group_id in TagGroupJsonDb.get_chat_owners(ids).items()
+               if group_id != own_group})
 
 
 async def _channel_ids_in(guild, categories) -> dict:
