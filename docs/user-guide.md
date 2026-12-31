@@ -2227,17 +2227,17 @@ see only this section and the **Canvas view** switch.
   and the spreadsheet it is in. Choose the puzzle each belongs to (it is filled in already
   when the tab's name contains the puzzle's), or **The hunt** to make it a hunt working
   sheet, then press **Register**. Rows with nothing chosen are left alone.
-- **Reconcile Discord ↔ Database** is a self-repair pass: it finds missing channels,
-  sheets and tabs and puts them right, mends each group's general chat (see below), refreshes the roll-up tables, the Meta Matching tab
-  and the **Feeds:** links, and in a files-mode hunt puts misplaced or misnamed puzzle
-  files back. **Report (dry run)** shows what it would do; **Apply fixes** does it.
-  Deleting leftovers that belong to nothing (tabs too, so register any worth keeping first)
-  is a separate step that asks you to type
-  `delete orphans`. It can do just one half: choose **Discord only** or **Sheets only**
-  before pressing Report or Apply (**Both** is the default). Discord only checks channels
-  and categories and makes no Google Sheets calls, so it is the one to use when the Sheets
-  quota is tight; Sheets only checks tabs and files and refreshes the tables, and leaves
-  Discord's channels alone. The report says which half was run.
+- **Reconcile Discord ↔ Database** is a self-repair pass: it finds missing channels, sheets
+  and tabs and puts them right, mends each group's general chat (see below), refreshes the
+  roll-up tables, the Meta Matching tab and the **Feeds:** links, and in a files-mode hunt
+  puts misplaced or misnamed puzzle files back. **Report (dry run)** shows what it would do;
+  **Apply fixes** does it. Deleting leftovers that belong to nothing (tabs too, so register
+  any worth keeping first) is a separate step that asks you to type `delete orphans`. It can
+  do just one half: choose **Discord only** or **Sheets only** before pressing Report or
+  Apply (**Both** is the default). Discord only checks channels and categories and makes no
+  Google Sheets calls, so it is the one to use when the Sheets quota is tight; Sheets only
+  checks tabs and files and refreshes the tables, and leaves Discord's channels alone. The
+  report says which half was run.
   On a hunt that isn't archived, the Discord half lists **group_chat_create** (a group with
   its own category has no chat: one is made, with its welcome), **group_chat_rename** (the
   chat isn't named `<group>-general`) and **group_chat_move** (the chat is outside its
@@ -2508,7 +2508,9 @@ Sheets are kept, and the chat stays readable on the dashboard.
   settings, the archive channel goes at the top of it, made if missing; empty leaves it at
   the top level.
 - `!archive_group` and `!archive_channel` do the same for smaller scopes. `!archive_group`
-  does nothing from a general chat that sits outside its own group's category.
+  does nothing from a general chat that sits outside its own group's category. Archiving a
+  group's category also archives the general chat of any folded group that sits in it; the
+  thread keeps a copy.
 
 Apart from archiving a team hunt to its hub, condensing channels is a Discord-only
 clean-up and deliberately has no dashboard button.

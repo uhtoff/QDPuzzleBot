@@ -12,8 +12,10 @@
 --   SELECT column_name FROM information_schema.columns
 --   WHERE table_schema = DATABASE() AND table_name = 'tag_group'
 --     AND column_name = 'chat_channel_id';
--- POST-CHECK (after the deploy has finished): expect 0 until a group has been
--- given a chat.
+-- POST-CHECK (after the deploy has finished): the query runs, so the column is
+-- there. The count is not 0: at start-up the bot records the chat of each older
+-- group whose channel it finds (mostly plain groups). It is 0 only if there is
+-- no such channel, and grows as groups are made or !reconcile gives them one.
 --   SELECT COUNT(*) FROM tag_group WHERE chat_channel_id IS NOT NULL;
 
 ALTER TABLE `tag_group`

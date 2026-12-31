@@ -9,19 +9,26 @@ Run the parts in this order. **GA must be done before the branch is pushed to te
 
 You need: your own account on a test server; a **second account** in the same server that holds no role of the test
 hunt; Puzzle Chat **1.8.0** from the store, with **Dashboard origin** set to `https://puzzbot.com`; and the dashboard
-open in a browser.
+open in a browser. Install Puzzle Chat and sign in **before GA**: it only counts messages posted after its first run.
+
+Puzzle Chat's unread list is **for one hunt at a time**, the one whose board you last opened, and has a row only for a
+chat holding a message you have not read, from someone else. Your own posts and the bot's never make a row, and
+neither does a line starting `!`. Opening a chat reads it, so its row goes.
+
+Discord allows two renames of a channel in ten minutes. A channel that is renamed again and again here (Plum's emoji
+in part GE) may change late.
 
 "Changes" or "Deletes" at the start of a check says it writes to the test hunt. A check with neither only looks.
 
 ## GA: before the push (old code)
 
-- [ ] **GA1** Migration 095's pre-flight (only reads). Both rows of counts should be as each label says.
+- [ ] **GA1** Migration 095's pre-flight (only reads). Each result should be as its label says.
   ```bash Paste into a root shell on the Plesk server (sudo -i), before the push
   MYSQL_PWD="$(cat /etc/psa/.psa.shadow)" mysql -u admin -t puzzbot_new_test <<'SQL'
   SELECT 'PASS: n = 0 (tag_group has no chat_channel_id column yet)' AS `check`;
   SELECT COUNT(*) AS n FROM information_schema.columns
   WHERE table_schema = DATABASE() AND table_name = 'tag_group' AND column_name = 'chat_channel_id';
-  SELECT 'PASS: no row (095 is not recorded as applied), newest is 094' AS `check`;
+  SELECT 'PASS: one row, 094_hunts_leaving_role_ids.sql' AS `check`;
   SELECT * FROM schema_migrations ORDER BY 1 DESC LIMIT 1;
   SQL
   ```
@@ -42,7 +49,7 @@ open in a browser.
   ```
 - [ ] **GA4** {do} Changes. By hand in Discord: rename `#aspen` to `aspen-chat`; rename `#hazel` to `hazel-chat`; and in Hazel's category make one more text channel, `hazel-extra`.
 - [ ] **GA5** {do} Changes. Post `said before the update` in `#willow`.
-- [ ] **GA6** {do} Changes. On the dashboard, archive **HT Old Shelf** (Manage, Hunt status). Do not use `!archive_hunt`.
+- [ ] **GA6** {do} Changes. On the dashboard, archive **HT Old Shelf** (Manage, Hunt status, **Archive hunt**, type `archive`). Do not use `!archive_hunt`.
 
 ## GB: the groups that already exist (after the deploy)
 
@@ -71,7 +78,7 @@ open in a browser.
   !reconcile
   !reconcile apply
   ```
-- [ ] **GB5** Run the preview once more. No line starts `group_chat_`.
+- [ ] **GB5** Run the preview once more. No line mentions `group_chat_`.
   ```discord In HT Old Chats's main channel
   !reconcile
   ```
@@ -81,7 +88,7 @@ open in a browser.
   !reconcile apply
   ```
 - [ ] **GB7** In the dashboard's **Manage** view, Maintenance, **Report (dry run)** on HT Old Chats. It reports no group chat change.
-- [ ] **GB8** In the Puzzle Chat panel, HT Old Chats's `Willow (general)` can be opened. It does **not** show `said before the update` (that message is in Discord only).
+- [ ] **GB8** Changes. Open HT Old Chats's board. With the second account post `after the update` in `#willow-general`. In the Puzzle Chat panel the row **Willow (general)** appears: open it. It shows `after the update` and does **not** show `said before the update` (that message is in Discord only).
 
 ## GC: new groups
 
@@ -101,7 +108,7 @@ open in a browser.
 - [ ] **GC4** Each chat has one pinned welcome headed with the group's name, and Plum's names `#🧩plum` as its meta. The meta channel has its own pin.
 - [ ] **GC5** With the second account (no team role): none of the five categories or their chats can be seen. Open `#plum-general`'s channel settings as yourself: its permissions are synced with its category.
 - [ ] **GC6** {do} Changes. Now give the second account the **HT Chats Team** role. It can see the chats.
-- [ ] **GC7** Changes. Add two puzzles from the chat (press Yes on the list). Both go into Plum's category, below the meta, and feed Plum on the board.
+- [ ] **GC7** Changes. Add two puzzles from the chat (press **Create 2**). Both go into Plum's category, below the meta, and feed Plum on the board.
   ```discord In #plum-general
   !p Fig, Date
   ```
@@ -109,11 +116,12 @@ open in a browser.
 
 ## GD: reading and replying in Puzzle Chat 1.8.0
 
-- [ ] **GD1** Changes. With the **second** account, post `hello from the other side` in `#clove-general`. On your own account, open the panel: the unread list has a row **Clove (general)** with that message and a count of 1. This was the chat's first message from a person.
-- [ ] **GD2** Click the row. The panel shows the chat; the header has only the **Discord** icon; **Back to** returns to your tab.
+- [ ] **GD1** Changes. Open **HT Chats**'s board, then the panel. With the **second** account post `hello from the other side` in `#clove-general`. The unread list has a row **Clove (general)** with that message and a count of 1. This was the chat's first message from a person.
+- [ ] **GD2** Click the row. The panel shows the chat. The header's only link to the chat is the **Discord** icon, and a bar says you are looking at a different chat, with **Go to puzzle** and **Back to**.
 - [ ] **GD3** Changes. Reply from the panel. The reply appears in `#clove-general` under your name with the APP tag.
-- [ ] **GD4** Click the same row's **↗**. It opens the hunt board, as the hunt's general channel's row does. Nothing errors.
-- [ ] **GD5** Changes. With the second account, post in `#plum-general`, `#cedar-general` and `#🧩plum`. Each shows in its own row (`Plum (general)`, `Cedar (general)`, `Plum`), and none in another's.
+- [ ] **GD4** Press **Back to**. The panel returns to your tab, and Clove (general) has no row.
+- [ ] **GD5** Changes. With the second account post `again` in `#clove-general`. Press the new row's **↗**. A new tab opens on the hunt board. Nothing errors.
+- [ ] **GD6** Changes. On the board, with the second account post in `#plum-general`, `#cedar-general` and `#🧩plum`. Each shows in its own row (`Plum (general)`, `Cedar (general)`, `Plum`), and none in another's.
 
 ## GE: change type, both ways
 
@@ -132,14 +140,14 @@ open in a browser.
   ```discord In #plum-general
   !convert_to_group
   ```
-- [ ] **GE4** Changes. Back again. It asks "Plum is already in this group. Make it the meta?" with **Make Plum the meta**, **Make a new meta**, **Cancel**. Press **Make Plum the meta**. The reply names Plum and its channel. The board has **one** Plum, and its sheet tab still has the answer FIGANSWER, `keep me` and its note.
+- [ ] **GE4** Changes. Back again. It asks "Plum is already in this group. Make it the meta?" with **Make Plum the meta**, **Make a new meta**, **Cancel**. Press **Make Plum the meta**. The reply names Plum and its channel. The board has **one** Plum. Its sheet tab still has the answer FIGANSWER and `keep me`, and `!notes` in `#🧩plum` still lists `plum note`.
   ```discord In #plum-general
   !convert_to_metapuzzle
   ```
-- [ ] **GE5** In Arrange, Plum's `⋮`, **Change type**, **Group**. The dialog asks "Make Plum a plain group? Its puzzles stay in it, untagged, and its general chat stays as it is.", with **Keep Plum in the group** already chosen. Press **Change type** (changes). Keep is what happens, and `#plum-general` stays.
+- [ ] **GE5** Changes. In Arrange, Plum's `⋮`, **Change type**, **Group**. The dialog asks "Make Plum a plain group? Its puzzles stay in it, untagged, and its general chat stays as it is.", with **Keep Plum in the group** already chosen. Press **Change type**. Keep is what happens, and `#plum-general` stays.
 - [ ] **GE6** Changes. Change type to **Metapuzzle**. The dialog asks "Plum is already in this group. Make it the meta?" with **Make Plum the meta** chosen. Confirm. A message says Plum is its meta; no new puzzle or channel appears.
-- [ ] **GE7** Changes. Change type to **Group** (keep), then to **Metapuzzle** choosing **Make a new meta**. A second puzzle named Plum is made with its own channel below the chat, and the message says it is a new puzzle. (Two puzzles of one name is expected here.)
-- [ ] **GE8** Deletes the new Plum. Post something in the **new** Plum's channel with the second account, then Change type, **Group**, and choose **Delete Plum: its chat, sheet and record**. The dialog says people have posted in its chat. Press **Delete Plum and change type**. The new Plum and its channel are gone, the old Plum and `#plum-general` remain.
+- [ ] **GE7** Changes. Change type to **Group** (keep), then to **Metapuzzle** choosing **Make a new meta**. A second puzzle named Plum is made with a channel of its own in the category (its name may have a number), and the message says it is a new puzzle. (Two puzzles of one name is expected here.)
+- [ ] **GE8** Deletes the new Plum. Post something in the **new** Plum's channel with the second account, then in Arrange, the Plum group's `⋮`, **Change type**, **Group**, and choose **Delete Plum: its chat, sheet and record**. The dialog says people have posted in its chat. Press **Delete Plum and change type**. The new Plum and its channel are gone, the old Plum and `#plum-general` remain.
 - [ ] **GE9** Changes. On Clove (a plain group with no puzzle of its name), Change type to **Capstone**. The dialog says a target puzzle is made. A `#👑clove` channel appears below `#clove-general`, which is unchanged with its messages. Change type back to **Group** (keep).
 - [ ] **GE10** Deletes Maple's meta. Post in `#🏃maple` with the second account, then delete from Discord: **Delete Maple**, and the second question says people have posted in its chat; press **Delete Maple** again. The channel you typed in is gone, and the reply is in `#maple-general`.
   ```discord In #🏃maple
@@ -170,15 +178,15 @@ open in a browser.
   !mp Oak
   !mp Yew
   ```
-- [ ] **GG2** {do} Changes. Make Oak's and Yew's chats used, in two different ways. For Oak, post `oak talk` in `#oak-general` from Discord. For Yew, the only post left must be one sent from Puzzle Chat: with the second account post `for now` in `#yew-general`; open **Yew (general)** from the panel's unread list and reply `yew talk`; then, in Discord, delete the `for now` message. Post nothing in `#elm-general`.
+- [ ] **GG2** {do} Changes. Make Oak's and Yew's chats used, in two different ways. For Oak, post `oak talk` in `#oak-general` from Discord. For Yew, the only post left must be one sent from Puzzle Chat: open HT Chats's board; with the second account post `for now` in `#yew-general`; open **Yew (general)** from its row in the panel and reply `yew talk`; then, in Discord, delete the `for now` message with the second account. Post nothing in `#elm-general`.
 - [ ] **GG3** Deletes Elm's chat. In Arrange, Elm's `⋮`, **Fold into another category…**, into **Alder**. The dialog says a used general chat moves and an unused one is deleted. `#elm-general` is gone; Elm's meta channel is in Alder's category.
-- [ ] **GG4** Changes. Fold **Oak** into Alder, then **Yew** into Alder. `#oak-general` and `#yew-general` move into Alder's category, keep their messages, and each still shows in Puzzle Chat.
+- [ ] **GG4** Changes. Fold **Oak** into Alder, then **Yew** into Alder. `#oak-general` and `#yew-general` move into Alder's category and keep their messages. Then post `after the fold` in both with the second account: each gets a row in Puzzle Chat, and opening it shows the earlier message too.
 
 ## GH: commands in a folded chat
 
 **Read GH3 before pressing anything**: in a folded chat, delete commands act on the folded group, not on the group whose category you see.
 
-- [ ] **GH1** Changes. The pin is re-posted for **Oak**, not Alder. Then add a puzzle: it is Oak's on the board.
+- [ ] **GH1** Changes. A new welcome is posted for **Oak**, not Alder. Then add a puzzle: it is Oak's on the board.
   ```discord In #oak-general
   !info
   !p Acorn
@@ -187,7 +195,7 @@ open in a browser.
   ```discord In #oak-general
   !sync
   ```
-- [ ] **GH3** It refuses: archiving here would take everything in Alder's category. It names `!archive_group` in `#alder-general` for Alder and `!archive_channel` for this chat alone. Nothing is archived. (`!delete_group` here would delete **Oak**: do the next check and press **Cancel**.)
+- [ ] **GH3** It refuses: archiving here would take everything in Alder's category. It names `!archive_group` in `#alder-general` for Alder and `!archive_channel` for this chat alone. Nothing is archived. (`!delete_group` here would delete **Oak**: in the next check press **Cancel**.)
   ```discord In #oak-general
   !archive_group
   ```
@@ -198,8 +206,8 @@ open in a browser.
 
 ## GI: the host group goes
 
-- [ ] **GI1** Deletes Alder and all its puzzles. In Arrange, Alder's `⋮`, **Delete group…**, type the name and confirm. `#oak-general` and `#yew-general` are **not** deleted: they are in the hunt's general category with their messages, as are Oak's and Yew's meta channels. `#alder-general` and Alder's category are gone.
-- [ ] **GI2** In the Puzzle Chat panel, **Oak (general)** and **Yew (general)** still open with their messages.
+- [ ] **GI1** Deletes Alder and all its puzzles. In Arrange, Alder's `⋮`, **Delete group…**, type the name and confirm. `#oak-general` and `#yew-general` are **not** deleted: they are in the hunt's general category with their messages, as are the meta channels of Elm, Oak and Yew and the channel `#acorn`. `#alder-general` and Alder's category are gone.
+- [ ] **GI2** Changes. With the second account post `after the delete` in `#oak-general` and `#yew-general`. Each gets a row in Puzzle Chat, and opening it shows the earlier messages too.
 
 ## GJ: ending a group, the last tab, and archiving
 
@@ -210,27 +218,27 @@ open in a browser.
   !mp Ivy
   !mp Rue
   ```
-- [ ] **GJ2** Changes nothing when cancelled. Post in `#teak-general` with the second account. A question says Teak's group ends and its general chat is deleted, "People have posted in its general chat." Press **Cancel**: nothing changes.
+- [ ] **GJ2** Changes. Post in `#teak-general` with the second account. A question says Teak's group ends and its general chat is deleted, "People have posted in its general chat." The buttons include **Convert to puzzle**: press **Cancel**, and nothing changes.
   ```discord In #🧩teak
   !convert_to_puzzle
   ```
-- [ ] **GJ3** Deletes Teak's chat. On the dashboard, Teak's card `⋮`, or the group's `⋮`, **Convert to feeder (keep puzzle)…**. The dialog says the general chat is deleted and, in red, that people have posted there. Type the name and confirm. `#teak-general` is gone; Teak is an ordinary puzzle.
-- [ ] **GJ4** Deletes Sage's meta. Sage has no other puzzle, so its spreadsheet has one tab. Note the file's link, then delete from Discord (Delete Sage, twice). The reply is in `#sage-general`, without an error. Open the old link: the file is there, not in the bin, with one blank tab named after the group.
+- [ ] **GJ3** Deletes Teak's chat. On the dashboard, the Teak group's `⋮` in Arrange, **Convert to feeder (keep puzzle)…**. The dialog says the general chat is deleted and, in red, that people have posted there. Type `Teak` and press **Convert to feeder**. `#teak-general` is gone; Teak is an ordinary puzzle.
+- [ ] **GJ4** Deletes Sage's meta. Sage has no other puzzle, so its spreadsheet has one tab, `Sage`. Note the file's link (in the pin in `#🧩sage`), then delete from Discord (**Delete Sage**, twice). The reply is in `#sage-general`, without an error. Open the old link: the file is there, not in the bin, with one blank tab, `Sage (2)`.
   ```discord In #🧩sage
   !convert_to_group
   ```
-- [ ] **GJ5** Deletes Ivy's category. Post `rue talk` in `#rue-general`, fold **Rue** into **Ivy** from Arrange, then archive Ivy's category from `#ivy-general`. The channels are copied into threads and deleted; there is a thread for `rue-general` containing `rue talk`.
+- [ ] **GJ5** Deletes Ivy's category. Post `rue talk` in `#rue-general`, fold **Rue** into **Ivy** from Arrange, then archive Ivy's category from `#ivy-general` (it does not ask first). The channels are copied into threads and deleted; there is a thread in the hunt's general channel named `rue-general (Ivy)`, containing `rue talk`.
   ```discord In #ivy-general
   !archive_group
   ```
-- [ ] **GJ6** Deletes a group's chat. `!delete_group keep` in Birch's chat, confirming: `#birch-general` and `#🧩birch-meta` are gone.
+- [ ] **GJ6** Deletes a group's chat. `!delete_group keep` in Birch's chat, then **Confirm delete**: `#birch-general` and `#🧩birch-meta` are gone.
   ```discord In #birch-general
   !delete_group keep
   ```
 
 ## GK: tidy up
 
-- [ ] **GK1** {do} Deletes the three test hunts, once every failure is written up. If the bot refuses in HT Old Shelf, unarchive it from the dashboard first. Delete the role HT Chats Team if it is left.
+- [ ] **GK1** {do} Deletes the three test hunts, once every failure is written up. Press **Confirm delete** each time. If the bot refuses in HT Old Shelf, unarchive it from the dashboard first. Delete the role HT Chats Team if it is left.
   ```discord In HT Chats's main channel
   !delete_hunt
   ```
