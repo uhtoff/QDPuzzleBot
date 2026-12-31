@@ -90,6 +90,7 @@ def test_a_mock_puzzle_is_never_read_as_being_in_a_group_file():
 @patch(f"{SERVICE}.PuzzleJsonDb")
 def test_delete_in_a_group_file_removes_only_the_tab(PuzzleDb, TagGroupDb):
     cog = _cog()
+    cog.sheet_list = AsyncMock(return_value={"sheets": PLUM_TABS})
     cog.delete_sheet = AsyncMock()
     cog.delete_sheet_tab = AsyncMock()
     PuzzleDb.get_minis.return_value = []

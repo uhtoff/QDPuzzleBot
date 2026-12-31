@@ -313,37 +313,12 @@ async def sheet_file_lock(spreadsheet_id):
     sheet_ops takes this lock, and never while holding a puzzle lock, so the
     two registries cannot form a cycle. Retiring or taking back a group's file
     (the two places that delete one) hold it too, so a file is never deleted
-    under a move into it. Code that already holds a puzzle lock asks for it with
-    sheet_file_lock_if_free, which gives up instead of waiting for ever."""
+    under a move into it."""
     if not spreadsheet_id:
         yield
         return
     async with _SHEET_FILE_LOCKS[spreadsheet_id]:
         yield
-
-
-# How long sheet_file_lock_if_free waits, in seconds.
-FILE_LOCK_WAIT = 0.5
-
-
-@asynccontextmanager
-async def sheet_file_lock_if_free(spreadsheet_id):
-    """sheet_file_lock for a caller that holds a puzzle lock (deleting a puzzle
-    whose tab is the last in its group's file). Yields whether it was got: a
-    move into the file holds it and may be waiting for that same puzzle, so
-    this must never wait without limit. Not got means a tab may be on its way
-    in, so the caller must leave the file alone."""
-    lock = _SHEET_FILE_LOCKS[spreadsheet_id]
-    try:
-        await asyncio.wait_for(lock.acquire(), FILE_LOCK_WAIT)
-        got = True
-    except asyncio.TimeoutError:
-        got = False
-    try:
-        yield got
-    finally:
-        if got:
-            lock.release()
 
 
 @asynccontextmanager
