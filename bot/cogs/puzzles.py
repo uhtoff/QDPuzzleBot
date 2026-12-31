@@ -2214,8 +2214,8 @@ class Puzzles(commands.Cog):
 
         Usage: `!tidy_category`
         Example: `!tidy_category`
-        Run in any channel of the category. Puts the general channel (or an
-        unsolved meta target) first, then other non-puzzle channels, unsolved
+        Run in any channel of the category. Puts the general chat first, then an
+        unsolved meta target, then other non-puzzle channels, unsolved
         puzzles, the divider, and solved puzzles (a solved meta target heading
         them); each block keeps its order. Adds the divider first if a group's
         or hunt's category is missing one. Organisers/admins only."""
@@ -2236,13 +2236,15 @@ class Puzzles(commands.Cog):
             ch.id for ch in category.text_channels)
         puzzle_ids = set(solved_by_channel)
         solved_ids = {cid for cid, solved in solved_by_channel.items() if solved}
-        # The channel that heads the category: a round's meta target, a
-        # metaless group's chat channel, or the hunt's general channel.
-        pinned = None
+        # What heads the category: a group's chat then its target (a group with
+        # a target), a metaless group's chat, or the hunt's general channel.
+        pinned = chat_first = None
         tag_group = self._tag_group_for_channel(channel)
         if tag_group is not None and tag_group.has_target:
             target = PuzzleJsonDb.get_by_attr(id=tag_group.target_puzzle_id)
             pinned = target.channel_id if target is not None else None
+            chat = group_chat.channel(guild, tag_group)
+            chat_first = chat.id if chat is not None else None
         elif tag_group is not None:
             chat = group_chat.channel(guild, tag_group)
             pinned = chat.id if chat is not None else None
@@ -2257,7 +2259,7 @@ class Puzzles(commands.Cog):
                            "shown it to me yet. Run `!tidy_category` again in a moment.")
             return
         moved = await category_layout.tidy_category(
-            guild, category, puzzle_ids, solved_ids, pinned)
+            guild, category, puzzle_ids, solved_ids, pinned, chat_first)
         lead = "Added the solved divider. " if added else ""
         if moved is None:
             await ctx.send(":information_source: This category has no solved "

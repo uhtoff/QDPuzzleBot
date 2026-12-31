@@ -672,6 +672,8 @@ class _FakeGuild:
             self.categories.remove(category)
         category.delete = AsyncMock(side_effect=delete)
         self.categories.append(category)
+        if self.cached:
+            self.channels.append(category)      # Discord counts categories too
         self.category = category
         return category
 
@@ -798,17 +800,18 @@ async def test_a_failed_target_channel_takes_the_chat_divider_category_and_row(c
 
 
 @pytest.mark.parametrize("group_type, existing, refused", [
-    ("Metapuzzle", 497, False),     # chat, target, divider
-    ("Metapuzzle", 498, True),
-    ("Group", 498, False),          # chat, divider
-    ("Group", 499, True),
+    ("Metapuzzle", 496, False),     # category, chat, target, divider
+    ("Metapuzzle", 497, True),
+    ("Group", 497, False),          # category, chat, divider
+    ("Group", 498, True),
 ])
 async def test_a_group_is_refused_before_anything_when_its_channels_will_not_fit(
         group_type, existing, refused):
-    guild = _FakeGuild(existing=existing, cached=False)
+    guild = _FakeGuild(existing=existing)
     if not refused:
         new_round, _, _, _ = await _make_group(guild, group_type)
         assert new_round.chat_channel_id
+        assert len(guild.channels) == 500       # it took exactly the last slots
         return
 
     with pytest.raises(RuntimeError, match="guild_full"):

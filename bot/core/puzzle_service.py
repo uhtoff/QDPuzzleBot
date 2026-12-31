@@ -8706,8 +8706,9 @@ class PuzzleService:
             raise RuntimeError("puzzle_name_clash")
         if len(guild.categories) >= MAX_CATEGORIES:
             raise RuntimeError("no_category_space")
-        # The chat, the target's channel and the solved divider.
-        channels_needed = 1 + int(create_meta) + int(SOLVE_CATEGORY is False)
+        # The category (Discord counts it as a channel, and so does
+        # guild.channels), the chat, the target's channel and the solved divider.
+        channels_needed = 2 + int(create_meta) + int(SOLVE_CATEGORY is False)
         if len(guild.channels) + channels_needed > MAX_CHANNELS_PER_GUILD:
             raise RuntimeError("guild_full")
 

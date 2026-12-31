@@ -543,7 +543,8 @@ async def apply_category_order(guild, category, ordered, *, reason):
         await guild._state.http.bulk_channel_update(guild.id, payload, reason=reason)
 
 
-def tidy_order(category, puzzle_channel_ids, solved_channel_ids, pinned_channel_id=None):
+def tidy_order(category, puzzle_channel_ids, solved_channel_ids, pinned_channel_id=None,
+               chat_channel_id=None):
     """The correct order of a divider category's text channels, or None if
     the category has no divider (split categories need no tidying):
 
@@ -555,15 +556,21 @@ def tidy_order(category, puzzle_channel_ids, solved_channel_ids, pinned_channel_
     on top only while unsolved; once solved it heads the solved block,
     directly under the divider — where a live solve puts it
     (_apply_solved_move moves a solved channel to divider + 1, with no target
-    exemption)."""
+    exemption).
+
+    *chat_channel_id* is the general chat of a group with a target: it stays
+    above everything, the target included, solved or not (the order
+    create_tag_group makes). Ignored when that channel is not in *category*."""
     channels = sorted(category.text_channels, key=_sibling_order)
     divider = next((ch for ch in channels if ch.name == SOLVE_DIVIDER), None)
     if divider is None:
         return None
+    chat = [ch for ch in channels if ch.id == chat_channel_id]
     target = [ch for ch in channels if ch.id == pinned_channel_id]
     target_solved = pinned_channel_id in solved_channel_ids
     pinned = [] if target_solved else target
-    rest = [ch for ch in channels if ch is not divider and ch.id != pinned_channel_id]
+    rest = [ch for ch in channels if ch is not divider
+            and ch.id not in (pinned_channel_id, chat_channel_id)]
     other = [ch for ch in rest if ch.id not in puzzle_channel_ids]
     unsolved = [ch for ch in rest
                 if ch.id in puzzle_channel_ids and ch.id not in solved_channel_ids]
@@ -571,17 +578,17 @@ def tidy_order(category, puzzle_channel_ids, solved_channel_ids, pinned_channel_
               if ch.id in puzzle_channel_ids and ch.id in solved_channel_ids]
     if target_solved:
         solved = target + solved
-    return pinned + other + unsolved + [divider] + solved
+    return chat + pinned + other + unsolved + [divider] + solved
 
 
 async def tidy_category(guild, category, puzzle_channel_ids, solved_channel_ids,
-                        pinned_channel_id=None):
+                        pinned_channel_id=None, chat_channel_id=None):
     """Re-sort a divider category into tidy_order with one bulk update.
     Returns how many channels changed place (0 = already tidy, no API call),
     or None when the category has no divider. Takes layout_lock."""
     async with layout_lock:
         ordered = tidy_order(category, puzzle_channel_ids, solved_channel_ids,
-                             pinned_channel_id)
+                             pinned_channel_id, chat_channel_id)
         if ordered is None:
             return None
         current = sorted(category.text_channels, key=_sibling_order)

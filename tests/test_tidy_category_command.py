@@ -172,3 +172,58 @@ async def test_tidy_category_says_to_run_again_when_the_new_divider_has_not_arri
     text = ctx.send.await_args.args[0]
     assert "no solved divider" not in text and "again" in text
     tidy.assert_not_awaited()
+
+
+# A group with a target has a chat too (user, 2026-12-31): the chat stays first,
+# then the target, which is the order create_tag_group makes.
+
+async def _tidy_targeted(chans, *, chat_id, solved):
+    """!tidy_category in a group whose target is channel 32; returns the ids in
+    the new order."""
+    from bot.cogs.puzzles import Puzzles
+    bot = MagicMock(); bot.get_cog.return_value = None
+    cog = Puzzles(bot)
+    category = MagicMock(id=600); category.text_channels = chans; category.channels = chans
+    guild = MagicMock(id=777)
+    guild._state.http.bulk_channel_update = AsyncMock()
+    guild.get_channel = MagicMock(side_effect={ch.id: ch for ch in chans}.get)
+    ctx = MagicMock(); ctx.guild = guild; ctx.send = AsyncMock()
+    ctx.channel = chans[0]; ctx.channel.category = category
+    cog._tag_group_for_channel = MagicMock(return_value=MagicMock(
+        has_target=True, target_puzzle_id=7, chat_channel_id=chat_id))
+
+    with patch("bot.cogs.puzzles.PuzzleJsonDb") as db:
+        db.get_solved_by_channel_ids.return_value = solved
+        db.get_by_attr.return_value = MagicMock(channel_id=32)
+        await Puzzles.tidy_category.callback(cog, ctx)
+
+    args, _ = guild._state.http.bulk_channel_update.await_args
+    return [e["id"] for e in args[1]]
+
+
+def _targeted_channels():
+    # The target sits above the chat and a hand-made channel above both.
+    return [_channel("notes", 5, 0), _channel("meta", 32, 1), _channel("p", 21, 2),
+            _channel("plum-general", 3, 3), _channel(SOLVE_DIVIDER, 99, 4),
+            _channel("s", 11, 5)]
+
+
+@pytest.mark.asyncio
+async def test_tidy_category_puts_the_chat_above_an_unsolved_target():
+    order = await _tidy_targeted(_targeted_channels(), chat_id=3,
+                                 solved={32: False, 21: False, 11: True})
+    assert order == [3, 32, 5, 21, 99, 11]
+
+
+@pytest.mark.asyncio
+async def test_tidy_category_keeps_the_chat_first_when_the_target_is_solved():
+    order = await _tidy_targeted(_targeted_channels(), chat_id=3,
+                                 solved={32: True, 21: False, 11: True})
+    assert order == [3, 5, 21, 99, 32, 11]
+
+
+@pytest.mark.asyncio
+async def test_tidy_category_of_a_targeted_group_with_no_chat_is_as_before():
+    order = await _tidy_targeted(_targeted_channels(), chat_id=0,
+                                 solved={32: False, 21: False, 11: True})
+    assert order == [32, 5, 3, 21, 99, 11]
