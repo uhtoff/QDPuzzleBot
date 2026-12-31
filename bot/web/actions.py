@@ -3056,7 +3056,7 @@ async def change_group_type(tag_group_id):
         # convert_tag_group_type -> convert_to_type -> bulk_re_edge mutates every
         # member and takes no lock of its own, so this is the only acquisition.
         outcome = await run_group_locked(
-            tag_group_id, _convert, initial=tag_group,
+            tag_group_id, _convert, initial=tag_group, target_minis=deleting,
             done=lambda g: group_type_done(g, new_type))
         if outcome is GROUP_MISSING:
             return jsonify({"error": "round_not_found"}), 404
@@ -3190,7 +3190,8 @@ async def make_group_target(tag_group_id):
 
     try:
         outcome = await run_group_locked(
-            tag_group_id, _make, extra_ids=frozenset({puzzle_id}), initial=tag_group)
+            tag_group_id, _make, extra_ids=frozenset({puzzle_id}), initial=tag_group,
+            target_minis=old_target == "delete")
         if outcome is GROUP_MISSING:
             return jsonify({"error": "round_not_found"}), 404
         if outcome is GROUP_BUSY:

@@ -38,7 +38,7 @@ from bot.store.puzzle_data import PuzzleData, AdditionalSheetData
 from bot.store.rollup_data import RollupData
 from bot.store.tag_group_data import MINIMETA_GROUP_TYPE, TagGroupData
 from bot.store.hunt_data import HuntData
-from bot.core.locks import group_file_lock, rollup_lock, puzzle_lock
+from bot.core.locks import group_file_lock, rollup_lock, puzzle_lock, sheet_file_lock_if_free
 from bot.core.team_name import clean_team_name
 from bot.core.errors import ChannelNameClash, OldTargetNotDeleted, SheetRefreshError
 from bot.core.sheet_tables import (
@@ -3074,6 +3074,14 @@ class PuzzleService:
                 if not deleting:
                     raise
                 sheet_error = exc
+            except HttpError as exc:
+                # Only turning a kept target's tab back into a puzzle's, the
+                # demote's last step, talks to Google: the rest is saved. Told
+                # once the steps below have run.
+                logger.warning("could not demote the tab of old target %s", puzzle.id,
+                               exc_info=True)
+                sheet_error = SheetRefreshError(stale_target_tab_ids=[puzzle.id])
+                sheet_error.__cause__ = exc
 
         # Set source_mode from defaults. Done late (after edges/demote are
         # committed) because it ends in a sheet refresh that can raise
@@ -3104,6 +3112,7 @@ class PuzzleService:
         if deleting:
             deletion, all_gone, delete_error = await self._delete_old_target(
                 guild, hunt, puzzle)
+            self._forget_binned_file(tag_group)
             sheet_error = self._merge_sheet_errors(sheet_error, delete_error)
             if not all_gone:
                 raise OldTargetNotDeleted(deletion, sheet_error)
@@ -3112,6 +3121,8 @@ class PuzzleService:
                 sheet_error.channel_deleted = True
                 raise sheet_error
             summary = f"{summary}. {deletion.note}"
+        elif sheet_error is not None:
+            raise sheet_error
 
         return tag_group, summary
 
@@ -3134,16 +3145,18 @@ class PuzzleService:
         """Delete *old*, already demoted from its group's target, through
         delete_puzzle. Returns ``(OldTargetDeletion, all_gone, sheet_error)``:
         *all_gone* is whether its record, sheet and channel all went;
-        *sheet_error* (a SheetRefreshError or None) means the delete itself
-        committed and another group's sheet is stale. Never raises: the caller's change is committed by now, so any
-        other failure is logged and told by the OldTargetDeletion."""
+        *sheet_error* (a SheetRefreshError or None) says another group's sheet is
+        stale. Never raises: the caller's change is committed by now, so any other
+        failure is logged and told by the OldTargetDeletion."""
         outcome, sheet_error = "deleted", None
         try:
             if await self.delete_puzzle(guild, hunt, old) is False:
                 outcome = "channel_failed"
         except SheetRefreshError as exc:
             sheet_error = exc
-            if exc.channel_deleted is False:
+            if PuzzleJsonDb.get_by_attr(id=old.id) is not None:
+                outcome = "failed"      # raised by one of its minis' deletes
+            elif exc.channel_deleted is False:
                 outcome = "channel_failed"
         except HttpError:
             # Its sheet delete failed before the record went.
@@ -3153,6 +3166,18 @@ class PuzzleService:
             logger.warning("could not delete old target %s", old.id, exc_info=True)
             outcome = "failed"
         return _old_target_deletion(old.name, outcome), outcome == "deleted", sheet_error
+
+    @staticmethod
+    def _forget_binned_file(tag_group) -> bool:
+        """Bring *tag_group*, the copy in hand, up to date after its old target was
+        deleted: True when its file went to the bin with it (_bin_emptied_group_file)."""
+        if not tag_group.google_sheet_id:
+            return False
+        fresh = TagGroupJsonDb.get_by_attr(id=tag_group.id)
+        if fresh is None or fresh.google_sheet_id:
+            return False
+        tag_group.google_sheet_id = ""
+        return True
 
     async def _refresh_host_target_glyphs(self, guild, hunt, group_ids):
         """Re-glyph the target puzzle of each group in *group_ids*.
@@ -3320,11 +3345,11 @@ class PuzzleService:
 
         Takes no locks: the caller holds run_group_locked (as for
         convert_tag_group_type). "delete" runs delete_puzzle, which, like the
-        standalone delete route, also touches the old target's minis and the
-        other groups it feeds (their roll-ups are re-rendered) outside the held
-        locks. Returns ``(tag_group, summary, deletion)``: *deletion* is None
-        unless "delete" ran against an old target, else an OldTargetDeletion
-        saying whether it was deleted (a failed delete never fails the
+        standalone delete route, deletes the old target's minis (the caller
+        holds their locks: target_minis) and re-renders the other groups it
+        feeds, outside the held locks. Returns ``(tag_group, summary,
+        deletion)``: *deletion* is None unless "delete" ran against an old
+        target, else an OldTargetDeletion saying whether it was deleted (a failed delete never fails the
         committed swap; it is reported there, and on a raised
         SheetRefreshError as its ``old_target_deletion``). Raises
         RuntimeError("<code>") before any change: not_member, already_target,
@@ -3465,6 +3490,14 @@ class PuzzleService:
             deletion, _all_gone, delete_error = await self._delete_old_target(
                 guild, hunt, old)
             sheet_error = self._merge_sheet_errors(sheet_error, delete_error)
+            if self._forget_binned_file(tag_group) and sheet_location.groups_get_files(hunt):
+                # The group has a target and no file: as when it gained one.
+                try:
+                    await self.ensure_group_file(hunt, tag_group)
+                    await self.notifier.refresh_group_info(guild, hunt, tag_group)
+                except Exception:  # noqa: BLE001
+                    logger.warning("could not give group %s its new target's file",
+                                   tag_group.id, exc_info=True)
 
         # 9. Channel placement, best-effort (every DB step has run). "remove":
         # the old target left the group, so its channel leaves the group's
@@ -5717,6 +5750,8 @@ class PuzzleService:
                             clue_targets=None):
         """Delete a puzzle: sheet tab, DB record, Discord channel, then refresh any
         parent metas. Ctx-free seam for !delete_puzzle and the web endpoint.
+        When its tab is the last one in a group's file, the file goes to the bin
+        (_bin_emptied_group_file).
         Guild may be None (skips channel deletion).
         A mini's parent is refreshed here too (_after_minis_removed: its roll-up
         re-rendered, or its tab put back once no mini is left), so !delete_puzzle
@@ -5771,7 +5806,8 @@ class PuzzleService:
                 continue
             await self._delete_additional_sheet(hunt, puzzle, sheet)
         gsheet_cog = self._gsheet_cog(hunt)
-        if gsheet_cog is not None:
+        if gsheet_cog is not None and not await self._bin_emptied_group_file(
+                guild, hunt, gsheet_cog, puzzle):
             await gsheet_cog.delete_puzzle_spreadsheet(puzzle)
         target_groups = [TagGroupJsonDb.get_by_attr(id=tag) for tag in puzzle.tags]
         parent = (PuzzleJsonDb.get_by_attr(id=puzzle.mini_of)
@@ -5818,6 +5854,51 @@ class PuzzleService:
             error.channel_deleted = channel_deleted
             raise error
         return channel_deleted
+
+    async def _bin_emptied_group_file(self, guild, hunt, gsheet_cog, puzzle) -> bool:
+        """For delete_puzzle, once *puzzle*'s extras and minis' tabs are gone: when
+        its own is the ONLY tab left in a group's file, Google will not delete it.
+        The file then goes to the bin whole and its group has none until it next
+        needs one (ensure_group_file): True, nothing is left to delete.
+
+        False, and *puzzle*'s tab is to be deleted as usual, when the file holds
+        any other tab (another puzzle's, the group's notes tab, one added by
+        hand), is the hunt's own, or may have a tab moving into it. A file that
+        must stay for another group or puzzle that names it is given a notes tab
+        first, so that the last tab can go. A failure is logged, and False."""
+        file_id = puzzle.google_sheet_id
+        if (not sheet_location.in_group_file(puzzle) or puzzle.mini_of
+                or file_id in (hunt.google_sheet_id, hunt.solved_sheet_id)):
+            return False
+        try:
+            async with sheet_file_lock_if_free(file_id) as got:
+                if not got:
+                    return False
+                tabs = {str(sheet["properties"]["sheetId"])
+                        for sheet in (await gsheet_cog.sheet_list(file_id))["sheets"]}
+                if tabs != {str(puzzle.google_page_id)}:
+                    return False
+                groups = TagGroupJsonDb.groups_of_file(hunt.id, file_id)
+                if len(groups) > 1 or any(
+                        p.google_sheet_id == file_id and p.id != puzzle.id
+                        for p in PuzzleJsonDb.get_all_from_hunt(hunt.id)):
+                    name = groups[0].name if groups else "Notes"
+                    page = await gsheet_cog.create_blank_tab(file_id, name, 0)
+                    SheetFilesDb.set_notes_page(hunt.id, file_id, page)
+                    return False
+                await gsheet_cog.trash_file(file_id)
+                for group in groups:
+                    TagGroupJsonDb.set_file(group.id, "")
+                    group.google_sheet_id = ""
+                SheetFilesDb.drop_group(hunt.id, file_id)
+                drive_sharing.forget_file(file_id)
+        except Exception:
+            logger.exception("delete_puzzle: could not clear group file %s", file_id)
+            return False
+        for group in groups:
+            # Its chat's pinned welcome links the file.
+            await self.notifier.refresh_group_info(guild, hunt, group)
+        return True
 
     @staticmethod
     def _clue_target_ids(hunt, puzzle) -> set:

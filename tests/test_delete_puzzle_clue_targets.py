@@ -76,7 +76,8 @@ def _target_with_minis_world():
     target = make_puzzle(id=1, name="Target", tags=[5], channel_id=0)
     minis = [make_puzzle(id=10, name="A", mini_of=1, tags=[], channel_id=0),
              make_puzzle(id=11, name="B", mini_of=1, tags=[], channel_id=0)]
-    group = SimpleNamespace(id=5, name="G", target_puzzle_id=1, category_id=0)
+    group = SimpleNamespace(id=5, name="G", target_puzzle_id=1, category_id=0,
+                            google_sheet_id="")
     groups = [group, _group(7, 50), _group(8, 60), _group(9, 70)]
     clues = [_clue(10, 50), _clue(11, 50), _clue(11, 60), _clue(1, 70)]
     world = _world(groups, clues)

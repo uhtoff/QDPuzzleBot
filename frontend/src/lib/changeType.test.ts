@@ -50,6 +50,10 @@ describe("keepOnlyNote", () => {
     expect(keepOnlyNote("Plum", { data: undefined, failed: true }))
       .toBe("Couldn't check whether Plum can be deleted, so it can only be kept for now.");
   });
+  it("does not blame the category when the puzzle has left the group", () => {
+    expect(keepOnlyNote("Plum", { data: { ...PLUM, target: null, can_delete: false }, failed: false }))
+      .toBe("Plum is no longer this group's target, so there is nothing to delete.");
+  });
 });
 
 describe("messages", () => {

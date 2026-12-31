@@ -12,6 +12,7 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from googleapiclient.errors import HttpError
 
 from bot.core.errors import OldTargetNotDeleted, SheetRefreshError
 from bot.core.locks import _PUZZLE_LOCKS
@@ -241,3 +242,16 @@ async def test_a_category_lost_meanwhile_is_said_in_a_sentence():
     said = _texts(w.ctx.send)[-1]
     assert said.startswith(":x: ") and "no_category_keep_only" not in said
     assert "Nothing was changed" in said
+
+
+@pytest.mark.asyncio
+async def test_a_raw_sheets_error_is_a_saved_change_not_a_failure():
+    """As the web route has it: the type change is committed before any sheet is
+    written, so on_command_error's "may not have been saved" would be wrong."""
+    w = _World(choice="keep")
+    w.cog.service.convert_to_type.side_effect = HttpError(MagicMock(status=503), b"down")
+    await w.run()
+    assert _texts(w.ctx.send)[-2:] == [
+        ":white_check_mark: Orchard is now a plain group; Plum stays in it as an "
+        "ordinary puzzle.",
+        ":warning: A sheet update failed; the change is saved."]

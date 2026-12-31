@@ -40,6 +40,9 @@ export function keepOnlyNote(
   name: string, preview: { data: ChangeTypePreview | undefined; failed: boolean },
 ): string | null {
   if (preview.data?.can_delete && preview.data.target) return null;
+  if (preview.data && !preview.data.target) {
+    return `${name} is no longer this group's target, so there is nothing to delete.`;
+  }
   if (preview.data) return `${name} can only be kept: the group has no Discord category of its own.`;
   return preview.failed
     ? `Couldn't check whether ${name} can be deleted, so it can only be kept for now.`

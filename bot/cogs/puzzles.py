@@ -4182,9 +4182,12 @@ class Puzzles(commands.Cog):
 
         ``on_target`` ("keep" or "delete", !convert_to_group only) is what the
         user chose for the puzzle; the service refuses a delete that no longer
-        applies ("no_category_keep_only")."""
-        async with puzzles_lock(convert_lock_ids(puzzle_id=puzzle.id)):
-            puzzle = PuzzleJsonDb.get_by_attr(id=puzzle.id)
+        applies ("no_category_keep_only"). A delete takes the puzzle's minis with
+        it, so it holds their locks too (run_group_locked's target_minis)."""
+        puzzle_id = puzzle.id
+
+        async def _convert(_group=None):
+            puzzle = PuzzleJsonDb.get_by_attr(id=puzzle_id)
             if puzzle is None:
                 raise RuntimeError("This puzzle no longer exists.")
             if error_if_not_meta is not None and puzzle.is_target != error_if_not_meta:
@@ -4196,6 +4199,18 @@ class Puzzles(commands.Cog):
             choice = {} if on_target is None else {"on_target": on_target}
             return await self.service.convert_to_type(
                 ctx.guild, self.get_hunt(ctx), puzzle, new_type, **choice)
+
+        if on_target == "delete" and require_target is not None:
+            outcome = await run_group_locked(
+                require_target, _convert, extra_ids=frozenset({puzzle_id}), target_minis=True)
+            if outcome is GROUP_MISSING:
+                raise RuntimeError("target_changed")
+            if outcome is GROUP_BUSY:
+                raise RuntimeError("The group kept changing while I waited — try again.")
+            assert isinstance(outcome, tuple)
+            return outcome
+        async with puzzles_lock(convert_lock_ids(puzzle_id=puzzle_id)):
+            return await _convert()
 
     async def _ask_on_target(self, ctx, puzzle, tag_group):
         """What !convert_to_group should do with *puzzle*, *tag_group*'s target:
@@ -4589,7 +4604,8 @@ class Puzzles(commands.Cog):
         deletion = None   # the old target's delete outcome ("delete" only)
         try:
             outcome = await run_group_locked(group_id, _make, extra_ids=frozenset({puzzle_id}),
-                                             initial=tag_group)
+                                             initial=tag_group,
+                                             target_minis=old_target == "delete")
         # SheetRefreshError subclasses RuntimeError: the change is committed,
         # only a sheet is stale, so report success and warn.
         except SheetRefreshError as exc:
@@ -4736,6 +4752,10 @@ class Puzzles(commands.Cog):
             warning = exc
             if tag_group is not None:
                 tag_group = TagGroupJsonDb.get_by_attr(id=tag_group.id) or tag_group
+        except HttpError:
+            # As the web route: the change is saved before any sheet is written.
+            logger.exception("convert_to_group: sheet update failed for puzzle %s", puzzle.id)
+            warning = SheetRefreshError()
         except RuntimeError as e:
             await ctx.send(":x: " + {
                 "target_changed": (f"{puzzle.name} changed while you were deciding, so nothing "

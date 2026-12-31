@@ -15,8 +15,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import discord
 import pytest
+from googleapiclient.errors import HttpError
 
 from bot.core.discord_channels import SOLVE_DIVIDER
+from bot.core.errors import SheetRefreshError
 from bot.core.puzzle_service import default_edge_for_group
 from tests.conftest import make_hunt, make_puzzle, make_round
 from tests.test_create_service import _FakeGuild, _service_with_sheets, _svc_hunt
@@ -384,6 +386,22 @@ class TestTeardownWithKeptChat:
         mpdb.commit.assert_any_call(puz)
         gsheet.delete_puzzle_spreadsheet.assert_not_awaited()
         mpdb.delete.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_a_sheets_failure_in_the_tab_demote_is_a_saved_change(self, cog):
+        """Google refusing the tab demote is reported like any other stale sheet:
+        the board is pushed and the steps after it still run."""
+        gsheet = MagicMock()
+        gsheet.demote_tab_to_puzzle = AsyncMock(
+            side_effect=HttpError(MagicMock(status=503), b"down"))
+        cog.service._has_contribution_table = AsyncMock(return_value=True)
+        with pytest.raises(SheetRefreshError) as caught:
+            await self._run(cog, gsheet=gsheet, real_tab_demote=True)
+        assert caught.value.stale_target_tab_ids == [7]
+        assert caught.value.old_target_deletion is None
+        cog.service.notifier.board_changed.assert_awaited_once()
+        cog.service.set_source_mode.assert_awaited_once()
+        assert cog.service._refresh_channel_glyph.await_count == 2
 
     @pytest.mark.asyncio
     async def test_teardown_with_kept_chat_demotes_not_deletes(self, cog):
@@ -1264,3 +1282,53 @@ async def test_a_failed_target_channel_leaves_the_plain_group_as_it_was(fails):
     run.pdb.delete.assert_called_once_with(77)
     run.svc.bulk_re_edge.assert_not_awaited()
     _assert_plums_chat_untouched(guild, run, guild.chat.id)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("row_left", [True, False])
+async def test_the_old_target_is_deleted_only_when_its_own_row_is_gone(row_left):
+    """delete_puzzle takes the minis first: a refresh that fails there is raised
+    with the parent still in place, and is no word of the parent's deletion."""
+    svc = _make_cog_convert().service
+    old = make_puzzle(id=7, name="Plum")
+    error = SheetRefreshError(failed_group_ids=[9])
+    error.channel_deleted = True             # the mini's channel
+    svc.delete_puzzle = AsyncMock(side_effect=error)
+    with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb:
+        pdb.get_by_attr.return_value = old if row_left else None
+        deletion, all_gone, sheet_error = await svc._delete_old_target(
+            MagicMock(), make_hunt(), old)
+    assert deletion.deleted is all_gone is not row_left
+    assert sheet_error is error              # the stale sheet is told either way
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("posts, used", [
+    ([42], True), ([99], False), (discord.Forbidden(MagicMock(status=403), "no access"), True),
+    (None, False)], ids=["used", "unused", "unreadable", "channel gone"])
+async def test_target_chat_used(posts, used):
+    """*posts*: who posted (99 is the bot), the error reading gives, or None when
+    the channel is gone: with nothing there, nothing is lost."""
+    svc = _make_cog_convert().service
+    svc.bot.user.id = 99
+
+    async def history(limit=None):
+        if isinstance(posts, Exception):
+            raise posts
+        for n, author in enumerate(posts):
+            yield MagicMock(id=n, author=MagicMock(id=author))
+    channel = None if posts is None else MagicMock(id=555, history=history)
+    guild = MagicMock()
+    guild.get_channel.side_effect = {555: channel}.get
+    assert await svc.target_chat_used(guild, make_puzzle(id=7, channel_id=555)) is used
+    if used and posts == [42]:       # the command that asks is not a post
+        assert await svc.target_chat_used(
+            guild, make_puzzle(id=7, channel_id=555), ignore_message_id=0) is False
+
+
+@pytest.mark.asyncio
+async def test_target_chat_used_with_no_channel_recorded():
+    guild = MagicMock()
+    assert await _make_cog_convert().service.target_chat_used(
+        guild, make_puzzle(id=7, channel_id=0)) is False
+    guild.get_channel.assert_not_called()

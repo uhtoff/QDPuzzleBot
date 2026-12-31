@@ -10,6 +10,7 @@ The automatic moves are SCHEDULED: these tests patch bot.core.sheet_ops' runs
 on the service module and read what was scheduled.
 """
 import asyncio
+import copy
 import datetime
 from unittest.mock import AsyncMock, MagicMock, call, patch
 
@@ -17,6 +18,7 @@ import pytest
 
 from bot.core import sheet_location as loc
 from bot.core import sheet_ops
+from bot.core.errors import OldTargetNotDeleted
 from tests.conftest import make_hunt, make_puzzle, make_round
 
 SERVICE = "bot.core.puzzle_service"
@@ -507,6 +509,238 @@ async def test_a_group_deleted_with_all_its_puzzles_takes_its_file_in_one_call()
         assert await svc._delete_whole_group_file(hunt, plum, PLUM, {100, 1}) is False
         cog.trash_file.assert_not_awaited()
         cog.delete_file.assert_not_awaited()
+
+
+# --- the last tab of a group's file ---------------------------------------------
+
+class _LastTabWorld:
+    """Group Plum (id 7), its target Damson (100, tab 1000) in Plum's file, over
+    stores and a Drive that remember what was done. As Google does, the fake
+    refuses to delete a spreadsheet's last tab."""
+
+    def __init__(self, mode="groups"):
+        from bot.core.puzzle_service import PuzzleService
+        self.hunt = _hunt(mode)
+        plum = _plum()
+        plum.category_id, plum.type = 900, "Metapuzzle"
+        self.damson = _puzzle(id=100, name="Damson", file=PLUM, shared=True, is_target=True,
+                              tags=[7], channel_id=0)
+        self.damson.tag_edges = {7: {"target"}}
+        self.puzzles, self.groups = {100: self.damson}, {7: plum}
+        self.minis = []
+        self.tabs = {PLUM: ["1000"]}
+        self.binned, self.pin_files = [], []
+        self.cog = MagicMock()
+        self.cog.sheet_list = AsyncMock(side_effect=self._sheet_list)
+        self.cog.trash_file = AsyncMock(side_effect=self._trash)
+        self.cog.delete_file = AsyncMock()
+        self.cog.delete_sheet = AsyncMock(side_effect=self._delete_sheet)
+        self.cog.delete_puzzle_spreadsheet = AsyncMock(side_effect=self._delete_puzzle_sheet)
+        self.cog.create_blank_tab = AsyncMock(side_effect=self._add_tab)
+        self.cog.spreadsheet_of = lambda sheet: sheet.google_sheet_id
+        self.svc = svc = PuzzleService(MagicMock())
+        svc._gsheet_cog = MagicMock(return_value=self.cog)
+        svc.notifier = MagicMock(board_changed=AsyncMock(), refresh_info=AsyncMock())
+        svc.notifier.refresh_group_info = AsyncMock(
+            side_effect=lambda guild, hunt, group: self.pin_files.append(group.google_sheet_id))
+        svc.refresh_matching_tab_safe = AsyncMock()
+        svc.refresh_target = AsyncMock()
+        svc.refresh_targets = AsyncMock(return_value=[])
+        svc._settle_clue_targets = AsyncMock(return_value=[])
+        svc._refresh_header_if_fed_changed = AsyncMock()
+
+    @property
+    def plum(self):
+        """The group as stored: like the real store, the fake hands out copies."""
+        return self.groups[7]
+
+    async def _sheet_list(self, file_id=None):
+        return {"sheets": [{"properties": {"sheetId": int(t), "title": t, "index": i}}
+                           for i, t in enumerate(self.tabs[file_id])]}
+
+    async def _trash(self, file_id):
+        self.binned.append(file_id)
+        del self.tabs[file_id]
+
+    async def _delete_sheet(self, page_id, file_id):
+        from googleapiclient.errors import HttpError
+        if self.tabs[file_id] == [str(page_id)]:
+            raise HttpError(MagicMock(status=400), b"You can't remove all the sheets in a document.")
+        self.tabs[file_id].remove(str(page_id))
+
+    async def _delete_puzzle_sheet(self, puzzle):
+        assert not loc.has_own_file(puzzle)
+        await self._delete_sheet(puzzle.google_page_id, puzzle.google_sheet_id)
+
+    async def _add_tab(self, file_id, _name, index=None):
+        self.tabs[file_id].insert(index, "555")
+        return 555
+
+    async def run(self, call):
+        def group_by(**kw):
+            key, value = next(iter(kw.items()))
+            return next((copy.copy(g) for g in self.groups.values()
+                         if getattr(g, key) == value), None)
+
+        def commit(group):
+            kept = self.groups[group.id].google_sheet_id     # only set_file writes it
+            self.groups[group.id] = copy.copy(group)
+            self.groups[group.id].google_sheet_id = kept
+
+        def set_file(group_id, file_id):
+            self.groups[group_id].google_sheet_id = file_id
+        guild = MagicMock(categories=[MagicMock(id=900)])
+        with patch(f"{SERVICE}.TagGroupJsonDb") as gdb, patch(f"{SERVICE}.PuzzleJsonDb") as pdb, \
+                patch(f"{SERVICE}.SheetFilesDb") as files, patch(f"{SERVICE}.SheetsJsonDb"), \
+                patch(f"{SERVICE}.TagGroupCategoryDb") as cats, \
+                patch(f"{SERVICE}.drive_sharing") as sharing, \
+                patch(f"{SERVICE}.RollupsJsonDb"), patch(f"{SERVICE}.EvidenceJsonDb"), \
+                patch(f"{SERVICE}.HuntJsonDb"), patch(f"{SERVICE}.SheetMovesDb"), \
+                patch(f"{SERVICE}.category_layout.primary_category", return_value=MagicMock()):
+            gdb.get_by_attr.side_effect = group_by
+            gdb.get_minimeta_group.return_value = None
+            gdb.set_file.side_effect = set_file
+            gdb.commit.side_effect = commit
+            gdb.groups_of_file.side_effect = lambda _hunt, file_id: [
+                copy.copy(g) for g in self.groups.values() if g.google_sheet_id == file_id]
+            pdb.get_by_attr.side_effect = lambda **kw: self.puzzles.get(kw.get("id"))
+            pdb.get_all_from_hunt.side_effect = lambda _hunt: list(self.puzzles.values())
+            pdb.get_all_from_tag_group.side_effect = lambda gid: [
+                p for p in self.puzzles.values() if gid in p.tags]
+            pdb.get_minis.side_effect = lambda pid: [
+                m for m in self.minis if m.id in self.puzzles and m.mini_of == pid]
+            pdb.delete.side_effect = lambda pid: self.puzzles.pop(pid)
+            cats.get_for_group.return_value = []
+            self.files, self.sharing = files, sharing
+            return await call(self.svc, guild)
+
+    async def to_plain_group(self):
+        return await self.run(lambda svc, guild: svc.convert_to_type(
+            guild, self.hunt, self.damson, "Group", on_target="delete"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["groups", "files", "tabs"])
+async def test_deleting_the_only_puzzle_in_a_groups_file_bins_the_file(mode):
+    """Google will not delete a file's last tab. A Metapuzzle made by mistake and
+    turned into a Group with Delete is just that; the group then has no file."""
+    w = _LastTabWorld(mode)
+    _group, summary = await w.to_plain_group()
+    assert "Damson was deleted." in summary
+    assert w.puzzles == {} and w.binned == [PLUM]
+    w.cog.delete_file.assert_not_awaited()              # the bin, not for good
+    assert w.plum.google_sheet_id == ""
+    w.files.drop_group.assert_called_once_with(10, PLUM)
+    w.sharing.forget_file.assert_called_once_with(PLUM)
+    assert w.pin_files[-1] == ""       # the chat's welcome does not link the bin
+
+
+@pytest.mark.asyncio
+async def test_a_group_whose_file_was_binned_gets_a_new_one_when_it_needs_it():
+    w = _LastTabWorld("files")
+    w.tabs["NEW"] = ["1"]
+    w.cog.new_empty_file = AsyncMock(return_value=("NEW", []))
+    w.cog.finish_empty_file = AsyncMock()
+    await w.to_plain_group()
+    result = await w.run(lambda svc, _guild: svc.ensure_group_file(w.hunt, copy.copy(w.plum)))
+    assert result == {"ok": True, "file_id": "NEW", "made": True, "joined": False}
+    assert w.plum.google_sheet_id == "NEW"
+
+
+@pytest.mark.asyncio
+async def test_its_minis_tabs_do_not_keep_the_file():
+    w = _LastTabWorld()
+    mini = _puzzle(id=101, name="Stone", file=PLUM, shared=True, mini_of=100, channel_id=0)
+    w.minis, w.puzzles[101], w.tabs[PLUM] = [mini], mini, ["1000", "1010"]
+    await w.to_plain_group()
+    assert w.puzzles == {} and w.binned == [PLUM]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("other", ["another puzzle's", "the notes tab", "added by hand"])
+async def test_a_file_with_any_other_tab_loses_only_the_puzzles(other):
+    w = _LastTabWorld()
+    w.tabs[PLUM].append("777")
+    if other == "another puzzle's":
+        w.puzzles[77] = _puzzle(id=77, name="Pip", file=PLUM, shared=True, tags=[7])
+        w.puzzles[77].google_page_id = "777"
+    await w.to_plain_group()
+    assert 100 not in w.puzzles and w.binned == []
+    assert w.tabs == {PLUM: ["777"]} and w.plum.google_sheet_id == PLUM
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("claim", ["another group", "another puzzle"])
+async def test_a_last_tab_is_replaced_by_a_notes_tab_when_the_file_must_stay(claim):
+    """Another group shares the file, or a puzzle whose own tab has gone missing
+    still names it: the file is not ours to bin, and cannot be left empty."""
+    w = _LastTabWorld()
+    if claim == "another group":
+        w.groups[8] = make_round(id=8, name="Orchard")
+        w.groups[8].google_sheet_id = PLUM
+    else:
+        w.puzzles[77] = _puzzle(id=77, name="Pip", file=PLUM, shared=True)
+    await w.to_plain_group()
+    assert 100 not in w.puzzles and w.binned == []
+    assert w.tabs == {PLUM: ["555"]} and w.plum.google_sheet_id == PLUM
+    w.cog.create_blank_tab.assert_awaited_once_with(PLUM, "Plum", 0)
+    w.files.set_notes_page.assert_called_once_with(10, PLUM, 555)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("which", ["google_sheet_id", "solved_sheet_id"])
+async def test_the_hunts_own_spreadsheets_are_never_binned_with_a_puzzle(which):
+    w = _LastTabWorld()
+    setattr(w.hunt, which, PLUM)
+    with pytest.raises(OldTargetNotDeleted):
+        await w.to_plain_group()
+    assert w.binned == [] and w.plum.google_sheet_id == PLUM
+
+
+@pytest.mark.asyncio
+async def test_a_kept_target_deleted_later_takes_the_file_too():
+    """The same last tab, reached the other way: Keep, then !delete_puzzle."""
+    w = _LastTabWorld()
+
+    async def keep_then_delete(svc, guild):
+        svc._has_contribution_table = AsyncMock(return_value=False)
+        await svc.convert_to_type(guild, w.hunt, w.damson, "Group")
+        await svc.delete_puzzle(guild, w.hunt, w.damson)
+    await w.run(keep_then_delete)
+    assert w.puzzles == {} and w.binned == [PLUM] and w.plum.google_sheet_id == ""
+
+
+@pytest.mark.asyncio
+async def test_no_file_is_binned_while_a_tab_is_moving_into_it():
+    """A move holds the file's lock and then wants a puzzle's: the delete, which
+    holds puzzle locks, must neither wait for it for ever nor bin its file."""
+    from bot.core import locks
+    w = _LastTabWorld()
+    with patch.object(locks, "FILE_LOCK_WAIT", 0.01):
+        async with locks.sheet_file_lock(PLUM):
+            with pytest.raises(OldTargetNotDeleted):
+                await asyncio.wait_for(w.to_plain_group(), timeout=5)
+    assert w.binned == [] and w.plum.google_sheet_id == PLUM
+
+
+@pytest.mark.asyncio
+async def test_a_swap_that_bins_the_old_file_gives_the_group_its_new_targets():
+    """!make_target with Delete, the new target's sheet being a file of its own:
+    in a groups hunt that file is the group's from then on."""
+    w = _LastTabWorld()
+    pip = _puzzle(id=77, name="Pip", file="PIPFILE", tags=[7], channel_id=0)
+    pip.tag_edges = {7: {"feeds"}}
+    w.puzzles[77] = pip
+
+    async def swap(svc, guild):
+        svc._make_target_in_place = AsyncMock()
+        svc._targets_to_the_left = AsyncMock()
+        return await svc.make_group_target(
+            guild, w.hunt, copy.copy(w.plum), pip, old_target="delete")
+    group, _summary, deletion = await w.run(swap)
+    assert deletion.deleted is True and w.binned == [PLUM]
+    assert group.google_sheet_id == w.plum.google_sheet_id == "PIPFILE"
+    assert w.pin_files[-1] == "PIPFILE"
 
 
 # --- rule 1's offer -------------------------------------------------------------

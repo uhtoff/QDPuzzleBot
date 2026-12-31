@@ -68,9 +68,10 @@ def _group(type_="Capstone", target_puzzle_id=OLD_ID):
 
 async def _run(svc, group, puzzle, old=None, *, other_targets=None, raises=None,
                solved_by_channel=None, commit_log=None, channels=None, extra_groups=None,
-               owned_rows=(), primary=True, **kwargs):
+               owned_rows=(), primary=True, old_row_goes=False, **kwargs):
     """Drive make_group_target with the DBs patched. *other_targets* maps a
-    puzzle id to the group it is the target of (for target_elsewhere). Returns
+    puzzle id to the group it is the target of (for target_elsewhere).
+    *old_row_goes*: the stubbed delete_puzzle took *old*'s row. Returns
     a dict of the patched mocks plus recorded commits."""
     hunt = make_hunt()
     guild = MagicMock()
@@ -102,7 +103,9 @@ async def _run(svc, group, puzzle, old=None, *, other_targets=None, raises=None,
         mtgc.get_for_group.return_value = [MagicMock(category_id=cid) for cid in owned_rows]
         mcl.move_channel_to_owner = AsyncMock(return_value=True)
         mpdb.commit.side_effect = lambda p: None
-        mpdb.get_by_attr.side_effect = lambda **kw: puzzles.get(kw.get("id"))
+        mpdb.get_by_attr.side_effect = lambda **kw: (
+            None if old_row_goes and svc.delete_puzzle.await_count and kw.get("id") == old.id
+            else puzzles.get(kw.get("id")))
         mpdb.get_minis.return_value = []
         mpdb.get_all_from_tag_group.return_value = list(puzzles.values())
         mpdb.get_solved_by_channel_ids.side_effect = lambda ids: (
@@ -545,7 +548,8 @@ class TestSwapDelete:
         group = _group("Metapuzzle")
         old, new = _old_target(), _new_member("feeds")
         svc.delete_puzzle = AsyncMock(side_effect=SheetRefreshError(failed_group_ids=[9]))
-        r = await _run(svc, group, new, old, old_target="delete", raises=SheetRefreshError)
+        r = await _run(svc, group, new, old, old_target="delete", raises=SheetRefreshError,
+                       old_row_goes=True)
         assert set(r["result"].value.failed_group_ids) == {GROUP_ID, 9}
         # The delete itself committed: the error says so for the edges.
         assert r["result"].value.old_target_deletion == (True, "Old Meta was deleted.")
@@ -596,7 +600,8 @@ class TestSwapDelete:
         exc = SheetRefreshError(failed_group_ids=[9])
         exc.channel_deleted = False
         svc.delete_puzzle = AsyncMock(side_effect=exc)
-        r = await _run(svc, group, new, old, old_target="delete", raises=SheetRefreshError)
+        r = await _run(svc, group, new, old, old_target="delete", raises=SheetRefreshError,
+                       old_row_goes=True)
         assert r["result"].value.old_target_deletion == (
             True, "Old Meta was deleted, but its Discord channel could not be — "
                   "delete the channel by hand.")
