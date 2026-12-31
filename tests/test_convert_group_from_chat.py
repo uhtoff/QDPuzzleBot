@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from bot.core.discord_channels import SOLVE_DIVIDER
 from bot.core.errors import SheetRefreshError
 from tests.conftest import make_ctx, make_hunt, make_puzzle, make_round
 from tests.fake_guild import World, puzzles_cog, replies, typed_in
@@ -391,22 +392,15 @@ async def test_convert_to_group_elsewhere_in_the_category_is_still_refused():
         assert replies(ctx) == [NOT_A_PUZZLE]
 
 
-def _nothing_of_its_own(verb):
-    return (f":x: This is Fern's general chat, but it isn't in a category of Fern's own, so "
-            f"there is nothing of Fern's here to {verb}. Nothing was changed.")
+# The refusal of a category command in a chat that is outside its group's own
+# categories: whose category it is, then what to do instead.
+
+_COMMANDS = {"sync": "sync", "archive_round": "archive_group",
+             "archive_category": "archive_category"}
 
 
-@pytest.mark.parametrize("command, verb", [
-    ("sync", "sync"), ("archive_round", "archive"), ("archive_category", "archive")])
-@pytest.mark.parametrize("moved_to_general", [False, True])
-async def test_category_commands_in_a_displaced_chat_touch_nothing(
-        command, verb, moved_to_general):
-    """!sync would tag all of Plum's puzzles into Fern, and !archive_group would
-    delete Plum's category (or the hunt's general one)."""
-    w, _plum, _fern = _folded()
-    chat = _channel(w, "fern-general")
-    if moved_to_general:
-        chat.category_id = chat.really_in = w.general.id
+async def _refused(w, command, chat):
+    """Run *command* in *chat*, which must change nothing; its one reply."""
     before = [(c.id, c.really_in) for c in w.guild.channels]
     with puzzles_cog(w) as cog:
         cog.service.tag_edge_only = AsyncMock()
@@ -417,7 +411,134 @@ async def test_category_commands_in_a_displaced_chat_touch_nothing(
         cog.service.tag_edge_only.assert_not_awaited()
         cog.archive_channel.assert_not_awaited()
     assert [(c.id, c.really_in) for c in w.guild.channels] == before
-    assert replies(ctx) == [_nothing_of_its_own(verb)]
+    [reply] = replies(ctx)
+    return reply
+
+
+def _to_general(w, chat):
+    chat.category_id = chat.really_in = w.general.id
+
+
+@pytest.mark.parametrize("command", ["archive_round", "archive_category"])
+async def test_archive_in_a_folded_chat_names_the_owner_and_where_to_run_it(command):
+    w, _plum, _fern = _folded()
+    name = _COMMANDS[command]
+    assert await _refused(w, command, _channel(w, "fern-general")) == (
+        f":x: This chat is in Plum's category, not one of Fern's own, so `!{name}` here "
+        f"would archive everything in it. Nothing was changed. To archive all of that, run "
+        f"`!{name}` in {_channel(w, 'plum-general').mention}; for this chat alone, run "
+        "`!archive_channel`.")
+
+
+async def test_archive_where_the_owner_has_no_chat_points_at_a_puzzle_channel():
+    w, plum, _fern = _folded()
+    plum.chat_channel_id = 0
+    assert "run `!archive_group` in a puzzle's channel here; for this chat alone" in (
+        await _refused(w, "archive_round", _channel(w, "fern-general")))
+
+
+async def test_sync_in_a_folded_chat_says_how_to_give_the_group_a_category():
+    w, _plum, _fern = _folded()
+    assert await _refused(w, "sync", _channel(w, "fern-general")) == (
+        ":x: This chat is in Plum's category, not one of Fern's own, so `!sync` here would "
+        "tag everything in it. Nothing was changed. `!extract_target_to_category` in "
+        f"{_channel(w, 'fern').mention} gives Fern its own category, with this chat; then "
+        "run `!sync` here.")
+
+
+@pytest.mark.parametrize("command", ["archive_round", "archive_category"])
+async def test_archive_in_a_chat_in_the_general_category(command):
+    w, _plum, _fern = _folded()
+    chat = _channel(w, "fern-general")
+    _to_general(w, chat)
+    name = _COMMANDS[command]
+    assert await _refused(w, command, chat) == (
+        f":x: This chat is in the hunt's general category, not one of Fern's own, so "
+        f"`!{name}` here would archive everything in it. Nothing was changed. To archive "
+        "just this chat, run `!archive_channel` here.")
+
+
+async def test_sync_in_a_folded_groups_chat_in_the_general_category():
+    w, _plum, _fern = _folded()
+    chat = _channel(w, "fern-general")
+    _to_general(w, chat)
+    assert await _refused(w, "sync", chat) == (
+        ":x: This chat is in the hunt's general category, not one of Fern's own, so `!sync` "
+        "can't tell which puzzles there are Fern's. Nothing was changed. "
+        f"`!extract_target_to_category` in {_channel(w, 'fern').mention} gives Fern its own "
+        "category, with this chat; then run `!sync` here.")
+
+
+async def test_sync_in_a_plain_groups_chat_in_the_general_category():
+    """No meta to extract from: each puzzle is added by hand."""
+    w, _plum, _fern = _folded()
+    chat = w.guild.channel("moss-general", w.general)
+    moss = w.group_row(3, "Moss", category=None, chat=chat)
+    moss.category_id, moss.group_code = chat.id, "MOSS01"
+    assert await _refused(w, "sync", chat) == (
+        ":x: This chat is in the hunt's general category, not one of Moss's own, so `!sync` "
+        "can't tell which puzzles there are Moss's. Nothing was changed. To add a puzzle "
+        "to Moss, run `!groups_with MOSS01` in its channel.")
+
+
+@pytest.mark.parametrize("command", list(_COMMANDS))
+async def test_a_chat_dragged_from_its_groups_category_is_sent_back_by_reconcile(command):
+    w, plum, _fern = _folded()
+    chat = _channel(w, "plum-general")
+    _to_general(w, chat)
+    name = _COMMANDS[command]
+    reply = await _refused(w, command, chat)
+    assert reply.endswith(
+        "Nothing was changed. `!reconcile apply` moves this chat back to Plum's category; "
+        f"then run `!{name}` again.")
+
+
+async def test_the_extract_the_sync_refusal_names_lets_sync_run_in_the_chat():
+    w, _plum, fern = _folded()
+    w.hunt_rows.get_for_group = MagicMock(return_value=[])
+    with puzzles_cog(w) as cog, \
+         patch("bot.core.puzzle_service.category_order"):
+        cog.service.tag_edge_only = AsyncMock()
+        cog.service.refresh_matching_tab_safe = AsyncMock()
+        cog.service.groups_sharing_file = MagicMock(return_value=[])
+        cog.service.target_is_a_hunt_tab = MagicMock(return_value=False)
+        ctx = await typed_in(w, cog, _channel(w, "fern"))
+        await cog.extract_target_to_category.callback(cog, ctx)
+        chat = _channel(w, "fern-general")
+        assert w.category_of(chat.id) == "Fern"
+        ctx = await typed_in(w, cog, chat)
+        await cog.sync.callback(cog, ctx)
+        assert replies(ctx) == [f":white_check_mark: Synced 0 puzzle(s) to {fern.name}"]
+
+
+async def test_archive_group_still_works_from_a_chat_in_its_own_category():
+    w, plum, _fern = _folded()
+    category = next(c for c in w.guild.categories if c.id == plum.category_id)
+    held = [c.name for c in category.channels if c.name != SOLVE_DIVIDER]
+    with puzzles_cog(w) as cog:
+        cog.archive_channel = AsyncMock(return_value=True)
+        cog.archive_category.cog = cog     # as add_cog would: archive_group calls it
+        w.guild.get_channel(w.hunt.channel_id).send = AsyncMock()
+        ctx = await typed_in(w, cog, _channel(w, "plum-general"))
+        assert await cog.archive_round.callback(cog, ctx) is True
+        archived = [c.args[1].name for c in cog.archive_channel.await_args_list]
+    assert archived == held
+    assert "plum-general" in held and "fern-general" in held
+    assert category not in w.guild.categories
+
+
+@pytest.mark.parametrize("name, displaced", [("fern-general", True), ("plum-general", False)])
+async def test_info_leaves_sync_out_where_it_would_refuse(name, displaced):
+    w, _plum, _fern = _folded()
+    with puzzles_cog(w) as cog:
+        chat = _channel(w, name)
+        ctx = await typed_in(w, cog, chat)
+        await cog.info.callback(cog, ctx)
+        embed = chat.send.await_args.kwargs["embed"]
+    organisers = [f.value for f in embed.fields if f.name == "Organisers"]
+    # A targeted group's only organiser line is !sync, so the field goes with it.
+    assert organisers == ([] if displaced else
+                          ["`!sync` tag every puzzle in this category into the group"])
 
 
 async def test_sync_in_a_chat_in_its_own_category_still_syncs():

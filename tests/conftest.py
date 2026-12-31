@@ -418,6 +418,7 @@ def make_cog(puzzle=None, hunt=None):
     # bypasses __init__, so it must be stubbed in here to match.
     cog.environment = {}
     cog.get_puzzle = lambda ctx: puzzle
+    cog.get_tag_group = lambda ctx: None
     cog.get_hunt = lambda ctx: hunt or MagicMock()
     cog.service = MagicMock()
     # Fire-and-forget async refreshes are wrapped in asyncio.create_task, so they

@@ -833,22 +833,71 @@ class Puzzles(commands.Cog):
             return tag_group
         return None
 
-    async def _refuse_displaced_chat(self, ctx, verb) -> bool:
-        """For a command that works on every channel of a category: True, having
-        said so, when it was typed in a group's general chat that sits outside
-        that group's categories (a folded group's, or one moved when its
-        category went). The category there is somebody else's."""
-        group = self.environment.get(ctx.message.id, {}).get("tag_group")
-        if group is None or group.chat_channel_id != ctx.channel.id:
+    def _is_displaced_chat(self, group, channel) -> bool:
+        """Whether *channel* is *group*'s general chat and sits outside the
+        group's categories (a folded group's, or one moved when its category
+        went): the category there is not the group's."""
+        if group is None or group.chat_channel_id != channel.id:
             return False
-        owner = self._category_group(ctx.channel)
-        if owner is not None and owner.id == group.id:
+        owner = self._category_group(channel)
+        return owner is None or owner.id != group.id
+
+    async def _refuse_displaced_chat(self, ctx, command) -> bool:
+        """For *command*, which works on every channel of a category: True,
+        having said why and what to do instead, when it was typed in a chat
+        outside its group's categories."""
+        group = self.get_tag_group(ctx)
+        if not self._is_displaced_chat(group, ctx.channel):
             return False
-        await ctx.send(
-            f":x: This is {group.name}'s general chat, but it isn't in a category of "
-            f"{group.name}'s own, so there is nothing of {group.name}'s here to {verb}. "
-            "Nothing was changed.")
+        await ctx.send(f":x: {self._displaced_chat_reason(ctx, group, command)} "
+                       f"Nothing was changed. {self._displaced_chat_next(ctx, group, command)}")
         return True
+
+    def _displaced_chat_reason(self, ctx, group, command) -> str:
+        """Whose category the chat is in, and what *command* would do there."""
+        name, category = group.name, ctx.channel.category
+        owner = self._category_group(ctx.channel)
+        if owner is not None:
+            act = "tag" if command == "sync" else "archive"
+            return (f"This chat is in {owner.name}'s category, not one of {name}'s own, so "
+                    f"`!{command}` here would {act} everything in it.")
+        hunt = self.get_hunt(ctx)
+        assert hunt is not None  # a group's chat always resolves its hunt
+        if category is not None and (category.id == hunt.category_id
+                                     or self._owner_for_channel(ctx.channel)[0] is not None):
+            # !sync finds no group here; the archive commands take the lot.
+            then = (f"can't tell which puzzles there are {name}'s" if command == "sync"
+                    else "here would archive everything in it")
+            return (f"This chat is in the hunt's general category, not one of {name}'s own, "
+                    f"so `!{command}` {then}.")
+        return (f"This chat isn't in a category of {name}'s own, so `!{command}` can't be "
+                "run from it.")
+
+    def _displaced_chat_next(self, ctx, group, command) -> str:
+        """What does work instead of *command* from a displaced chat."""
+        name = group.name
+        if category_layout.primary_category(ctx.guild, group) is not None:
+            return (f"`!reconcile apply` moves this chat back to {name}'s category; then "
+                    f"run `!{command}` again.")
+        if command == "sync":
+            target = (PuzzleJsonDb.get_by_attr(id=group.target_puzzle_id)
+                      if group.target_puzzle_id else None)
+            channel = ctx.guild.get_channel(target.channel_id) if target else None
+            if channel is not None:
+                return (f"`!extract_target_to_category` in {channel.mention} gives {name} "
+                        "its own category, with this chat; then run `!sync` here.")
+            # No meta to extract: one puzzle at a time, with the group's usual tag.
+            tag = {"feeds": "feeds", "informs": "informs", "none": "groups_with"}[
+                TYPE_DEFAULTS[group.type]["default_edge"]]
+            return f"To add a puzzle to {name}, run `!{tag} {group.group_code}` in its channel."
+        owner = self._category_group(ctx.channel)
+        if owner is None:
+            return "To archive just this chat, run `!archive_channel` here."
+        chat = group_chat.channel(ctx.guild, owner)
+        where = (chat.mention if chat is not None and chat.category == ctx.channel.category
+                 else "a puzzle's channel here")
+        return (f"To archive all of that, run `!{command}` in {where}; for this chat alone, "
+                "run `!archive_channel`.")
 
     def get_guild(self, ctx):
         if ctx is None:
@@ -6242,10 +6291,13 @@ class Puzzles(commands.Cog):
             value=self._tagging_field_value(code, "group", capstone=capstone),
             inline=False,
         )
-        organisers = "`!sync` tag every puzzle in this category into the group"
+        organisers = []
+        if not self._is_displaced_chat(tag_group, channel):    # !sync refuses there
+            organisers.append("`!sync` tag every puzzle in this category into the group")
         if not tag_group.target_puzzle_id:
-            organisers += " · `!make_target` in a member's channel makes it this group's meta"
-        embed.add_field(name="Organisers", value=organisers, inline=False)
+            organisers.append("`!make_target` in a member's channel makes it this group's meta")
+        if organisers:
+            embed.add_field(name="Organisers", value=" · ".join(organisers), inline=False)
         if kwargs.get("update", False):
             return await self._refresh_pinned_info(channel, embed=embed)
         else:
@@ -7637,7 +7689,7 @@ class Puzzles(commands.Cog):
         Run in a channel of the group to archive. Admins/mods only. It does nothing
         from a general chat that sits outside its own group's category.
         Bang-only: no web-dashboard equivalent, by design."""
-        if await self._refuse_displaced_chat(ctx, "archive"):
+        if await self._refuse_displaced_chat(ctx, "archive_group"):
             return False
         hunt_general_channel = self.get_hunt_channel(ctx)
         category = ctx.channel.category
@@ -7687,7 +7739,7 @@ class Puzzles(commands.Cog):
         Run in a channel of the category to archive; defaults to archiving into the hunt
         general channel. Admins/mods only. Usually called via `!archive_group`.
         Bang-only: no web-dashboard equivalent, by design."""
-        if await self._refuse_displaced_chat(ctx, "archive"):
+        if await self._refuse_displaced_chat(ctx, "archive_category"):
             return False
         if ignore_channels is None:
             ignore_channels = []
