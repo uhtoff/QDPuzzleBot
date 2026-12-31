@@ -101,14 +101,17 @@ describe("going back to a type with a target", () => {
     expect(chosenTarget(false, undefined)).toEqual({});
   });
   it("asks in the words Discord uses", () => {
-    expect(keptMessage("Plum", "Capstone")).toBe("Plum is already in this group. Make it the capstone again?");
+    expect(keptMessage("Plum", "Capstone")).toBe("Plum is already in this group. Make it the capstone?");
   });
   it("explains the default when the group could not be checked", () => {
     expect(keptUnknownMessage("Plum", "Metapuzzle", false)).toBe(
-      "Make Plum a Metapuzzle? If a puzzle called Plum is already in the group, it becomes the meta again. Otherwise one is made, with a Google sheet and a channel of its own.");
+      "Make Plum a Metapuzzle? If a puzzle named after the group is already in it and can be the meta, it is used. Otherwise a new one is made, with a Google sheet and a channel of its own.");
   });
-  it("says in the toast which puzzle is the target again", () => {
-    expect(changeTypeToast("Plum", "Metapuzzle", null, {}, "Plum")).toBe(
-      '"Plum" is now a Metapuzzle. Plum is its meta again.');
+  it("names in the toast the puzzle the server used, and says when it is new", () => {
+    const used = (fresh: boolean) => ({ target: { id: 9, name: "Plum - meta", new: fresh } });
+    expect(changeTypeToast("Plum", "Metapuzzle", null, used(false))).toBe(
+      '"Plum" is now a Metapuzzle. Plum - meta is its meta.');
+    expect(changeTypeToast("Plum", "Capstone", null, used(true))).toBe(
+      '"Plum" is now a Capstone. Its capstone is a new puzzle, Plum - meta.');
   });
 });

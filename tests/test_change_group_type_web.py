@@ -25,6 +25,7 @@ def web():
     rdb = MagicMock(); rdb.get_by_attr.return_value = make_round(id=5, name="Old")
     hdb = MagicMock(); hdb.get_by_attr.return_value = make_hunt()
     pdb = MagicMock(); pdb.get_all_from_tag_group.return_value = []
+    pdb.get_by_attr.return_value = None   # no puzzle row behind a mocked target
 
     patches = [
         patch("bot.web.auth.session", {"user": {"id": 1, "username": "t"}}),
@@ -185,6 +186,7 @@ async def test_two_promotes_of_an_empty_group_make_one_meta():
     app = make_web_app("actions", cog=cog)
     rdb = MagicMock(); rdb.get_by_attr.side_effect = read
     pdb = MagicMock(); pdb.get_all_from_tag_group.return_value = []
+    pdb.get_by_attr.return_value = None   # no puzzle row behind a mocked target
     patches = [
         patch("bot.web.auth.session", {"user": {"id": 1, "username": "t"}}),
         patch("bot.web.actions._visible_hunt_for_tag_group",
@@ -238,6 +240,7 @@ async def test_a_type_change_that_waited_holds_the_meta_made_while_it_waited():
     app = make_web_app("actions", cog=cog)
     rdb = MagicMock(); rdb.get_by_attr.side_effect = read
     pdb = MagicMock(); pdb.get_all_from_tag_group.return_value = []
+    pdb.get_by_attr.return_value = None   # no puzzle row behind a mocked target
     patches = [
         patch("bot.web.auth.session", {"user": {"id": 1, "username": "t"}}),
         patch("bot.web.actions._visible_hunt_for_tag_group",
@@ -429,7 +432,8 @@ async def test_preview_offers_no_kept_puzzle_to_a_group_with_a_target(web):
     web.rdb.get_by_attr.return_value = _targeted(9)
     web.pdb.get_by_attr.return_value = SimpleNamespace(id=9, name="Plum", channel_id=555)
     web.cog.service.can_delete_target = MagicMock(return_value=False)
-    web.cog.service.kept_target_for = MagicMock(return_value=None)
+    web.cog.service.kept_target_for = MagicMock(
+        return_value=SimpleNamespace(id=8, name="Orchard"))
     status, body = await _preview(web)
     assert (status, body["kept"]) == (200, None)
 
@@ -485,9 +489,9 @@ async def test_a_group_already_changed_must_have_the_chosen_puzzle(web, now, sta
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("sent", [{}, {"kept_puzzle_id": 6}])
-async def test_the_kept_puzzle_is_locked_while_it_is_made_the_target(web, sent):
-    """The make-target route's set: the group's members and the chosen puzzle."""
+async def test_the_kept_puzzle_is_locked_while_it_is_made_the_target(web):
+    """It is a member, so it is in the members' set. A chosen puzzle that is not a
+    member is refused under the lock, before any write (test_kept_target.py)."""
     from bot.core.locks import _PUZZLE_LOCKS, puzzles_lock
 
     held = []
@@ -501,5 +505,57 @@ async def test_the_kept_puzzle_is_locked_while_it_is_made_the_target(web, sent):
     web.pdb.get_all_from_tag_group.return_value = [MagicMock(id=6), MagicMock(id=7)]
     with patch("bot.web.actions.puzzles_lock", puzzles_lock), \
             patch("bot.core.locks.puzzles_lock", puzzles_lock):
-        status, _body = await _change(web, type="Metapuzzle", **sent)
+        status, _body = await _change(web, type="Metapuzzle", kept_puzzle_id=6)
     assert (status, held) == (200, [6, 7])
+
+
+@pytest.mark.asyncio
+async def test_a_new_one_asked_for_after_someone_else_changed_the_group_is_a_409(web):
+    """No new puzzle was made for this request, so it must not be told it worked."""
+    fresh = _targeted(9)
+    reads = iter([_plain_group()])
+    web.rdb.get_by_attr.side_effect = lambda **_kw: next(reads, fresh)
+    assert await _change(web, type="Metapuzzle", new_target=True) == (
+        409, {"error": "choice_changed"})
+    web.cog.service.convert_tag_group_type.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_change_already_made_names_the_target_it_has(web):
+    fresh = _targeted(9)
+    reads = iter([_plain_group()])
+    web.rdb.get_by_attr.side_effect = lambda **_kw: next(reads, fresh)
+    web.pdb.get_by_attr.return_value = SimpleNamespace(id=9, name="Plum")
+    _status, body = await _change(web, type="Metapuzzle")
+    assert body["target"] == {"id": 9, "name": "Plum", "new": False}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("made, new", [(9, False), (10, True)])
+@pytest.mark.parametrize("warned", [False, True])
+async def test_the_reply_names_the_puzzle_used_and_whether_it_is_new(web, made, new, warned):
+    """Also with no choice sent, and when a sheet then failed (the change is saved)."""
+    from bot.core.errors import SheetRefreshError
+
+    group = _plain_group()
+    web.rdb.get_by_attr.return_value = group
+    web.pdb.get_all_from_tag_group.return_value = [SimpleNamespace(id=9)]
+    web.pdb.get_by_attr.side_effect = lambda id: SimpleNamespace(id=id, name=f"Plum {id}")
+
+    async def convert(_guild, _hunt, fresh, new_type, **_kw):
+        fresh.type, fresh.target_puzzle_id = new_type, made
+        if warned:
+            raise SheetRefreshError(failed_group_ids=[5])
+        return fresh, ""
+
+    web.cog.service.convert_tag_group_type = convert
+    status, body = await _change(web, type="Metapuzzle")
+    assert status == 200 and ("sheet_warning" in body) is warned
+    assert body["target"] == {"id": made, "name": f"Plum {made}", "new": new}
+
+
+@pytest.mark.asyncio
+async def test_a_retype_of_a_group_with_a_target_names_none(web):
+    web.rdb.get_by_attr.return_value = _targeted(9)
+    _status, body = await _change(web, type="Capstone")
+    assert "target" not in body

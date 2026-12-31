@@ -10,10 +10,13 @@ from tests.conftest import make_ctx, make_hunt, make_puzzle, make_round
 
 pytestmark = pytest.mark.asyncio
 
-PID, GID = 9601, 9602
+PID, GID, NEW_PID = 9601, 9602, 9603
+CHANGED = (":x: Plum has changed since you were asked, so nothing was changed. "
+           "Run the command again.")
 
 
-async def _run(command="convert_to_meta", *, choice, kept=True, fail=None):
+async def _run(command="convert_to_meta", *, choice, kept=True, fail=None, meanwhile=None):
+    """*meanwhile*: the target someone else gave the group while the question was open."""
     from bot.cogs.puzzles import Puzzles
 
     plum = make_puzzle(id=PID, name="Plum", channel_id=555)
@@ -29,6 +32,8 @@ async def _run(command="convert_to_meta", *, choice, kept=True, fail=None):
         async def wait(self):
             held.append(_PUZZLE_LOCKS[PID].locked())
             self.value = choice
+            if meanwhile:
+                plain.type, plain.target_puzzle_id = "Metapuzzle", meanwhile
 
     bot = MagicMock()
     bot.get_cog.return_value = None
@@ -44,7 +49,7 @@ async def _run(command="convert_to_meta", *, choice, kept=True, fail=None):
     async def convert(*_args, **_kw):
         if fail:
             raise fail
-        plain.type, plain.target_puzzle_id = new_type, PID
+        plain.type, plain.target_puzzle_id = new_type, NEW_PID if _kw.get("new_target") else PID
         return plain, ""
 
     cog.service.convert_tag_group_type = AsyncMock(side_effect=convert)
@@ -54,7 +59,8 @@ async def _run(command="convert_to_meta", *, choice, kept=True, fail=None):
     ctx.interaction = None
     ctx.channel.send = ctx.send
     pdb = MagicMock()
-    pdb.get_by_attr.return_value = plum
+    pdb.get_by_attr.side_effect = lambda id: (
+        plum if id == PID else make_puzzle(id=id, name="Plum", channel_id=556))
     pdb.get_all_from_tag_group.return_value = [plum]
     rdb = MagicMock()
     rdb.get_by_attr.return_value = plain
@@ -78,15 +84,15 @@ async def test_it_asks_with_no_lock_held(command, kind):
     assert offered == [[("kept", f"Make Plum the {kind}"), ("new", f"Make a new {kind}"),
                         ("cancel", "Cancel")]]
     assert held == [False]
-    assert texts[0] == f"Plum is already in this group. Make it the {kind} again?"
+    assert texts[0] == f"Plum is already in this group. Make it the {kind}?"
     assert call.kwargs == {"kept_puzzle_id": PID}
-    assert f"Plum is its {kind} again" in texts[-1]
+    assert f" Plum is its {kind}, in " in texts[-1]
 
 
 async def test_a_new_one_can_be_chosen():
     _offered, _held, texts, call = await _run(choice="new")
     assert call.kwargs == {"new_target": True}
-    assert "again" not in texts[-1]
+    assert " Its meta is a new puzzle, Plum, in " in texts[-1]
 
 
 @pytest.mark.parametrize("choice", [None, "cancel"])
@@ -104,5 +110,19 @@ async def test_with_no_match_nothing_is_asked():
 async def test_a_stale_choice_is_said():
     _offered, _held, texts, _call = await _run(
         choice="kept", fail=RuntimeError("choice_changed"))
-    assert texts[-1] == (":x: Plum changed while you were deciding, so nothing was "
-                         "changed. Run the command again.")
+    assert texts[-1] == CHANGED
+
+
+@pytest.mark.parametrize("choice, meanwhile", [("new", PID), ("new", NEW_PID), ("kept", NEW_PID)])
+async def test_a_choice_overtaken_by_the_same_change_is_said(choice, meanwhile):
+    """Someone else made it a meta while the question was open: no new puzzle was
+    made, or the chosen one was not used, so say the group changed."""
+    _offered, _held, texts, call = await _run(choice=choice, meanwhile=meanwhile)
+    assert call is None
+    assert texts[-1] == CHANGED
+
+
+async def test_the_chosen_puzzle_already_being_the_target_is_already_done():
+    _offered, _held, texts, call = await _run(choice="kept", meanwhile=PID)
+    assert call is None
+    assert texts[-1] == ":x: This group is already a metapuzzle."

@@ -53,7 +53,7 @@ member has the group's name, a new puzzle is made, with a channel of its own.
 
 **Going back offers the puzzle that was kept** (user, 2026-12-31). Plum is a Metapuzzle; it is made
 a plain group keeping the puzzle Plum, then made a Metapuzzle again: "Plum is already in this group.
-Make it the meta again?", or make a new one. Without this a misclick left two puzzles called Plum.
+Make it the meta?", or make a new one. Without this a misclick left two puzzles called Plum.
 - "Has the group's name" is the duplicate-name rule's comparison (case and accents ignored), or the
   name `!r` gives a meta ("Plum - meta"). Never a mini, nor another group's target. Of two matches,
   the one with the group's exact name.
@@ -65,6 +65,7 @@ Make it the meta again?", or make a new one. Without this a misclick left two pu
 - The choice is checked again under the lock. If that puzzle has left the group, was renamed or
   deleted, or the group has gained another target, nothing changes and the user is told.
 - Discord asks with buttons (that one, a new one, Cancel); no answer changes nothing.
+- The result, in Discord and on the dashboard, names the puzzle used and says when it is a new one.
 
 **Change type to plain Group: always ask** (user, 2026-12-31).
 - **Keep the puzzle** (default): it stays in the group as an ordinary puzzle.

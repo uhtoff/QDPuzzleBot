@@ -137,7 +137,7 @@ Run in a plain group's chat channel (a group with no meta puzzle), `!convert_to_
 `!convert_to_metapuzzle`, `!convert_to_capstone` and `!convert_to_runaround` promote the
 group itself, and the chat stays the group's, as with the dashboard's group type change. A
 new meta gets a channel of its own. When a puzzle with the group's name is already in the
-group (one kept when the group was made plain), you are asked whether it is the meta again,
+group (one kept when the group was made plain), you are asked whether to make it the meta,
 keeping its channel, sheet, answers and notes, or a new one is made; no answer changes
 nothing. `!make_target` in that chat asks the same.
 

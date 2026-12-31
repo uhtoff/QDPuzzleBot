@@ -57,7 +57,7 @@ export const EVIDENCE: EvidenceItem[] = [
 /** The routes a test can fail or hold. */
 export type RouteKey = "placement" | "answer_placement" | "feeds_nothing" | "given_expected" | "edit" | "remove" | "rebuild" | "evidence"
   | "mark_create" | "mark_edit" | "mark_delete" | "media_upload" | "sheet_move" | "sheet_own" | "collect" | "change_type"
-  | "convert_preview" | "convert";
+  | "convert_preview" | "convert" | "change_preview";
 export interface Sent { method: string; path: string; body: unknown }
 interface Failure { status: number; body: unknown }
 interface Hold { key: RouteKey; arrived: Promise<void>; release: () => void; markArrived: () => void; gate: Promise<void> }
@@ -614,7 +614,9 @@ export class FakeApi {
         if (b.kept_puzzle_id != null && kept?.id !== b.kept_puzzle_id) return json({ error: "choice_changed" }, 409);
         g.group_type = b.type as string;
         if (kept) g.target_puzzle_id = kept.id;
-        return json({ ok: true, summary: "" });
+        // A new puzzle is only named in the reply, as the group's name is what it gets.
+        const target = kept ? { id: kept.id, name: kept.name, new: false } : { id: 9999, name: g.name, new: true };
+        return json({ ok: true, summary: "", target });
       }
       const onTarget = b.on_target ?? "keep";
       if (onTarget !== "keep" && onTarget !== "delete") return json({ error: "invalid_on_target" }, 400);
@@ -760,6 +762,7 @@ export class FakeApi {
 
 function routeKey(method: string, p: string): RouteKey | null {
   if (/^\/api\/puzzles\/\d+\/convert-to-feeder\/preview$/.test(p)) return "convert_preview";
+  if (/^\/api\/tag_groups\/\d+\/change-type\/preview$/.test(p)) return "change_preview";
   if (method === "GET") return null;
   if (/^\/api\/puzzles\/\d+\/convert-to-feeder$/.test(p)) return "convert";
   if (method === "POST" && /^\/api\/hunts\/[^/]+\/media$/.test(p)) return "media_upload";

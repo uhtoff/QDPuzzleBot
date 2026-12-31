@@ -59,7 +59,7 @@ import { answerTargetCodes, chipDropAction, chipsFor, isRealGroup, type BoardBuc
 import { groupTarget } from "../lib/groupTarget";
 import { canMakeTarget, makeTargetErrorOutcome, makeTargetLabel, makeTargetToast, targetKind } from "../lib/makeTarget";
 import { MakeTargetModal, type OldTarget } from "./MakeTargetModal";
-import { changeTypeToast, typeInWords, type OnTarget, type TargetChoice } from "../lib/changeType";
+import { changeTypeToast, choiceChangedMessage, typeInWords, type OnTarget, type TargetChoice } from "../lib/changeType";
 import { chatGoesWarning, CONVERT_CHECKING, CONVERT_MESSAGE, CONVERT_UNCHECKED } from "../lib/convertToFeeder";
 import { ChangeToGroupModal } from "./ChangeToGroupModal";
 import { ChangeToTargetModal } from "./ChangeToTargetModal";
@@ -1090,12 +1090,10 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
             tagGroupId: id, type, onTarget: choice?.onTarget, expectedTargetId: deleting?.id,
             keptPuzzleId: choice?.kept?.id, newTarget: choice?.newTarget,
           }),
-        done: (data) => ({
-          message: changeTypeToast(group.name, type, deleting?.name ?? null, data, choice?.kept?.name),
-        }),
+        done: (data) => ({ message: changeTypeToast(group.name, type, deleting?.name ?? null, data) }),
         failed: (reason, err) => {
           if (err instanceof ApiError && err.slug === "choice_changed") {
-            return `${choice?.kept?.name ?? group.name} changed while this was open, so nothing was changed. Try again.`;
+            return choiceChangedMessage(group.name);
           }
           const outcome = makeTargetErrorOutcome(err instanceof ApiError ? err.slug : undefined, reason, group.name);
           return outcome.close

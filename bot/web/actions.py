@@ -3018,7 +3018,9 @@ async def change_group_type(tag_group_id):
     offered ("kept") as that target; "new_target" asks for a new puzzle
     instead, "kept_puzzle_id" names the one the dialog showed, and with neither
     the offered one is used. A choice that no longer applies is 409
-    choice_changed and nothing changes. "on_target" is what happens to the group's target
+    choice_changed and nothing changes. When a plain group got its target, the
+    reply's "target" is {"id", "name", "new"}: the puzzle used, and whether it
+    was made for this. "on_target" is what happens to the group's target
     when it becomes a plain Group: kept as an ordinary puzzle (the default), or
     deleted. "delete" must name the puzzle the dialog showed: when that is no
     longer the target, 409 target_changed and nothing changes. The reply has
@@ -3056,7 +3058,7 @@ async def change_group_type(tag_group_id):
     if new_target:
         choice["new_target"] = True
 
-    from bot.store import TagGroupJsonDb
+    from bot.store import PuzzleJsonDb, TagGroupJsonDb
     tag_group = TagGroupJsonDb.get_by_attr(id=tag_group_id)
     if tag_group is None:
         return jsonify({"error": "round_not_found"}), 404
@@ -3064,13 +3066,27 @@ async def change_group_type(tag_group_id):
     warning = None
     deleted = deleting   # a clean return means it went
     summary = None  # stays None if convert_tag_group_type raises SheetRefreshError
+    # A plain group that gets a target: the group as converted, and who was in it
+    # before, so the reply can name the puzzle used and say whether it is new.
+    promoted: Any = None
+    members_before: set[int] = set()
+    already: Any = None   # the group as last read under the lock, for GROUP_DONE
+
+    def _done(group):
+        nonlocal already
+        already = group
+        return group_type_done(group, new_type)
 
     async def _convert(fresh):
         # Runs under the group's locks on the re-read group: a second click on
         # "Metapuzzle" must see what the first left, not promote from a stale copy.
-        nonlocal summary
+        nonlocal summary, promoted
         if deleting and fresh.target_puzzle_id != expected_target_id:
             return "target_changed"
+        if new_type != "Group" and not fresh.target_puzzle_id:
+            promoted = fresh
+            members_before.update(
+                p.id for p in PuzzleJsonDb.get_all_from_tag_group(fresh.id))
         _group, summary = await cog.service.convert_tag_group_type(
             guild, hunt_obj, fresh, new_type, on_target=on_target, **choice)
 
@@ -3081,8 +3097,7 @@ async def change_group_type(tag_group_id):
         # member and takes no lock of its own, so this is the only acquisition.
         outcome = await run_group_locked(
             tag_group_id, _convert, initial=tag_group, target_minis=deleting,
-            extra_ids=frozenset({kept_puzzle_id} if kept_puzzle_id is not None else ()),
-            done=lambda g: group_type_done(g, new_type))
+            done=_done)
         if outcome is GROUP_MISSING:
             return jsonify({"error": "round_not_found"}), 404
         if outcome is GROUP_BUSY:
@@ -3091,11 +3106,16 @@ async def change_group_type(tag_group_id):
         if outcome == "target_changed" or (outcome is GROUP_DONE and deleting):
             return jsonify({"error": "target_changed"}), 409
         if outcome is GROUP_DONE:
-            if kept_puzzle_id is not None:
-                done = TagGroupJsonDb.get_by_attr(id=tag_group_id)
-                if done is None or done.target_puzzle_id != kept_puzzle_id:
-                    return jsonify({"error": "choice_changed"}), 409
-            return jsonify({"ok": True, "summary": f"no change (already {new_type})"})
+            target_id = already.target_puzzle_id
+            # Someone else got there first: no new puzzle was made for this
+            # request, and theirs may not be the one chosen.
+            if new_target or (kept_puzzle_id is not None and target_id != kept_puzzle_id):
+                return jsonify({"error": "choice_changed"}), 409
+            resp: dict[str, Any] = {"ok": True, "summary": f"no change (already {new_type})"}
+            target = PuzzleJsonDb.get_by_attr(id=target_id) if target_id else None
+            if target is not None:
+                resp["target"] = {"id": target.id, "name": target.name, "new": False}
+            return jsonify(resp)
     # SheetRefreshError subclasses RuntimeError, so it must be caught first —
     # otherwise a stale-sheet warning would be misreported as a 400 error.
     except SheetRefreshError as exc:
@@ -3120,9 +3140,14 @@ async def change_group_type(tag_group_id):
                  detail=f"tag_group_id={tag_group_id} type={new_type}"
                         + (f" on_target=delete puzzle_id={expected_target_id}"
                            if deleting else ""))
-    resp: dict[str, Any] = {"ok": True, "summary": summary}
+    resp = {"ok": True, "summary": summary}
     if warning:
         resp["sheet_warning"] = warning
+    if promoted is not None and promoted.target_puzzle_id:
+        target = PuzzleJsonDb.get_by_attr(id=promoted.target_puzzle_id)
+        if target is not None:
+            resp["target"] = {"id": target.id, "name": target.name,
+                              "new": target.id not in members_before}
     if deleting:
         resp["deleted"] = deleted
     return jsonify(resp)
@@ -3134,7 +3159,7 @@ async def change_group_type_preview(tag_group_id):
     """Read-only facts for the Change type dialog. To a plain Group: its target,
     whether that may be deleted, and whether people have posted in its chat
     (looked up only when it may be deleted). From one: "kept", the member that
-    would become the target again (PuzzleService.kept_target_for), or null."""
+    would become the target (PuzzleService.kept_target_for), or null."""
     _ctx, _hunt, cog, guild, err = await _route_ctx(
         _visible_hunt_for_tag_group(tag_group_id), tier="organiser")
     if err:

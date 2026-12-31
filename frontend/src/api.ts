@@ -4,7 +4,7 @@ import { subscribeActivity } from "./hooks/activityStream";
 import { applyMarkupChange, mergeFetched, patchMark, pendingMark, pendingToken, replaceMark, settleMark, withMark, withoutMark, type MarkPatch, type MarkPayload, type MarkupChange } from "./lib/markupCache";
 import { onAuthLost } from "./queryClient";
 import type { GivenOp } from "./lib/givenMatching";
-import type { ChangeTypePreview, OnTarget } from "./lib/changeType";
+import type { ChangeTypePreview, ChangeTypeResult, OnTarget } from "./lib/changeType";
 import type {
   AdminHunt,
   RoleChoice, ActivityEvent, GivenAnswer, BoardGroup, CanvasRegion, ChatMessage, EvidenceItem, Guild, GuildSettingsPatch, GuildSettingsResponse, HuntCanvas, HuntDetail, HuntList, MarkStyle, MediaMark, PuzzleImage, RegionRole, RegionShape, RollupAnswers, CompleteResult, SetupResult, SetupStatus, TeamHuntDetail, TeamHuntSummary, User } from "./types";
@@ -679,7 +679,7 @@ export function useChangeGroupType(uid: string) {
       keptPuzzleId?: number; newTarget?: boolean;
     }) =>
       // deleted: present only when a delete was tried; whether the puzzle went.
-      apiSend<{ ok: boolean; summary?: string; sheet_warning?: string; deleted?: boolean }>(
+      apiSend<ChangeTypeResult & { ok: boolean; summary?: string; sheet_warning?: string }>(
         `/api/tag_groups/${tagGroupId}/change-type`, "POST",
         { type, on_target: onTarget, expected_target_id: expectedTargetId,
           kept_puzzle_id: keptPuzzleId, new_target: newTarget },

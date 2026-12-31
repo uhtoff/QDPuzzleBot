@@ -3198,7 +3198,7 @@ class PuzzleService:
 
     def kept_target_for(self, tag_group) -> "PuzzleData | None":
         """The member of a group with no target that changing its type would
-        offer to make the target again, or None. The one place that decides it:
+        offer to make the target, or None. The one place that decides it:
         the change-type preview, its route and the bang commands all ask here.
 
         A member called as the group, or as `!r` names a round's meta ("Plum -
@@ -3230,7 +3230,7 @@ class PuzzleService:
           convert_to_type (which handles retype/re-edge and, for Group, keeping or
           deleting the target per *on_target*).
         - Bare Group → targeted type: the member kept_target_for offers becomes
-          the target again (make_group_target), else a new one is made.
+          the target (make_group_target), else a new one is made.
           *new_target* asks for a new one regardless; *kept_puzzle_id* is the
           puzzle the user was shown and chose. With neither, the offered one.
 

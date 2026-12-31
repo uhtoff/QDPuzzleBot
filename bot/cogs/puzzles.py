@@ -4324,6 +4324,12 @@ class Puzzles(commands.Cog):
             f"{target.channel_mention or target.name}. Run `!make_target` in a puzzle's "
             f"channel to make that puzzle the {kind} instead.")
 
+    @staticmethod
+    def _choice_changed_text(tag_group):
+        """The answer to a choice of target that no longer applies, whatever changed."""
+        return (f":x: {tag_group.name} has changed since you were asked, so nothing was "
+                "changed. Run the command again.")
+
     async def _ask_kept_target(self, ctx, tag_group, kept, new_type):
         """Which puzzle becomes *tag_group*'s target: *kept*, a member with its
         name, or a new one. Returns convert_tag_group_type's choice arguments,
@@ -4340,7 +4346,7 @@ class Puzzles(commands.Cog):
             ("cancel", "Cancel", discord.ButtonStyle.secondary),
         ])
         view.message = await ctx.send(
-            f"{kept.name} is already in this group. Make it the {word} again?", view=view)
+            f"{kept.name} is already in this group. Make it the {word}?", view=view)
         await view.wait()
         if view.value == "kept":
             return {"kept_puzzle_id": kept.id}
@@ -4369,15 +4375,24 @@ class Puzzles(commands.Cog):
 
         async def _promote(fresh):
             nonlocal summary
+            members_before.update(
+                p.id for p in PuzzleJsonDb.get_all_from_tag_group(fresh.id))
             fresh, summary = await self.service.convert_tag_group_type(
                 ctx.guild, hunt, fresh, new_type, **choice)
             tag_group_out[0] = fresh
 
         tag_group_out = [tag_group]
+        members_before: set[int] = set()
+        already = tag_group   # the group as last read under the lock
+
+        def _done(group):
+            nonlocal already
+            already = group
+            return group_type_done(group, new_type)
+
         try:
             outcome = await run_group_locked(
-                group_id, _promote, initial=tag_group,
-                done=lambda g: group_type_done(g, new_type))
+                group_id, _promote, initial=tag_group, done=_done)
             if outcome is GROUP_MISSING:
                 await ctx.send(":x: This group no longer exists.")
                 return
@@ -4385,7 +4400,12 @@ class Puzzles(commands.Cog):
                 await ctx.send(":x: The group kept changing while I waited — try again.")
                 return
             if outcome is GROUP_DONE:
-                await ctx.send(f":x: This group is already a {kind}.")
+                # A choice made about a group that has since got its target:
+                # nothing was done with it.
+                if choice and already.target_puzzle_id != choice.get("kept_puzzle_id"):
+                    await ctx.send(self._choice_changed_text(tag_group))
+                else:
+                    await ctx.send(f":x: This group is already a {kind}.")
                 return
             tag_group = tag_group_out[0]
         # SheetRefreshError subclasses RuntimeError: the promote is committed,
@@ -4395,9 +4415,7 @@ class Puzzles(commands.Cog):
             tag_group = TagGroupJsonDb.get_by_attr(id=group_id) or tag_group
         except RuntimeError as e:
             if str(e) == "choice_changed":
-                changed = kept.name if kept is not None else tag_group.name
-                await ctx.send(f":x: {changed} changed while you were deciding, so nothing "
-                               "was changed. Run the command again.")
+                await ctx.send(self._choice_changed_text(tag_group))
             else:
                 await ctx.send(f":x: {e}")
             return
@@ -4411,12 +4429,13 @@ class Puzzles(commands.Cog):
                   if tag_group.target_puzzle_id else None)
         text = (f":white_check_mark: I've converted this group into a {kind}. Other puzzles "
                 f"can now be tagged to it using its code {tag_group.group_code}.")
-        if target is not None and "kept_puzzle_id" in choice:
+        if target is not None:
             word = _GROUP_TARGET_KIND.get(tag_group.type, "target")
-            text += (f" {target.name} is its {word} again, in "
-                     f"{target.channel_mention or target.name}.")
-        elif target is not None:
-            text += f" Its channel is {target.channel_mention or target.name}."
+            where = target.channel_mention or target.name
+            if target.id in members_before:
+                text += f" {target.name} is its {word}, in {where}."
+            else:
+                text += f" Its {word} is a new puzzle, {target.name}, in {where}."
         if summary:
             text += f" {summary}"
         await ctx.send(text)
@@ -4709,7 +4728,7 @@ class Puzzles(commands.Cog):
         Example: `!convert_to_meta`
         Run in the puzzle's channel. Organisers/admins only. In a plain group's chat
         it changes the group: a puzzle there with the group's name is offered as
-        its meta again, or a new one is made."""
+        its meta, or a new one is made."""
         await self._run_convert_to_type(
             ctx, "Metapuzzle", "Metapuzzle",
             error_if_not_meta=False,

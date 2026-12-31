@@ -10,7 +10,7 @@ import {
 /**
  * Confirm giving a plain group a type with a target. When a puzzle with the
  * group's name is already in it (kept when the group was made plain), ask whether
- * that one is the target again (the default) or a new one is made. Opens at once:
+ * that one becomes the target (the default) or a new one is made. Opens at once:
  * confirmed before that is known, no choice is sent and the server takes the
  * kept one.
  */

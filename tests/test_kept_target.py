@@ -1,6 +1,6 @@
 """Changing a plain group back to Metapuzzle, Capstone or Runaround offers the
 puzzle that was kept (user, 2026-12-31): a member with the group's name becomes
-the target again, instead of a second puzzle of that name being made.
+the target, instead of a second puzzle of that name being made.
 
 The service tests run the real service over tests/fake_guild.py."""
 from contextlib import contextmanager
@@ -199,3 +199,22 @@ async def test_in_a_group_with_no_category_nothing_moves():
         assert group.target_puzzle_id == fern.id and group.category_id == channel.id
         assert channel.really_in == w.general.id and not w.guild.moves
         assert channels <= {c.id for c in w.guild.channels}
+
+
+async def test_a_group_with_a_target_is_offered_none():
+    """Even when the target lacks its self-edge and a member has the group's name."""
+    with _world() as w:
+        group, _kept = _plain(w)
+        group.target_puzzle_id = 99
+        assert w.svc.kept_target_for(group) is None
+
+
+async def test_a_chosen_puzzle_that_is_not_a_member_is_refused():
+    """Why the route locks no more than the members: nothing else can be written."""
+    with _world() as w:
+        group, _kept = _plain(w)
+        outsider = w.puzzle(20, "Plum", w.general, {})
+        with pytest.raises(RuntimeError, match="choice_changed"):
+            await _to(w, group, "Metapuzzle", kept_puzzle_id=outsider.id)
+        assert not group.target_puzzle_id and not outsider.tags and not outsider.is_target
+        w.svc.create_puzzle.assert_not_awaited()
