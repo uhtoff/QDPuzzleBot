@@ -58,6 +58,10 @@ class TagGroupData:
     # TagGroupJsonDb.set_file, never by the generic commit, so a stale group
     # saved whole can't clear it.
     google_sheet_id: str = ""
+    # The Discord text channel that is this group's general chat (migration
+    # 095); 0 for none. Written only by TagGroupJsonDb.set_chat_channel, never
+    # by the generic commit, so a stale group saved whole can't clear it.
+    chat_channel_id: int = 0
 
     @property
     def has_target(self) -> bool:
@@ -81,6 +85,8 @@ class TagGroupData:
                 values[attr] = bool(tag_group_data.get(attr, True))
             elif attr == "google_sheet_id":
                 values[attr] = tag_group_data.get(attr) or ""
+            elif attr == "chat_channel_id":
+                values[attr] = tag_group_data.get(attr) or 0
             else:
                 values[attr] = tag_group_data.get(attr, None)
         # The double asterisk passes the dict as a series of keyword arguments

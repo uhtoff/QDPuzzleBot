@@ -723,10 +723,22 @@ _VISIBLE_TAG = ("tags.edge_type <> 'subpuzzle' AND tags.tag_group_id NOT IN "
 class MySQLTagGroupJsonDb(_MySQLBaseDb):
     TABLE_NAME = 'tag_group'
     GENERATED_UNIQUE_FIELDS = ('group_code',)
-    # Written only by set_expected_feeding_answers, so a stale TagGroupData saved
-    # whole can't revert them.
+    # Each written only by its own setter, so a stale TagGroupData saved whole
+    # can't revert them.
     SPECIAL_ATTR = ['expected_feeding_answers', 'expected_feeding_answers_confirmed',
-                    'google_sheet_id']
+                    'google_sheet_id', 'chat_channel_id']
+
+    def set_chat_channel(self, group_id: int, channel_id: Optional[int]) -> None:
+        """Record (or clear, with None) the group's general chat channel
+        (migration 095). Its own UPDATE (see SPECIAL_ATTR)."""
+        self._exec("UPDATE `tag_group` SET `chat_channel_id` = %s WHERE `id` = %s",
+                   (channel_id or None, group_id))
+
+    def get_by_chat_channel(self, channel_id: int) -> Optional[TagGroupData]:
+        """The group whose general chat is *channel_id*, or None."""
+        if not channel_id:
+            return None
+        return self.get_by_attr(chat_channel_id=channel_id)
 
     def set_file(self, tag_group_id, spreadsheet_id) -> None:
         """Record (or clear, with '') the spreadsheet that is this group's file
@@ -2886,6 +2898,7 @@ class MySQLGuildSettingsDb():
                     "SELECT category_id as channel_id, 'Hunt' as channel_type FROM hunts "
                     "UNION SELECT channel_id as channel_id, 'Hunt' as channel_type FROM hunts "
                     "UNION SELECT category_id as channel_id, 'Group' as channel_type FROM tag_group WHERE COALESCE(type, '') <> 'Minimeta' "
+                    "UNION SELECT chat_channel_id, 'Group' FROM tag_group WHERE chat_channel_id IS NOT NULL "
                     "UNION SELECT channel_id, 'Puzzle' as channel_type FROM puzzles "
                 ") channel_types WHERE channel_id=%s")
         data = (channel_id,)

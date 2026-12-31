@@ -1,0 +1,21 @@
+-- tag_group.chat_channel_id -- the Discord text channel that is a group's own
+--   general chat. NULL means the group has none.
+--
+-- Written only by TagGroupJsonDb.set_chat_channel.
+--
+-- NULL is right for every existing row: no group has had a chat of its own.
+-- Additive: code that does not know the column keeps working.
+--
+-- Not re-runnable: a second apply fails loudly on the existing column.
+--
+-- PRE-FLIGHT (test and live, before the push): expect 0 rows.
+--   SELECT column_name FROM information_schema.columns
+--   WHERE table_schema = DATABASE() AND table_name = 'tag_group'
+--     AND column_name = 'chat_channel_id';
+-- POST-CHECK (after the deploy has finished): expect 0 until a group has been
+-- given a chat.
+--   SELECT COUNT(*) FROM tag_group WHERE chat_channel_id IS NOT NULL;
+
+ALTER TABLE `tag_group`
+  ADD COLUMN `chat_channel_id` BIGINT UNSIGNED NULL DEFAULT NULL,
+  ADD INDEX `idx_tag_group_chat_channel` (`chat_channel_id`);
