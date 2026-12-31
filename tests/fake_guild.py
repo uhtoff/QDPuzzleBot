@@ -406,3 +406,60 @@ class World:
                          "_demote_tab_if_promoted", "_refresh_parent_rollup_safe"):
                 stack.enter_context(patch.object(self.svc, name, AsyncMock()))
             yield self
+
+
+# --- the Puzzles cog over a World --------------------------------------------
+
+
+def _channel_type(w, channel_id):
+    """GuildSettingsDb.get_channel_type over the world's tables, same precedence."""
+    if any(p.channel_id == channel_id for p in w.puzzles):
+        return "Puzzle"
+    if channel_id in (w.hunt.channel_id, w.hunt.category_id):
+        return "Hunt"
+    if any(channel_id in (g.category_id, g.chat_channel_id) for g in w.groups):
+        return "Group"
+    return None
+
+
+@contextmanager
+def puzzles_cog(w, *, hunts=()):
+    """The real Puzzles cog over *w*'s tables, its service the World's.
+    *hunts*: further hunts besides the World's own."""
+    from bot.cogs.puzzles import Puzzles
+
+    every = [w.hunt, *hunts]
+    w.hunt_db.get_by_attr.side_effect = lambda **kw: next(
+        (h for h in every if all(getattr(h, a) == v for a, v in kw.items())), None)
+    w.group_db.check_duplicates_in_hunt.return_value = False
+    w.puzzle_db.check_duplicates_in_hunt.return_value = False
+    settings = MagicMock()
+    settings.get_channel_type.side_effect = lambda cid: _channel_type(w, cid)
+    bot = MagicMock()
+    bot.get_cog.return_value = None
+    bot.user.id = BOT_ID
+    bot.get_channel.side_effect = w.guild.get_channel
+    with w.patched(), ExitStack() as stack:
+        for name, new in (("TagGroupJsonDb", w.group_db), ("PuzzleJsonDb", w.puzzle_db),
+                          ("HuntJsonDb", w.hunt_db), ("TagGroupCategoryDb", w.group_rows),
+                          ("HuntCategoryDb", w.hunt_rows), ("GuildSettingsDb", settings)):
+            stack.enter_context(patch(f"bot.cogs.puzzles.{name}", new))
+        cog = Puzzles(bot)
+        cog.service = w.svc
+        yield cog
+
+
+async def typed_in(w, cog, channel):
+    """A command context for *channel*, after the cog's real before-invoke."""
+    ctx = MagicMock()
+    ctx.guild, ctx.channel, ctx.interaction = w.guild, channel, None
+    ctx.message.id = w.guild._id()
+    ctx.send = AsyncMock()
+    channel.send = AsyncMock()
+    await cog.cog_before_invoke(ctx)
+    return ctx
+
+
+def replies(ctx):
+    calls = [*ctx.send.await_args_list, *ctx.channel.send.await_args_list]
+    return [c.args[0] for c in calls if c.args]

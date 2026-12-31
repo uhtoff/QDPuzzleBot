@@ -248,7 +248,7 @@ def _mini_thread():
     group = make_round(id=7, name="Round One")
     cog, ctx, hunt = _cog(here=mini)
     parent_channel = MagicMock(name="parent_channel")
-    cog._tag_group_for_channel = lambda ch: group if ch is parent_channel else None
+    cog._category_group = lambda ch: group if ch is parent_channel else None
     ctx.guild.get_channel = lambda cid: parent_channel if cid == 5001 else None
     return cog, ctx, parent, mini, group
 

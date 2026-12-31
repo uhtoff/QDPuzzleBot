@@ -582,9 +582,9 @@ class Puzzles(commands.Cog):
             if channel_type == 'Hunt':
                 hunt = HuntJsonDb.get_by_attr(channel_id=ctx.channel.id,)
             if channel_type == 'Group':
-                tag_group = None
-                if channel_category is not None:
-                    tag_group = TagGroupJsonDb.get_by_attr(category_id=channel_category.id,)
+                # A group's chat answers for its own group, wherever it sits;
+                # any other channel for the group owning its category.
+                tag_group = self._tag_group_for_channel(ctx.channel)
                 if tag_group:
                     channel_type = tag_group.type
                     hunt = HuntJsonDb.get_by_attr(id=tag_group.hunt_id)
@@ -832,6 +832,23 @@ class Puzzles(commands.Cog):
         if puzzle is not None and tag_group.target_puzzle_id == puzzle.id:
             return tag_group
         return None
+
+    async def _refuse_displaced_chat(self, ctx, verb) -> bool:
+        """For a command that works on every channel of a category: True, having
+        said so, when it was typed in a group's general chat that sits outside
+        that group's categories (a folded group's, or one moved when its
+        category went). The category there is somebody else's."""
+        group = self.environment.get(ctx.message.id, {}).get("tag_group")
+        if group is None or group.chat_channel_id != ctx.channel.id:
+            return False
+        owner = self._category_group(ctx.channel)
+        if owner is not None and owner.id == group.id:
+            return False
+        await ctx.send(
+            f":x: This is {group.name}'s general chat, but it isn't in a category of "
+            f"{group.name}'s own, so there is nothing of {group.name}'s here to {verb}. "
+            "Nothing was changed.")
+        return True
 
     def get_guild(self, ctx):
         if ctx is None:
@@ -1334,7 +1351,7 @@ class Puzzles(commands.Cog):
             group = (self._group_for_puzzle_channel(parent, parent_channel)
                      if parent_channel is not None else None)
             if group is not None and group.type == MINIMETA_GROUP_TYPE:
-                group = self._tag_group_for_channel(parent_channel)
+                group = self._category_group(parent_channel)
             if group is not None and group.type == MINIMETA_GROUP_TYPE:
                 group = None
             if parsed.is_list:
@@ -2083,9 +2100,20 @@ class Puzzles(commands.Cog):
         target_group = TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id)
         if target_group:
             return target_group
-        return self._tag_group_for_channel(channel)
+        return self._category_group(channel)    # a puzzle's channel is no chat
 
     def _tag_group_for_channel(self, channel):
+        """The group a command typed in *channel* acts on: the group whose
+        general chat it is, else the group owning its category. The two differ
+        for a folded group's chat, and for a chat moved out of a category that
+        went away."""
+        if not isinstance(channel, discord.Thread):
+            chat_of = TagGroupJsonDb.get_by_chat_channel(channel.id)
+            if chat_of is not None:
+                return chat_of
+        return self._category_group(channel)
+
+    def _category_group(self, channel):
         """Resolve the tag_group owning a channel's category — primary category
         first, then the join table for solved/overflow categories."""
         if isinstance(channel, discord.Thread):
@@ -2106,8 +2134,9 @@ class Puzzles(commands.Cog):
         category or join table), else the hunt itself + HuntCategoryDb for a
         channel in a hunt-owned split/overflow category (unassigned puzzles
         after the hunt's general category splits). ``(None, None)`` when
-        nothing owns the category — legacy divider handling applies."""
-        tag_group = self._tag_group_for_channel(channel)
+        nothing owns the category — legacy divider handling applies. By the
+        category only, never by whose chat the channel is."""
+        tag_group = self._category_group(channel)
         if tag_group is not None:
             return tag_group, TagGroupCategoryDb
         if isinstance(channel, discord.Thread) or channel.category is None:
@@ -2255,7 +2284,7 @@ class Puzzles(commands.Cog):
         # What heads the category: a group's chat then its target (a group with
         # a target), a metaless group's chat, or the hunt's general channel.
         pinned = chat_first = None
-        tag_group = self._tag_group_for_channel(channel)
+        tag_group = self._category_group(channel)
         if tag_group is not None and tag_group.has_target:
             target = PuzzleJsonDb.get_by_attr(id=tag_group.target_puzzle_id)
             pinned = target.channel_id if target is not None else None
@@ -3317,10 +3346,13 @@ class Puzzles(commands.Cog):
 
         Usage: `!sync`
         Example: `!sync`
-        Run in a group's main channel. Organisers/admins only.
+        Run in a group's main channel. Organisers/admins only. It does nothing from
+        a general chat that sits outside its own group's category (a folded group's).
         Aliases: `!sync_meta`, `!sync_feeders`."""
         if self.get_channel_type(ctx) not in GROUP_TYPES:
             await ctx.send(":x: This does not appear to be a main group channel")
+            return
+        if await self._refuse_displaced_chat(ctx, "sync"):
             return
         hunt = self.get_hunt(ctx)
         meta_category = ctx.channel.category
@@ -4798,16 +4830,23 @@ class Puzzles(commands.Cog):
 
         Usage: `!convert_to_group`
         Example: `!convert_to_group`
-        Run in a meta puzzle's channel. Asks what happens to the meta: **keep** it in
-        the group as an ordinary puzzle, or **delete** it (its channel and chat
-        history, its sheet and its record; asks you to confirm, and can't be undone).
-        No answer changes nothing. The group's general chat stays either way. A group
-        with no Discord category of its own can only keep it. Organisers/admins
-        only."""
+        Run in a meta puzzle's channel, or its group's general chat. Asks what
+        happens to the meta: **keep** it in the group as an ordinary puzzle, or
+        **delete** it (its channel and chat history, its sheet and its record; asks
+        you to confirm, and can't be undone). No answer changes nothing. The group's
+        general chat stays either way. A group with no Discord category of its own
+        can only keep it. Organisers/admins only."""
         # Hybrid-friendly sending: the questions can outlast a slash command's window.
         if ctx.interaction:
             await ctx.defer()
-        if (puzzle := self.get_puzzle(ctx)) is None:
+        puzzle = self.get_puzzle(ctx)
+        if puzzle is None:
+            # A targeted group's general chat: the command is about that group.
+            chat_of = self.get_tag_group(ctx)
+            if (chat_of is not None and chat_of.target_puzzle_id
+                    and chat_of.chat_channel_id == ctx.channel.id):
+                puzzle = PuzzleJsonDb.get_by_attr(id=chat_of.target_puzzle_id)
+        if puzzle is None:
             await ctx.channel.send(":x: This doesn't appear to be a puzzle.")
             return
         # None when it is not a target: nothing to ask, and the check under the
@@ -7595,8 +7634,11 @@ class Puzzles(commands.Cog):
 
         Usage: `!archive_group`
         Example: `!archive_group`
-        Run in a channel of the group to archive. Admins/mods only.
+        Run in a channel of the group to archive. Admins/mods only. It does nothing
+        from a general chat that sits outside its own group's category.
         Bang-only: no web-dashboard equivalent, by design."""
+        if await self._refuse_displaced_chat(ctx, "archive"):
+            return False
         hunt_general_channel = self.get_hunt_channel(ctx)
         category = ctx.channel.category
         ignore_channels = []
@@ -7645,6 +7687,8 @@ class Puzzles(commands.Cog):
         Run in a channel of the category to archive; defaults to archiving into the hunt
         general channel. Admins/mods only. Usually called via `!archive_group`.
         Bang-only: no web-dashboard equivalent, by design."""
+        if await self._refuse_displaced_chat(ctx, "archive"):
+            return False
         if ignore_channels is None:
             ignore_channels = []
         if delete_channels is None:

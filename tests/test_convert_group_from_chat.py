@@ -15,6 +15,7 @@ import pytest
 
 from bot.core.errors import SheetRefreshError
 from tests.conftest import make_ctx, make_hunt, make_puzzle, make_round
+from tests.fake_guild import World, puzzles_cog, replies, typed_in
 
 NOT_A_PUZZLE = ":x: This doesn't appear to be a puzzle."
 
@@ -269,3 +270,218 @@ async def test_a_convert_typed_in_a_minis_thread_says_the_sentence_not_the_code(
 
     assert ":x: This puzzle is a mini, so it can't be a group's target." in _sent(ctx)
     assert "is_mini" not in _sent(ctx)
+
+
+# --- a chat answers for its own group, wherever it sits ----------------------
+#
+# The real cog_before_invoke over an in-memory server: Plum has a category of
+# its own; Fern was folded into it, and its used chat came too.
+
+
+def _folded():
+    w = World()
+    plum = w.group(1, "Plum")
+    category = next(c for c in w.guild.categories if c.id == plum.category_id)
+    fern = w.group(2, "Fern", home=category, posts=(42,))
+    return w, plum, fern
+
+
+def _channel(w, name):
+    return next(c for c in w.guild.channels if c.name == name)
+
+
+@pytest.mark.parametrize("name, group_id, target", [
+    ("fern-general", 2, None),      # folded: the category is Plum's
+    ("plum-general", 1, None),
+    ("plum", 1, 10),                # the meta's own channel
+])
+async def test_a_command_resolves_the_chats_own_group(name, group_id, target):
+    w, _plum, _fern = _folded()
+    with puzzles_cog(w) as cog:
+        ctx = await typed_in(w, cog, _channel(w, name))
+        puzzle = cog.get_puzzle(ctx)
+        assert cog.get_tag_group(ctx).id == group_id
+        assert (puzzle.id if puzzle else None) == target
+        assert cog.get_channel_type(ctx) == "Metapuzzle"
+        assert cog.get_hunt(ctx) is w.hunt
+
+
+async def test_the_chat_names_the_group_and_the_category_still_names_the_owner():
+    w, plum, fern = _folded()
+    with puzzles_cog(w) as cog:
+        chat = _channel(w, "fern-general")
+        assert cog._tag_group_for_channel(chat) is fern
+        assert cog._owner_for_channel(chat)[0] is plum
+        assert cog._owner_for_channel(_channel(w, "plum-general"))[0] is plum
+
+
+async def test_a_chat_with_no_category_of_a_group_still_resolves_its_group():
+    """Fern's chat after Plum went: it sits in the hunt's general category."""
+    w, _plum, fern = _folded()
+    chat = _channel(w, "fern-general")
+    chat.category_id = chat.really_in = w.general.id
+    with puzzles_cog(w) as cog:
+        ctx = await typed_in(w, cog, chat)
+        assert cog.get_tag_group(ctx) is fern
+        assert cog.get_hunt(ctx) is w.hunt
+
+
+async def test_a_chat_resolves_into_its_own_groups_hunt():
+    """An older hunt's chat dragged into this hunt's category stays its own."""
+    w, _plum, fern = _folded()
+    old = make_hunt(id=11, category_id=1111, channel_id=1112)
+    fern.hunt_id = old.id
+    with puzzles_cog(w, hunts=[old]) as cog:
+        ctx = await typed_in(w, cog, _channel(w, "fern-general"))
+        assert cog.get_hunt(ctx) is old
+
+
+async def test_one_lookup_each_and_none_for_a_puzzle_channel():
+    w, _plum, _fern = _folded()
+    with puzzles_cog(w) as cog:
+        await typed_in(w, cog, _channel(w, "fern-general"))
+        assert w.group_db.get_by_chat_channel.call_count == 1
+        assert not any("category_id" in c.kwargs for c in w.group_db.get_by_attr.call_args_list)
+        w.group_db.get_by_chat_channel.reset_mock()
+        await typed_in(w, cog, _channel(w, "plum"))
+        w.group_db.get_by_chat_channel.assert_not_called()
+
+
+async def test_solve_in_a_chat_is_refused_not_given_to_the_target():
+    w, _plum, _fern = _folded()
+    with puzzles_cog(w) as cog:
+        cog.service.solve = AsyncMock()
+        ctx = await typed_in(w, cog, _channel(w, "fern-general"))
+        await cog.solve.callback(cog, ctx, solution="ANSWER")
+        cog.service.solve.assert_not_awaited()
+        assert replies(ctx) == [":x: This does not appear to be a puzzle channel"]
+
+
+@pytest.mark.parametrize("chat, meta", [("fern-general", 20), ("plum-general", 10)])
+async def test_convert_to_group_in_a_targeted_chat_acts_on_that_group(chat, meta):
+    w, _plum, _fern = _folded()
+    with puzzles_cog(w) as cog:
+        cog._ask_on_target = AsyncMock(return_value="keep")
+        ctx = await typed_in(w, cog, _channel(w, chat))
+        group = cog.get_tag_group(ctx)
+        cog.service.convert_to_type = AsyncMock(return_value=(group, ""))
+        await cog.convert_to_group.callback(cog, ctx)
+
+        asked_puzzle, asked_group = cog._ask_on_target.await_args.args[1:]
+        assert (asked_puzzle.id, asked_group.id) == (meta, meta // 10)
+        converted = cog.service.convert_to_type.await_args
+        assert (converted.args[2].id, converted.args[3]) == (meta, "Group")
+        assert converted.kwargs == {"on_target": "keep"}
+        assert replies(ctx) == [
+            f":white_check_mark: {group.name} is now a plain group; {group.name} stays in "
+            "it as an ordinary puzzle."]
+
+
+async def test_convert_to_group_elsewhere_in_the_category_is_still_refused():
+    w, plum, _fern = _folded()
+    category = next(c for c in w.guild.categories if c.id == plum.category_id)
+    other = w.guild.channel("side-talk", category)
+    with puzzles_cog(w) as cog:
+        cog.service.convert_to_type = AsyncMock()
+        cog._ask_on_target = AsyncMock(return_value=None)    # never wait on buttons
+        ctx = await typed_in(w, cog, other)
+        cog.set_tag_group(ctx, plum)     # however it resolved: not the chat
+        await cog.convert_to_group.callback(cog, ctx)
+        cog.service.convert_to_type.assert_not_awaited()
+        assert replies(ctx) == [NOT_A_PUZZLE]
+
+
+def _nothing_of_its_own(verb):
+    return (f":x: This is Fern's general chat, but it isn't in a category of Fern's own, so "
+            f"there is nothing of Fern's here to {verb}. Nothing was changed.")
+
+
+@pytest.mark.parametrize("command, verb", [
+    ("sync", "sync"), ("archive_round", "archive"), ("archive_category", "archive")])
+@pytest.mark.parametrize("moved_to_general", [False, True])
+async def test_category_commands_in_a_displaced_chat_touch_nothing(
+        command, verb, moved_to_general):
+    """!sync would tag all of Plum's puzzles into Fern, and !archive_group would
+    delete Plum's category (or the hunt's general one)."""
+    w, _plum, _fern = _folded()
+    chat = _channel(w, "fern-general")
+    if moved_to_general:
+        chat.category_id = chat.really_in = w.general.id
+    before = [(c.id, c.really_in) for c in w.guild.channels]
+    with puzzles_cog(w) as cog:
+        cog.service.tag_edge_only = AsyncMock()
+        cog.archive_channel = AsyncMock(return_value=True)
+        ctx = await typed_in(w, cog, chat)
+        await getattr(cog, command).callback(cog, ctx)
+
+        cog.service.tag_edge_only.assert_not_awaited()
+        cog.archive_channel.assert_not_awaited()
+    assert [(c.id, c.really_in) for c in w.guild.channels] == before
+    assert replies(ctx) == [_nothing_of_its_own(verb)]
+
+
+async def test_sync_in_a_chat_in_its_own_category_still_syncs():
+    w, plum, _fern = _folded()
+    loose = w.puzzle(77, "Loose", next(
+        c for c in w.guild.categories if c.id == plum.category_id), {})
+    with puzzles_cog(w) as cog:
+        cog.service.tag_edge_only = AsyncMock()
+        cog.service.refresh_matching_tab_safe = AsyncMock()
+        ctx = await typed_in(w, cog, _channel(w, "plum-general"))
+        await cog.sync.callback(cog, ctx)
+        tagged = [c.args[:2] for c in cog.service.tag_edge_only.await_args_list]
+        assert (loose, plum) in tagged
+        assert all(group is plum for _puzzle, group in tagged)
+
+
+async def test_tidy_in_a_folded_chat_orders_the_category_as_its_owners():
+    w, plum, _fern = _folded()
+    with puzzles_cog(w) as cog, \
+         patch("bot.core.category_layout.add_missing_divider",
+               AsyncMock(return_value=False)), \
+         patch("bot.core.category_layout.tidy_category",
+               AsyncMock(return_value=0)) as tidy:
+        ctx = await typed_in(w, cog, _channel(w, "fern-general"))
+        await cog.tidy_category.callback(cog, ctx)
+        pinned, chat_first = tidy.await_args.args[-2:]
+        assert pinned == _channel(w, "plum").id
+        assert chat_first == plum.chat_channel_id
+
+
+async def test_rebuild_in_a_folded_chat_rebuilds_its_own_group():
+    w, _plum, fern = _folded()
+    with puzzles_cog(w) as cog:
+        cog.service.refresh_target = AsyncMock()
+        ctx = await typed_in(w, cog, _channel(w, "fern-general"))
+        await cog.rebuild.callback(cog, ctx)
+        cog.service.refresh_target.assert_awaited_once_with(w.hunt, fern)
+
+
+async def test_delete_group_in_a_folded_chat_deletes_that_group():
+    w, _plum, _fern = _folded()
+    with puzzles_cog(w) as cog:
+        cog._confirm_destructive = AsyncMock(return_value=True)
+        cog.service.delete_round = AsyncMock(return_value=[])
+        hunt_channel = w.guild.get_channel(w.hunt.channel_id)
+        hunt_channel.send = AsyncMock()
+        ctx = await typed_in(w, cog, _channel(w, "fern-general"))
+        await cog.delete_round.callback(cog, ctx, "keep")
+        assert cog.service.delete_round.await_args.args[2].id == 2
+
+
+@pytest.mark.parametrize("moved_to_general", [False, True])
+async def test_voice_finds_the_hunt_from_a_chat(moved_to_general):
+    from bot.cogs.voice import _hunt_for
+
+    w, _plum, _fern = _folded()
+    old = make_hunt(id=11, category_id=1111, channel_id=1112)
+    w.group_db.fill(w.groups, w.puzzles, w.group_rows)
+    next(g for g in w.groups if g.id == 2).hunt_id = old.id
+    chat = _channel(w, "fern-general")
+    if moved_to_general:
+        chat.category_id = chat.really_in = w.general.id
+    with puzzles_cog(w, hunts=[old]), \
+         patch("bot.cogs.voice.TagGroupJsonDb", w.group_db), \
+         patch("bot.cogs.voice.PuzzleJsonDb", w.puzzle_db), \
+         patch("bot.cogs.voice.HuntJsonDb", w.hunt_db):
+        assert _hunt_for(chat) is old

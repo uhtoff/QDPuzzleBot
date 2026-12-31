@@ -13,6 +13,7 @@ from discord.ext import commands
 
 from bot.cogs.puzzles import Puzzles
 from bot.help_command import LEGACY_ALIASES, PuzzleHelpCommand
+from tests.fake_guild import World, puzzles_cog, typed_in
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -141,3 +142,36 @@ async def test_new_group_creates_a_plain_group():
     kwargs = cog.service.create_tag_group.await_args.kwargs
     assert kwargs["round_type"] == "Group"
     assert kwargs["meta_puzzle_name"] is False  # no meta puzzle
+
+
+# --- typed in a folded group's chat ------------------------------------------
+
+
+def _folded_fern():
+    """Fern folded into Plum: its used chat sits in Plum's category."""
+    w = World()
+    plum = w.group(1, "Plum")
+    category = next(c for c in w.guild.categories if c.id == plum.category_id)
+    fern = w.group(2, "Fern", home=category, posts=(42,))
+    chat = w.guild.get_channel(fern.chat_channel_id)
+    return w, plum, fern, chat
+
+
+async def test_rename_group_in_a_folded_chat_renames_that_group():
+    w, plum, fern, chat = _folded_fern()
+    with puzzles_cog(w) as cog:
+        ctx = await typed_in(w, cog, chat)
+        await cog.rename_group.callback(cog, ctx, group_name="Moss")
+    assert (fern.name, plum.name) == ("Moss", "Plum")
+    assert chat.name == "moss-general"
+    assert w.category_of(chat.id) == "Plum"       # the category keeps its name
+
+
+async def test_p_in_a_folded_chat_puts_the_puzzle_in_that_group():
+    w, _plum, fern, chat = _folded_fern()
+    with puzzles_cog(w) as cog:
+        cog.service.create_puzzle = AsyncMock()
+        ctx = await typed_in(w, cog, chat)
+        await cog.puzzle.callback(cog, ctx, arg="New")
+        assert cog.service.create_puzzle.await_args.args[2] is fern
+        assert cog.service.create_puzzle.await_args.args[3] == "New"

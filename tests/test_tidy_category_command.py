@@ -33,7 +33,7 @@ async def test_tidy_category_sorts_by_db_solved_state_for_this_categorys_channel
     guild._state.http.bulk_channel_update = AsyncMock()
     ctx = MagicMock(); ctx.guild = guild; ctx.send = AsyncMock()
     ctx.channel = chans[1]; ctx.channel.category = category
-    cog._tag_group_for_channel = MagicMock(return_value=None)   # hunt-owned category
+    cog._category_group = MagicMock(return_value=None)   # hunt-owned category
 
     with patch("bot.cogs.puzzles.PuzzleJsonDb") as db, \
             patch("bot.cogs.puzzles.HuntJsonDb") as hunts:
@@ -77,7 +77,7 @@ async def test_tidy_category_pins_metaless_groups_chat_channel():
     guild._state.http.bulk_channel_update = AsyncMock()
     ctx = MagicMock(); ctx.guild = guild; ctx.send = AsyncMock()
     ctx.channel = chans[0]; ctx.channel.category = category
-    cog._tag_group_for_channel = MagicMock(
+    cog._category_group = MagicMock(
         return_value=MagicMock(has_target=False, chat_channel_id=3))
     guild.get_channel = MagicMock(side_effect={3: chans[1]}.get)
 
@@ -102,7 +102,7 @@ async def test_tidy_category_adds_a_missing_divider_then_sorts_around_it():
     guild._state.http.bulk_channel_update = AsyncMock()
     ctx = MagicMock(); ctx.guild = guild; ctx.send = AsyncMock()
     ctx.channel = chans[0]; ctx.channel.category = category
-    cog._tag_group_for_channel = MagicMock(
+    cog._category_group = MagicMock(
         return_value=MagicMock(has_target=False, chat_channel_id=3))
     guild.get_channel = MagicMock(side_effect={3: chans[1]}.get)
 
@@ -133,7 +133,7 @@ async def test_tidy_category_without_a_divider_it_may_not_add_still_says_so():
     category = MagicMock(id=600); category.text_channels = chans; category.channels = chans
     ctx = MagicMock(); ctx.guild = MagicMock(id=777); ctx.send = AsyncMock()
     ctx.channel = chans[0]; ctx.channel.category = category
-    cog._tag_group_for_channel = MagicMock(return_value=None)
+    cog._category_group = MagicMock(return_value=None)
 
     with patch("bot.cogs.puzzles.PuzzleJsonDb") as db, \
             patch("bot.cogs.puzzles.HuntJsonDb") as hunts, \
@@ -158,7 +158,7 @@ async def test_tidy_category_says_to_run_again_when_the_new_divider_has_not_arri
     category = MagicMock(id=600); category.text_channels = chans; category.channels = chans
     ctx = MagicMock(); ctx.guild = MagicMock(id=777); ctx.send = AsyncMock()
     ctx.channel = chans[0]; ctx.channel.category = category
-    cog._tag_group_for_channel = MagicMock(return_value=None)
+    cog._category_group = MagicMock(return_value=None)
 
     with patch("bot.cogs.puzzles.PuzzleJsonDb") as db, \
             patch("bot.cogs.puzzles.HuntJsonDb") as hunts, \
@@ -189,7 +189,7 @@ async def _tidy_targeted(chans, *, chat_id, solved):
     guild.get_channel = MagicMock(side_effect={ch.id: ch for ch in chans}.get)
     ctx = MagicMock(); ctx.guild = guild; ctx.send = AsyncMock()
     ctx.channel = chans[0]; ctx.channel.category = category
-    cog._tag_group_for_channel = MagicMock(return_value=MagicMock(
+    cog._category_group = MagicMock(return_value=MagicMock(
         has_target=True, target_puzzle_id=7, chat_channel_id=chat_id))
 
     with patch("bot.cogs.puzzles.PuzzleJsonDb") as db:

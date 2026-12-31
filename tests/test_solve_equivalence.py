@@ -1171,7 +1171,7 @@ class TestApplyMoveHelpers:
         tag_group = MagicMock(id=5)
         source = MagicMock(id=100)
 
-        cog._tag_group_for_channel = MagicMock(return_value=tag_group)
+        cog._category_group = MagicMock(return_value=tag_group)
         with patch("bot.cogs.puzzles.category_layout") as cl:
             cl.is_split.return_value = True
             cl.move_channel_to_solved = AsyncMock(return_value=source)
@@ -1190,7 +1190,7 @@ class TestApplyMoveHelpers:
         tag_group = MagicMock(id=5)
         source = MagicMock(id=200)
 
-        cog._tag_group_for_channel = MagicMock(return_value=tag_group)
+        cog._category_group = MagicMock(return_value=tag_group)
         with patch("bot.cogs.puzzles.category_layout") as cl:
             cl.is_split.return_value = True
             cl.move_channel_to_unsolved = AsyncMock(return_value=source)
@@ -1210,7 +1210,7 @@ class TestApplyMoveHelpers:
         channel.category = MagicMock()
         tag_group = MagicMock(id=5)
 
-        cog._tag_group_for_channel = MagicMock(return_value=tag_group)
+        cog._category_group = MagicMock(return_value=tag_group)
         cog.get_solve_divider_position = MagicMock(return_value=3)
         with patch("bot.cogs.puzzles.category_layout") as cl:
             cl.is_split.return_value = False
@@ -1235,7 +1235,7 @@ class TestApplyMoveHelpers:
         channel = MagicMock(); channel.edit = AsyncMock()
         channel.category = MagicMock()
         tag_group = MagicMock(id=5)
-        cog._tag_group_for_channel = MagicMock(return_value=tag_group)
+        cog._category_group = MagicMock(return_value=tag_group)
 
         with patch("bot.cogs.puzzles.category_layout") as cl:
             cl.is_split.return_value = False
@@ -1265,7 +1265,7 @@ class TestApplyMoveHelpers:
         channel = MagicMock(); channel.edit = AsyncMock()
         channel.category = MagicMock()
         tag_group = MagicMock(id=5)
-        cog._tag_group_for_channel = MagicMock(return_value=tag_group)
+        cog._category_group = MagicMock(return_value=tag_group)
 
         with patch("bot.cogs.puzzles.category_layout") as cl:
             cl.is_split.return_value = False
@@ -1296,7 +1296,7 @@ class TestApplyMoveHelpers:
         hunt = MagicMock(id=7)
         source = MagicMock()
 
-        cog._tag_group_for_channel = MagicMock(return_value=None)
+        cog._category_group = MagicMock(return_value=None)
         with patch("bot.cogs.puzzles.HuntJsonDb") as hdb, \
              patch("bot.cogs.puzzles.HuntCategoryDb") as hcdb, \
              patch("bot.cogs.puzzles.category_layout") as cl:
@@ -1322,7 +1322,7 @@ class TestApplyMoveHelpers:
         hunt = MagicMock(id=7)
         source = MagicMock()
 
-        cog._tag_group_for_channel = MagicMock(return_value=None)
+        cog._category_group = MagicMock(return_value=None)
         with patch("bot.cogs.puzzles.HuntJsonDb") as hdb, \
              patch("bot.cogs.puzzles.HuntCategoryDb") as hcdb, \
              patch("bot.cogs.puzzles.category_layout") as cl:
