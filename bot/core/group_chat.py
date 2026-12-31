@@ -5,12 +5,13 @@ of which channel is the chat. The name rules in find_existing are for adopting
 the chats of groups made before the id was stored, and nothing else.
 """
 import logging
+import re
 
 import discord
 
 from bot.core import category_layout
 from bot.core.discord_channels import (
-    SOLVE_DIVIDER, clean_channel_name, free_suffixed_name, text_channel_named,
+    DELETE_REASON, SOLVE_DIVIDER, clean_channel_name, free_suffixed_name, text_channel_named,
 )
 from bot.store import HuntJsonDb, PuzzleJsonDb, TagGroupJsonDb
 
@@ -33,6 +34,21 @@ def channel(guild, group) -> "discord.TextChannel | None":
     return guild.get_channel(channel_id) if channel_id else None
 
 
+def name_for(chat, group_name: str) -> str:
+    """The name *chat* should have, in the category it sits in, as the chat of
+    a group called *group_name*: its current name if that is already right,
+    which a numbered one is while another channel holds the plain name."""
+    want = chat_name(group_name)
+    category = getattr(chat, "category", None)
+    if text_channel_named(category, want, exclude_id=chat.id) is None:
+        return want
+    number = re.search(r"-\d+$", chat.name)
+    # As free_suffixed_name builds it: the base is trimmed to fit the number.
+    if number and chat.name == want[:100 - len(number[0])] + number[0]:
+        return chat.name
+    return free_suffixed_name(category, want)
+
+
 async def make(guild, group, category, *, position: "int | None" = None):
     """Create *group*'s chat in *category* and record it. Always a new channel:
     one already called the same may be a puzzle's. No overwrites are given, so
@@ -42,7 +58,15 @@ async def make(guild, group, category, *, position: "int | None" = None):
         name = free_suffixed_name(category, name)
     options = {} if position is None else {"position": position}
     made = await guild.create_text_channel(name, category=category, **options)
-    TagGroupJsonDb.set_chat_channel(group.id, made.id)
+    try:
+        TagGroupJsonDb.set_chat_channel(group.id, made.id)
+    except Exception:
+        # Unrecorded, nothing would ever find it again.
+        try:
+            await made.delete(reason=DELETE_REASON)
+        except Exception:
+            logger.exception("could not delete the unrecorded chat channel %s", made.id)
+        raise
     group.chat_channel_id = made.id
     return made
 
@@ -115,7 +139,7 @@ async def has_posts(channel, bot_user_id: int) -> bool:
         async for message in channel.history(limit=None):
             if message.author.id != bot_user_id:
                 return True
-    except discord.HTTPException:
+    except Exception:   # not just HTTP: a dropped connection, RateLimited
         logger.warning("could not read the history of channel %s", channel.id, exc_info=True)
         return True
     return False

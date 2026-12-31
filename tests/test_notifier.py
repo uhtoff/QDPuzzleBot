@@ -173,7 +173,7 @@ async def test_refresh_group_info_updates_group_pin():
     bot.get_cog.return_value = cog
     guild = MagicMock()
     channel = MagicMock()
-    guild.get_channel.return_value = channel
+    guild.get_channel.side_effect = {300: channel}.get   # the stored id only
     n = DiscordNotifier(bot)
     tag_group = make_round(id=5, category_id=222)
     tag_group.chat_channel_id = 300

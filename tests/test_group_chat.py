@@ -135,6 +135,23 @@ async def test_make_never_reuses_a_channel_of_the_same_name():
     assert made.id == 900
 
 
+@pytest.mark.parametrize("delete_fails", [False, True])
+async def test_make_leaves_no_channel_when_it_cannot_be_recorded(delete_fails):
+    cat = _category()
+    made = MagicMock(id=900)
+    made.delete = AsyncMock(side_effect=OSError("gone") if delete_fails else None)
+    guild = MagicMock()
+    guild.create_text_channel = AsyncMock(return_value=made)
+    group = _group()
+    with patch("bot.core.group_chat.TagGroupJsonDb") as tdb:
+        tdb.set_chat_channel.side_effect = RuntimeError("db down")
+        # The database error, even when the delete fails too.
+        with pytest.raises(RuntimeError, match="db down"):
+            await group_chat.make(guild, group, cat)
+    made.delete.assert_awaited_once()
+    assert group.chat_channel_id == 0
+
+
 # ------------------------------------------------------------ find_existing
 
 def test_find_existing_by_name_in_the_groups_category(db):
@@ -251,6 +268,36 @@ def test_rename_plan_takes_the_next_free_name_on_a_clash():
     assert (chat, "pear-general-1") in plan
 
 
+@pytest.mark.parametrize("current", ["pear-general-1", "pear-general-3"])
+def test_rename_plan_leaves_a_chat_that_already_has_its_numbered_name(current):
+    cat = _category()
+    chat = _chan(300, current, cat)
+    _chan(400, "pear-general", cat)
+    dao = MagicMock()
+    dao.get_for_group.return_value = []
+    plan = category_layout.group_rename_plan(
+        _guild(cat), _group("Pear", target=7, stored=300), "Pear!", dao)
+    assert [obj for obj, _ in plan if obj is chat] == []
+
+
+def test_rename_plan_drops_the_number_once_the_plain_name_is_free():
+    cat = _category()
+    chat = _chan(300, "pear-general-1", cat)
+    dao = MagicMock()
+    dao.get_for_group.return_value = []
+    plan = category_layout.group_rename_plan(
+        _guild(cat), _group("Pear", target=7, stored=300), "Pear!", dao)
+    assert (chat, "pear-general") in plan
+
+
+def test_name_for_keeps_a_numbered_name_trimmed_to_discords_limit():
+    cat = _category()
+    want = group_chat.chat_name("a" * 100)
+    chat = _chan(300, want[:98] + "-1", cat)
+    _chan(400, want, cat)
+    assert group_chat.name_for(chat, "a" * 100) == chat.name
+
+
 # ------------------------------------------------------------ adopt
 
 def test_adopt_stores_what_it_finds_and_reports_plain_groups_without(db):
@@ -335,3 +382,15 @@ async def test_has_posts_a_relay_webhook_counts():
 async def test_has_posts_unreadable_history_counts_as_posted():
     error = discord.Forbidden(MagicMock(status=403, reason="no"), "no access")
     assert await group_chat.has_posts(_history(BOT, error=error), BOT) is True
+
+
+@pytest.mark.parametrize("error", [
+    OSError("connection dropped"), asyncio.TimeoutError(),
+    discord.RateLimited(30.0)], ids=["os", "timeout", "rate-limited"])
+async def test_has_posts_any_failure_to_read_counts_as_posted(error):
+    assert await group_chat.has_posts(_history(BOT, error=error), BOT) is True
+
+
+async def test_has_posts_lets_cancellation_through():
+    with pytest.raises(asyncio.CancelledError):
+        await group_chat.has_posts(_history(BOT, error=asyncio.CancelledError()), BOT)

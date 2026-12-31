@@ -20,7 +20,7 @@ import logging
 
 import discord
 
-from bot.core.discord_channels import DELETE_REASON, MAX_CATEGORIES, MAX_CHANNELS_PER_CATEGORY, SOLVE_DIVIDER, bottom_position, clean_category_name, get_or_create_channel, solve_divider_position, free_suffixed_name, text_channel_named
+from bot.core.discord_channels import DELETE_REASON, MAX_CATEGORIES, MAX_CHANNELS_PER_CATEGORY, SOLVE_DIVIDER, bottom_position, clean_category_name, get_or_create_channel, solve_divider_position
 from bot.store.tag_group_category_data import ROLE_SOLVED, ROLE_UNSOLVED
 
 logger = logging.getLogger(__name__)
@@ -828,10 +828,9 @@ def group_rename_plan(guild, tag_group, new_name, dao):
 
     ch = group_chat.channel(guild, tag_group)
     if ch is not None:
-        want = group_chat.chat_name(new_name)
-        category = getattr(ch, "category", None)
-        if text_channel_named(category, want, exclude_id=ch.id) is not None:
-            want = free_suffixed_name(category, want)
-        plan.append((ch, want))
+        want = group_chat.name_for(ch, new_name)
+        # Left out when already right: an edit would spend a rename token.
+        if want != ch.name:
+            plan.append((ch, want))
 
     return plan
