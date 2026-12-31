@@ -363,6 +363,23 @@ async def test_messages_arriving_while_a_new_chat_is_looked_up_are_all_mirrored(
     assert (puzzle.call_count, hunt.call_count, group.call_count) == (1, 1, 1)
 
 
+async def test_a_failed_lookup_loses_only_the_message_that_made_it():
+    """Messages waiting on a shared lookup that fails look for themselves, and a
+    failure is not remembered as "nobody's channel"."""
+    cog = _make_cog()
+    with _lookups(cog, chats={500}) as (puzzle, _, _):
+        puzzle.side_effect = [RuntimeError("db"), RuntimeError("db"), False, False]
+        with pytest.raises(RuntimeError):
+            await cog.on_message(_msg(mid=1, cid=500, author_id=1, is_bot=False, content="x"))
+        assert 500 not in cog._non_puzzle_channels
+        results = await asyncio.gather(*(
+            cog.on_message(_msg(mid=i, cid=500, author_id=1, is_bot=False, content="x"))
+            for i in (2, 3, 4)), return_exceptions=True)
+    assert [type(r) for r in results] == [RuntimeError, type(None), type(None)]
+    assert sorted(_queued(cog)) == [3, 4]
+    assert 500 not in cog._non_puzzle_channels
+
+
 async def test_an_unrelated_channel_costs_one_group_lookup_per_refresh():
     cog = _make_cog()
     with _lookups(cog) as (_, _, group):

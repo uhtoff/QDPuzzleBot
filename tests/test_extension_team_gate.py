@@ -202,8 +202,8 @@ async def _only_a_groups_chat(sql, params=()):
 @pytest.mark.parametrize("who,allowed", [(OUTSIDER, False), (STRANGER, False), (MEMBER, True)],
                          ids=["outsider", "stranger", "member"])
 async def test_a_groups_general_chat_follows_the_team_role(ask, who, allowed):
-    """Read, reply, attachment, live events and unread, with the real channel-to-hunt
-    lookup, so it is the chat's own path that is gated."""
+    """Read, reply, attachment and unread, with the real channel-to-hunt lookup, so it
+    is the chat's own path that is gated. Live events have their own gate (below)."""
     from bot.web import api, data
     real_lookup = data.get_hunt_by_channel_id
     chat = dict(get_hunt_by_channel_id=real_lookup, fetch_one=_only_a_groups_chat)
@@ -219,12 +219,16 @@ async def test_a_groups_general_chat_follows_the_team_role(ask, who, allowed):
     assert status == (418 if allowed else 404)
     assert gate.await_count == int(allowed)
 
-    status, _text, _ = await ask(who, "api", "GET", "/api/attachments/4",
-                                 get_attachment_with_channel=AsyncMock(return_value={
-                                     "channel_id": 902, "download_status": 0,
-                                     "local_path": "x", "content_type": "image/png",
-                                     "filename": "a.png"}), **chat)
-    assert status == 404        # not downloaded: nothing to serve to anyone
+    attachment = AsyncMock(return_value={
+        "channel_id": 902, "download_status": 1, "local_path": "x/SECRET.png",
+        "content_type": "image/png", "filename": "SECRET.png"})
+    with patch("bot.core.message_media.media_root",
+               MagicMock(side_effect=RuntimeError("past the gate"))):
+        status, text, _ = await ask(who, "api", "GET", "/api/attachments/4",
+                                    get_attachment_with_channel=attachment, **chat)
+    # A member gets past the gate, to the file itself.
+    assert status == (500 if allowed else 403)
+    assert allowed or "SECRET" not in text
 
     status, text, d = await ask(who, "api", "POST", "/api/hunts/SECRETUID/unread",
                                 {"baseline": "0", "read": {}}, **chat)
@@ -236,6 +240,23 @@ async def test_a_groups_general_chat_follows_the_team_role(ask, who, allowed):
             patch("bot.web.data.get_guilds_map",
                   AsyncMock(return_value={5: {"guild_snowflake": GUILD}})):
         assert await api._channel_messages_visible(902, membership, roles) is allowed
+
+
+@pytest.mark.parametrize("can_view", [True, False], ids=["can-view", "cannot-view"])
+async def test_a_groups_chats_live_events_follow_the_channel_permission(can_view):
+    # The websocket's gate for a message, an edit or a delete: Discord's own view of the chat.
+    from bot.web import api
+    member = MagicMock()
+    chat = MagicMock()
+    chat.permissions_for.return_value = SimpleNamespace(view_channel=can_view)
+    guild = MagicMock()
+    guild.get_channel.side_effect = lambda cid: chat if cid == 902 else None
+    app = make_web_app("api", cog=MagicMock(), get_guild=guild)
+    with patch("bot.web.api.get_or_fetch_member", AsyncMock(return_value=member)):
+        async with app.app_context():
+            event = {"type": "message", "channel_id": "902", "guild_id": GUILD}
+            assert await api._activity_event_visible(event, 1, GUILD) is can_view
+    chat.permissions_for.assert_called_once_with(member)
 
 
 async def test_a_groups_chat_in_an_archived_hunt_is_read_only(ask):

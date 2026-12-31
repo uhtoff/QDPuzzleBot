@@ -183,7 +183,8 @@ class MessageBridge(commands.Cog):
         each kind per refresh, and the sets are checked first, so what the
         refresh or a newly recorded chat adds wins over a stale negative.
         Messages arriving during a lookup wait for it rather than take its
-        unfinished answer."""
+        unfinished answer; if it fails, each looks once for itself, so a
+        database error costs only the message that hit it."""
         if self._is_listed(channel_id):
             return True
         if channel_id in self._non_puzzle_channels:
@@ -193,7 +194,12 @@ class MessageBridge(commands.Cog):
             lookup = asyncio.create_task(self._look_up_channel(channel_id))
             self._lookups[channel_id] = lookup
             lookup.add_done_callback(lambda _: self._lookups.pop(channel_id, None))
-        await asyncio.shield(lookup)
+            await asyncio.shield(lookup)
+        else:
+            try:
+                await asyncio.shield(lookup)
+            except Exception:   # reported by the message that started it
+                await self._look_up_channel(channel_id)
         return self._is_listed(channel_id)
 
     async def _look_up_channel(self, channel_id: int) -> None:
