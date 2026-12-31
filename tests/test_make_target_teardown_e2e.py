@@ -9,11 +9,12 @@ guild in hand, no kept general chat, and the target named like the group. A
 the old "a channel named like the group exists" test could not tell a member
 adopted by make_group_target from the bot-made meta, and deleted the former.
 """
+from contextlib import nullcontext
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from bot.core.discord_channels import clean_channel_name
+from bot.core.discord_channels import SOLVE_DIVIDER, clean_channel_name
 from tests.conftest import make_hunt, make_puzzle, make_round
 from tests.test_make_group_target import _service
 
@@ -76,7 +77,7 @@ def _fake_puzzle_db(mpdb, puzzles):
     return deleted
 
 
-async def _drive(group, puzzles, guild, steps):
+async def _drive(group, puzzles, guild, steps, *, real_tidy=False):
     svc = _service()
     gsheet = MagicMock()
     gsheet.delete_puzzle_spreadsheet = AsyncMock()
@@ -90,11 +91,13 @@ async def _drive(group, puzzles, guild, steps):
     hunt = make_hunt()
     mpdb = MagicMock()
     deleted = _fake_puzzle_db(mpdb, puzzles)
+    tidy = (nullcontext() if real_tidy else
+            patch("bot.core.category_layout.tidy_category", AsyncMock(return_value=0)))
     with patch("bot.core.puzzle_service.PuzzleJsonDb", mpdb), \
          patch("bot.store.PuzzleJsonDb", mpdb), \
          patch("bot.core.puzzle_service.TagGroupJsonDb") as mrdb, \
          patch("bot.core.puzzle_service.HuntJsonDb") as mhdb, \
-         patch("bot.core.category_layout.tidy_category", AsyncMock(return_value=0)):
+         tidy:
         mrdb.commit.side_effect = lambda r: None
         mrdb.get_by_attr.side_effect = tag_group_by_attr
         mhdb.get_by_attr.return_value = hunt
@@ -323,3 +326,28 @@ async def test_an_in_place_promote_is_never_bot_made_whatever_its_name(meta_name
     group, meta, member = _promoted_in_place("Foo")
     meta.name = meta_name
     assert await _deletes_target(group, meta, member) is False
+
+
+# --- the tidy after make_group_target keeps the chat first (user, 2026-12-31) ---
+
+@pytest.mark.asyncio
+async def test_make_group_target_leaves_the_chat_above_the_new_target():
+    """A group with a general chat: after the swap the category reads chat, new
+    target, the rest, divider. The real tidy_category does the ordering."""
+    group, meta, member = _r_round("Old Meta")
+    group.chat_channel_id = 321
+    channels = [_chan(321, "alpha-general"), _chan(555, "old-meta"),
+                _chan(444, "late-meta"), _chan(99, SOLVE_DIVIDER)]
+    for position, channel in enumerate(channels):
+        channel.position, channel.category_id = position, CATEGORY_ID
+    guild = _guild(*channels)
+    guild._state.http.bulk_channel_update = AsyncMock()
+
+    async def swap(svc, guild, hunt):
+        await svc.make_group_target(guild, hunt, group, member, old_target="keep")
+
+    await _drive(group, {7: meta, 5: member}, guild, [swap], real_tidy=True)
+
+    guild._state.http.bulk_channel_update.assert_awaited_once()
+    args, _ = guild._state.http.bulk_channel_update.await_args
+    assert [entry["id"] for entry in args[1]] == [321, 444, 555, 99]

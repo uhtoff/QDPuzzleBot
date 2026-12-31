@@ -2243,11 +2243,9 @@ class Puzzles(commands.Cog):
         if tag_group is not None and tag_group.has_target:
             target = PuzzleJsonDb.get_by_attr(id=tag_group.target_puzzle_id)
             pinned = target.channel_id if target is not None else None
-            chat = group_chat.channel(guild, tag_group)
-            chat_first = chat.id if chat is not None else None
+            chat_first = group_chat.channel_id(guild, tag_group)
         elif tag_group is not None:
-            chat = group_chat.channel(guild, tag_group)
-            pinned = chat.id if chat is not None else None
+            pinned = group_chat.channel_id(guild, tag_group)
         else:
             hunt = HuntJsonDb.get_by_attr(category_id=category.id)
             pinned = hunt.channel_id if hunt is not None else None

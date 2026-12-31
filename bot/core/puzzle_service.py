@@ -3477,8 +3477,8 @@ class PuzzleService:
                 guild, hunt, tag_group, puzzle, old if old_target == "remove" else None)
         category_order.schedule(guild, hunt)
 
-        # 10. Tidy the primary category so the new target is pinned on top and
-        # the old one drops among the puzzles. Best-effort; a split round's
+        # 10. Tidy the primary category so the new target is pinned on top (under
+        # the group's chat) and the old one drops among the puzzles. Best-effort; a split round's
         # categories have no divider and are left alone by tidy_category.
         if guild is not None:
             try:
@@ -3489,7 +3489,7 @@ class PuzzleService:
                     await category_layout.tidy_category(
                         guild, category, set(solved_by_channel),
                         {cid for cid, solved in solved_by_channel.items() if solved},
-                        puzzle.channel_id)
+                        puzzle.channel_id, group_chat.channel_id(guild, tag_group))
             except Exception:  # noqa: BLE001
                 logger.warning("make_group_target: could not tidy group %s's category",
                                tag_group.id, exc_info=True)

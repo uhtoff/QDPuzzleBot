@@ -34,6 +34,12 @@ def channel(guild, group) -> "discord.TextChannel | None":
     return guild.get_channel(channel_id) if channel_id else None
 
 
+def channel_id(guild, group) -> "int | None":
+    """The id of *group*'s chat, or None when it has none."""
+    chat = channel(guild, group)
+    return chat.id if chat is not None else None
+
+
 def name_for(chat, group_name: str) -> str:
     """The name *chat* should have, in the category it sits in, as the chat of
     a group called *group_name*: its current name if that is already right,

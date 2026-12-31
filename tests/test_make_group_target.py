@@ -118,6 +118,7 @@ async def _run(svc, group, puzzle, old=None, *, other_targets=None, raises=None,
         mhdb.get_by_attr.return_value = hunt
         mcl.primary_category.return_value = category if primary else None
         mgc.channel.return_value = chat
+        mgc.channel_id.return_value = chat.id
         mcl.tidy_category = AsyncMock(return_value=1)
         result = None
         if raises is None:
@@ -442,7 +443,7 @@ class TestSwap:
         r = await _run(svc, group, new, old, solved_by_channel=solved)
         r["mcl"].primary_category.assert_called_with(r["guild"], group)
         r["mcl"].tidy_category.assert_awaited_once_with(
-            r["guild"], r["category"], {444, 555}, {555}, 444)
+            r["guild"], r["category"], {444, 555}, {555}, 444, 321)
 
     @pytest.mark.asyncio
     async def test_tidy_failure_is_best_effort(self):
