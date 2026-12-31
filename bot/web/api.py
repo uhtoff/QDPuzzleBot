@@ -26,8 +26,8 @@ from .auth import (
 from bot.core import sheet_presence
 from bot.core import channel_relay, drive_sharing, page_match, role_gate, role_panel, usage
 from bot.store import HuntJsonDb, MultiTeamDb
-from bot.core.sheet_location import (drive_folder_link, file_kind, lookup_sheet_mode,
-                                      puzzle_location, spreadsheet_link)
+from bot.core.sheet_location import (SheetLocation, drive_folder_link, file_kind,
+                                      lookup_sheet_mode, puzzle_location, spreadsheet_link)
 from bot.utils import config
 from bot.utils.urls import sep_or_default, url_is_guess
 from bot.core.role_gate import organiser_gate_active
@@ -418,6 +418,9 @@ async def hunt_detail(uid):
             "solved_sheet_base_url": _sheet_base(hunt["solved_sheet_id"]),
             "sheet_url": spreadsheet_link(hunt["google_sheet_id"]),
             "solved_sheet_url": spreadsheet_link(hunt["solved_sheet_id"]),
+            # The Meta Matching tab in the hunt's spreadsheet; None until the bot makes it.
+            "matching_sheet_url": SheetLocation(
+                hunt["google_sheet_id"], hunt.get("matching_sheet_page_id")).url,
             "sheet_mode": hunt.get("sheet_mode") or "tabs",
             "drive_folder_url": drive_folder_link(hunt.get("drive_folder_id")),
             # The general channel, so the dashboard can name Discord links into it.

@@ -97,3 +97,14 @@ async def test_hunt_detail_sends_the_general_channel_id_as_a_string():
     assert body["hunt"]["channel_id"] == "1227020288445779978"
     _, body = await _detail({**_row(0), "channel_id": None})
     assert body["hunt"]["channel_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_hunt_detail_links_the_meta_matching_tab_once_it_exists():
+    # Tab 0 is a real tab id, so it must not read as "no tab".
+    for page, url in ((55, "https://docs.google.com/spreadsheets/d/LIVE/edit#gid=55"),
+                      (0, "https://docs.google.com/spreadsheets/d/LIVE/edit#gid=0"),
+                      (None, None)):
+        row = {**_row(0), "google_sheet_id": "LIVE", "matching_sheet_page_id": page}
+        _, body = await _detail(row)
+        assert body["hunt"]["matching_sheet_url"] == url

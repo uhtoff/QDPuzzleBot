@@ -287,6 +287,8 @@ export interface HuntDetail {
     guild_snowflake: string | null;
     sheet_url: string | null;
     solved_sheet_url: string | null;
+    /** The Meta Matching tab in the hunt's spreadsheet; null until the bot makes it. */
+    matching_sheet_url: string | null;
     sheet_mode: "tabs" | "files" | "groups";
     /** The hunt's Drive folder (files mode); null for a tab hunt. */
     drive_folder_url: string | null;

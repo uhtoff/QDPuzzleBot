@@ -32,6 +32,7 @@ function panel(props: Partial<Parameters<typeof HuntInfoPanel>[0]> = {}) {
     <HuntInfoPanel
       uid="HUNT01" url="https://hunt.example" start_timestamp={START} end_timestamp={END}
       sheet_url={null} solved_sheet_url={null} drive_folder_url={null}
+      matching_sheet_url={null} sheet_mode="groups"
       hunt_sheets={SHEETS} editable canManage={false} username="" password="" {...props}
     />,
   );
@@ -71,6 +72,26 @@ describe("HuntInfoPanel", () => {
     expect(panel({ hunt_sheets: [], editable: false })).not.toContain("Hunt working sheets");
     // Nothing yet, but one can be added.
     expect(panel({ hunt_sheets: [], editable: true })).toContain("Hunt working sheets (0)");
+  });
+
+  it("names the hunt's spreadsheet for what it holds in each sheet mode", () => {
+    const sheet_url = "https://docs.google.com/spreadsheets/d/abc";
+    for (const sheet_mode of ["groups", "files"] as const) {
+      const out = panel({ sheet_url, sheet_mode });
+      expect(out).toContain("Reference sheet");
+      expect(out).not.toContain("Google Sheet");
+    }
+    const tabs = panel({ sheet_url, sheet_mode: "tabs" });
+    expect(tabs).toContain("Google Sheet");
+    expect(tabs).not.toContain("Reference sheet");
+  });
+
+  it("links the Meta Matching tab only once there is one", () => {
+    expect(panel()).not.toContain("Meta Matching");
+    const url = "https://docs.google.com/spreadsheets/d/abc/edit#gid=55";
+    const out = panel({ matching_sheet_url: url });
+    expect(out).toContain("Meta Matching");
+    expect(out).toContain(`href="${url}"`);
   });
 
   it("offers the shared login to copy, and keeps the password out of the page until it is shown", () => {
