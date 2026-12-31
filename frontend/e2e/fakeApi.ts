@@ -603,7 +603,7 @@ export class FakeApi {
     }
     if ((m = p.match(/^\/api\/tag_groups\/(\d+)\/change-type$/)) && method === "POST") {
       // change_group_type. To a plain Group the target is kept in the group, or deleted; from
-      // one, the kept puzzle is the target again unless a new one is asked for (not faked
+      // one, the kept puzzle becomes the target unless a new one is asked for (not faked
       // further than the type: no puzzle is made).
       if (!this.detail.hunt.can_manage) return json({ error: "forbidden" }, 403);
       const g = this.group(+m[1]);

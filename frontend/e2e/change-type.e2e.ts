@@ -177,7 +177,7 @@ test.describe("change a plain group back", () => {
     await expect(dialog.getByRole("radio", { name: KEPT })).toBeChecked();
     api.failNext("change_type", 409, { error: "choice_changed" });
     await dialog.getByRole("button", { name: "Change type", exact: true }).click();
-    await expect(toasts(page).filter({ hasText: "The Midway has changed since this was asked, so nothing was changed. Try again." })).toBeVisible();
+    await expect(toasts(page).filter({ hasText: "The group The Midway has changed since this was asked, so nothing was changed. Try again." })).toBeVisible();
     await expect(toasts(page).filter({ hasText: "is now a" })).toHaveCount(0);
   });
 });

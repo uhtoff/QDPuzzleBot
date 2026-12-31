@@ -4327,7 +4327,7 @@ class Puzzles(commands.Cog):
     @staticmethod
     def _choice_changed_text(tag_group):
         """The answer to a choice of target that no longer applies, whatever changed."""
-        return (f":x: {tag_group.name} has changed since you were asked, so nothing was "
+        return (f":x: The group {tag_group.name} has changed since you were asked, so nothing was "
                 "changed. Run the command again.")
 
     async def _ask_kept_target(self, ctx, tag_group, kept, new_type):

@@ -25,7 +25,7 @@ const kindOf = (type: string): string => targetKind(type) ?? "target puzzle";
 
 /** A choice of target that no longer applies, whatever changed. */
 export function choiceChangedMessage(groupName: string): string {
-  return `${groupName} has changed since this was asked, so nothing was changed. Try again.`;
+  return `The group ${groupName} has changed since this was asked, so nothing was changed. Try again.`;
 }
 
 export function keptMessage(name: string, type: string): string {

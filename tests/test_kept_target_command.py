@@ -11,7 +11,7 @@ from tests.conftest import make_ctx, make_hunt, make_puzzle, make_round
 pytestmark = pytest.mark.asyncio
 
 PID, GID, NEW_PID = 9601, 9602, 9603
-CHANGED = (":x: Plum has changed since you were asked, so nothing was changed. "
+CHANGED = (":x: The group Plum has changed since you were asked, so nothing was changed. "
            "Run the command again.")
 
 
