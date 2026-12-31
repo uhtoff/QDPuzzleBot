@@ -1330,7 +1330,24 @@ class GoogleSheets(commands.Cog):
         new_file = await execute_with_retry(get_drive().files().copy(fileId=config.master_spreadsheet, body=body), on_retry=self._notify_retry)
         new_file_id = new_file['id']
         await execute_with_retry(get_drive().permissions().create(fileId=new_file_id, body=permission), on_retry=self._notify_retry)
+        await self._allow_external_urls(new_file_id)
         return new_file_id
+
+    async def _allow_external_urls(self, spreadsheet_id: str) -> None:
+        """Let IMAGE() and IMPORT* work in a hunt's own spreadsheet without someone
+        pressing "Allow access": a Drive copy drops the master's setting. Best
+        effort, since solvers can still press it and the hunt is otherwise made."""
+        try:
+            await self.batch_update({"requests": [self._external_urls_request()]},
+                                    spreadsheet_id=spreadsheet_id)
+        except Exception:
+            logger.exception("could not allow external URL access on %s", spreadsheet_id)
+
+    @staticmethod
+    def _external_urls_request() -> dict:
+        return {"updateSpreadsheetProperties": {
+            "properties": {"importFunctionsExternalUrlAccessAllowed": True},
+            "fields": "importFunctionsExternalUrlAccessAllowed"}}
 
     async def create_solved_sheet(self, hunt_name):
         permission = {
@@ -1577,8 +1594,8 @@ class GoogleSheets(commands.Cog):
         """A files-mode hunt's reference spreadsheet: a template copy named
         "<hunt> Reference" inside `folder_id`, trimmed to REFERENCE: every tab
         the bot makes is built in code, so nothing else is needed (the copy is
-        for REFERENCE and the template's named functions). One batchUpdate,
-        skipped when the template has nothing to drop."""
+        for REFERENCE and the template's named functions). The trim is one
+        batchUpdate, skipped when the template has nothing to drop."""
         new_id = await self.copy_template(f"{hunt_name} Reference", folder_id)
         doomed = [t["sheetId"] for t in await self.template_tabs()
                   if t["title"] != "REFERENCE"]
@@ -1586,6 +1603,7 @@ class GoogleSheets(commands.Cog):
             await self.batch_update(
                 {"requests": [{"deleteSheet": {"sheetId": sid}} for sid in doomed]},
                 spreadsheet_id=new_id)
+        await self._allow_external_urls(new_id)
         return new_id
 
     async def create_puzzle_spreadsheet(self, puzzle_data: PuzzleData, index=None,
@@ -1693,9 +1711,7 @@ class GoogleSheets(commands.Cog):
         tab, already added, keeps the file non-empty; extras are built in
         code), and allow IMAGE()/IMPORT* external URL access."""
         trim: list = [{"deleteSheet": {"sheetId": t["sheetId"]}} for t in tabs]
-        trim.append({"updateSpreadsheetProperties": {
-            "properties": {"importFunctionsExternalUrlAccessAllowed": True},
-            "fields": "importFunctionsExternalUrlAccessAllowed"}})
+        trim.append(self._external_urls_request())
         return trim
 
     async def mini_insert_index(self, minimeta, minis) -> int:
