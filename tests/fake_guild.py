@@ -4,6 +4,11 @@ For tests that drive the REAL bot.core.category_layout and bot.core.group_chat
 through a service call: channels sit in categories, move, fail to move and are
 deleted, and a deleted category leaves its channels behind with no category (as
 Discord does). Every request yields to the loop once, as a real one would.
+
+`FakeGuild.lag` delays what the bot's cache shows: a request that moves a
+channel returns at once, and `channel.category_id` and `category.channels` go
+on showing the old place until the gateway event arrives, `lag` seconds later.
+`FakeChannel.really_in` is where the channel is on the server.
 """
 import asyncio
 from contextlib import ExitStack, contextmanager
@@ -34,7 +39,8 @@ class FakeMessage:
 class FakeChannel:
     def __init__(self, guild, id, name, category, position):
         self.guild, self.id, self.name = guild, id, name
-        self.category_id = category.id if category is not None else None
+        self.category_id = category.id if category is not None else None     # the cache
+        self.really_in = self.category_id
         self.position = position
         self.type = discord.ChannelType.text
         self.mention = f"<#{id}>"
@@ -45,6 +51,14 @@ class FakeChannel:
     @property
     def category(self):
         return next((c for c in self.guild.categories if c.id == self.category_id), None)
+
+    def put_in(self, category_id):
+        """Move it on the server; the cache follows after the guild's lag."""
+        self.really_in = category_id
+
+        def show():
+            self.category_id = category_id
+        self.guild.event(show)
 
     def history(self, limit=None):
         async def read():
@@ -62,9 +76,11 @@ class FakeChannel:
             if self.id in self.guild.stuck:
                 raise Refused(f"move of {self.name}")
             self.guild.moves.append((self.id, changes["category"].id))
-            self.category_id = changes["category"].id
+            self.put_in(changes["category"].id)
         if "position" in changes:
-            siblings = [c for c in self.category.text_channels if c is not self]
+            siblings = sorted((c for c in self.guild.channels
+                               if c is not self and c.really_in == self.really_in),
+                              key=lambda c: (c.position, c.id))
             at = next((i for i, c in enumerate(siblings)
                        if c.position >= changes["position"]), len(siblings))
             siblings.insert(at, self)
@@ -100,8 +116,9 @@ class FakeCategory:
 
     async def delete(self, *, reason=None):
         await self.guild.request()
-        for ch in self.channels:
-            ch.category_id = None
+        for ch in self.guild.channels:
+            if ch.really_in == self.id:
+                ch.put_in(None)
         self.guild.categories.remove(self)
 
 
@@ -113,12 +130,27 @@ class FakeGuild:
         self.stuck = set()           # channel ids whose moves fail
         self.undeletable = set()     # channel ids whose delete fails
         self.moves = []              # (channel id, category id), in order
+        self.lag = 0                 # seconds the cache is behind a move
+        self.unlistable = False      # fetch_channels fails
+        self._events = 0             # moves the cache does not show yet
         self._next = 5000
         self._state = MagicMock()
         self._state.http.bulk_channel_update = self._bulk_channel_update
 
     async def request(self):
         await asyncio.sleep(0)
+
+    def event(self, show):
+        """Run *show*, which updates the cache, once the event has come in."""
+        if not self.lag:
+            show()
+            return
+        self._events += 1
+
+        def arrive():
+            self._events -= 1
+            show()
+        asyncio.get_running_loop().call_later(self.lag, arrive)
 
     def _id(self):
         self._next += 1
@@ -151,6 +183,13 @@ class FakeGuild:
         await self.request()
         raise discord.NotFound(MagicMock(status=404, reason="gone"), "gone")
 
+    async def fetch_channels(self):
+        """The server's own list, never behind."""
+        await self.request()
+        if self.unlistable:
+            raise Refused("list channels")
+        return [MagicMock(id=c.id, category_id=c.really_in) for c in self.channels]
+
     async def _bulk_channel_update(self, guild_id, payload, *, reason=None):
         await self.request()
         arriving = [e for e in payload if "parent_id" in e]
@@ -163,7 +202,7 @@ class FakeGuild:
             ch.position = e["position"]
             if "parent_id" in e:
                 self.moves.append((ch.id, e["parent_id"]))
-                ch.category_id = e["parent_id"]
+                ch.put_in(e["parent_id"])
 
 
 class RowDao:
@@ -217,6 +256,8 @@ class GroupDao(MagicMock):
         self.delete.side_effect = delete
         self.set_chat_channel.side_effect = set_chat
         self.get_by_chat_channel.side_effect = lambda cid: find(chat_channel_id=cid)
+        self.get_chat_owners.side_effect = lambda ids: {
+            g.chat_channel_id: g.id for g in groups if g.chat_channel_id in set(ids)}
         self.get_minimeta_group.return_value = None
         self.groups_of_file.return_value = []
         return self
@@ -295,8 +336,9 @@ class World:
         return puzzle
 
     def category_of(self, channel_id):
+        """The name of the category it is really in, or None."""
         channel = self.guild.get_channel(channel_id)
-        return channel.category.name if channel.category is not None else None
+        return next((c.name for c in self.guild.categories if c.id == channel.really_in), None)
 
     def names_in(self, name):
         """The channel names of the category called *name*, in order."""
@@ -317,9 +359,10 @@ class World:
         return solved
 
     async def settle(self):
-        """Let every background consolidation finish."""
-        while category_layout._pending_consolidations:
+        """Let every background consolidation finish, and the cache catch up."""
+        while category_layout._pending_consolidations or self.guild._events:
             await asyncio.gather(*category_layout._pending_consolidations)
+            await asyncio.sleep(self.guild.lag)
 
     @contextmanager
     def patched(self):

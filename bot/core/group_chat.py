@@ -164,18 +164,24 @@ async def has_posts(channel, bot_user_id: int, *, ignore_message_id=None) -> boo
     return False
 
 
-async def delete_if_unused(chat, group, bot_user_id: int) -> bool:
-    """Delete *chat* and clear it from *group*, unless people have posted in it
-    (read here, just before the delete). True when it has gone. False when it is
-    still there, used or refusing to be deleted: it is still the group's chat."""
-    if await has_posts(chat, bot_user_id):
-        return False
+async def delete(chat) -> bool:
+    """Delete a chat channel. True when it has gone; False (logged) when Discord
+    refused."""
     try:
         await chat.delete(reason=DELETE_REASON)
     except discord.NotFound:
         pass
     except Exception:
-        logger.exception("could not delete the unused chat %s of group %s", chat.id, group.id)
+        logger.exception("could not delete the chat channel %s", chat.id)
+        return False
+    return True
+
+
+async def delete_if_unused(chat, group, bot_user_id: int) -> bool:
+    """Delete *chat* and clear it from *group*, unless people have posted in it
+    (read here, just before the delete). True when it has gone. False when it is
+    still there, used or refusing to be deleted: it is still the group's chat."""
+    if await has_posts(chat, bot_user_id) or not await delete(chat):
         return False
     TagGroupJsonDb.set_chat_channel(group.id, None)
     group.chat_channel_id = 0

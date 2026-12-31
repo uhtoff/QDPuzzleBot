@@ -740,6 +740,18 @@ class MySQLTagGroupJsonDb(_MySQLBaseDb):
             return None
         return self.get_by_attr(chat_channel_id=channel_id)
 
+    def get_chat_owners(self, channel_ids) -> dict:
+        """{channel_id: group id} for those of *channel_ids* that are a group's
+        general chat. One query, no hydration."""
+        ids = list(channel_ids)
+        if not ids:
+            return {}
+        placeholders = ",".join(["%s"] * len(ids))
+        rows = self._fetch_all(
+            f"SELECT chat_channel_id, id FROM `{self.TABLE_NAME}` "
+            f"WHERE chat_channel_id IN ({placeholders})", tuple(ids))
+        return {int(row["chat_channel_id"]): row["id"] for row in rows}
+
     def set_file(self, tag_group_id, spreadsheet_id) -> None:
         """Record (or clear, with '') the spreadsheet that is this group's file
         (migration 090). Its own UPDATE (see SPECIAL_ATTR)."""

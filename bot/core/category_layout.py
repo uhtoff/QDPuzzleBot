@@ -775,41 +775,110 @@ def maybe_consolidate_category(guild, category):
 
 
 # ----------------------------------------------------------------- teardown
-async def delete_group_categories(guild, tag_group, dao, keep_channel_ids=frozenset(),
-                                  keep_category_ids=frozenset()):
-    """Split state: delete every category the group owns (channels and all,
-    except any channel id in *keep_channel_ids* — left in place, since
-    Discord doesn't cascade-delete children when their category goes) and
-    drop the join rows. A category in *keep_category_ids* is emptied the same
-    way but left standing. Returns True if it handled deletion, False if the
-    group is in single-category state (caller should run its legacy path).
-    """
-    rows = dao.get_for_group(tag_group.id)
-    if not rows:
-        return False
+def _live_channel_ids(owner, channel_ids, going) -> set:
+    """Those of *channel_ids* the database gives to something that stays when
+    *owner*'s categories go: a puzzle's channel, or another group's general chat.
+    *going*: channels to leave out, whose rows still exist though they are going
+    too. Two queries."""
+    from bot.store import PuzzleJsonDb, TagGroupJsonDb
+    ids = [cid for cid in channel_ids if cid not in going]
+    if not ids:
+        return set()
+    own_chat = getattr(owner, "chat_channel_id", 0)
+    return (set(PuzzleJsonDb.get_solved_by_channel_ids(ids))
+            | {cid for cid in TagGroupJsonDb.get_chat_owners(ids) if cid != own_chat})
+
+
+async def _channel_ids_in(guild, categories) -> dict:
+    """{category id: ids of the channels in it}, asked of Discord: for a moment
+    after a move the cache still shows the old place. The cache if Discord
+    can't say."""
+    try:
+        channels = await guild.fetch_channels()
+    except Exception:  # noqa: BLE001
+        logger.warning("teardown: could not list the server's channels; going by the cache",
+                       exc_info=True)
+        return {cat.id: {ch.id for ch in cat.channels} for cat in categories}
+    return {cat.id: {ch.id for ch in channels if ch.category_id == cat.id}
+            for cat in categories}
+
+
+async def _tear_down(guild, owner, category_ids, *, sweep, going, keep, left):
+    """Delete *owner*'s categories. *sweep*: and every channel in them (else only
+    the solved line; Discord leaves the rest with no category).
+
+    A channel the database still gives to something that is staying is never
+    deleted, wherever the cache shows it (_live_channel_ids, read here, just
+    before the deletes), and a category that really holds one is left standing.
+    If the database can't be read nothing is deleted. The names of categories
+    left standing are added to *left*. Takes layout_lock."""
     async with layout_lock:
-        for row in rows:
-            cat = _category_by_id(guild, row.category_id)
-            if cat is None:
+        categories = [cat for cat in (_category_by_id(guild, cid) for cid in category_ids)
+                      if cat is not None]
+        shown = [ch for cat in categories for ch in list(cat.channels)]
+        shown_ids = {ch.id for ch in shown}
+        try:
+            live = _live_channel_ids(owner, shown_ids, going)
+        except Exception:
+            logger.exception("teardown: could not read which channels are in use; "
+                             "categories %s are left as they are", [c.id for c in categories])
+            left.extend(cat.name for cat in categories)
+            return
+        for ch in shown:
+            if ch.id in live or ch.id in keep:
                 continue
-            for ch in list(cat.channels):
-                if ch.id in keep_channel_ids:
-                    continue
-                try:
-                    await ch.delete(reason=DELETE_REASON)
-                except Exception:
-                    logger.exception(
-                        "delete_group_categories: could not delete channel %s",
-                        getattr(ch, "id", "?"))
-            if cat.id in keep_category_ids:
+            if not sweep and ch.name != SOLVE_DIVIDER:
+                continue
+            try:
+                await ch.delete(reason=DELETE_REASON)
+            except Exception:
+                logger.exception("teardown: could not delete channel %s", ch.id)
+        held = await _channel_ids_in(guild, categories)
+        # Channels that came in too late for the cache to show them.
+        late = set().union(*held.values()) - shown_ids
+        try:
+            live |= _live_channel_ids(owner, late, going)
+        except Exception:
+            logger.exception("teardown: could not read whether channels %s are in use", late)
+            live |= late
+        for cat in categories:
+            if held[cat.id] & live:
+                logger.warning("teardown: category %s still holds channels in use %s; "
+                               "left standing", cat.id, held[cat.id] & live)
+                left.append(cat.name)
                 continue
             try:
                 await cat.delete(reason=DELETE_REASON)
             except Exception:
-                logger.exception(
-                    "delete_group_categories: could not delete category %s", row.category_id)
+                logger.exception("teardown: could not delete category %s", cat.id)
+
+
+async def delete_group_categories(guild, tag_group, dao, *, going=frozenset(),
+                                  keep_channel_ids=frozenset(), left=None):
+    """Split state: delete every category the group owns, channels and all, and
+    drop the join rows. Channels in use by something that is staying are never
+    deleted and keep their category (see _tear_down). *going*: channels whose
+    puzzle or group is being deleted too, though its row still exists.
+    *keep_channel_ids*: channels nothing in the database protects that must not be
+    deleted here; they do not keep a category. *left*: a list the names of
+    categories left standing are added to. Returns True if it handled deletion,
+    False if the group is in single-category state (see delete_single_category).
+    """
+    rows = dao.get_for_group(tag_group.id)
+    if not rows:
+        return False
+    await _tear_down(guild, tag_group, [row.category_id for row in rows], sweep=True,
+                     going=going, keep=keep_channel_ids, left=[] if left is None else left)
     dao.delete_for_group(tag_group.id)
     return True
+
+
+async def delete_single_category(guild, tag_group, category_id, *, left=None):
+    """Delete the one category of a group that is not split, and its solved line.
+    No other channel is deleted, and one in use by something that is staying keeps
+    the category (see _tear_down). *left* as for delete_group_categories."""
+    await _tear_down(guild, tag_group, [category_id], sweep=False, going=frozenset(),
+                     keep=frozenset(), left=[] if left is None else left)
 
 
 # ----------------------------------------------------------------- rename

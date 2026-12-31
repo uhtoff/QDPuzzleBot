@@ -209,6 +209,8 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
       return "That group has no Discord category to fold into — pick another.";
     case "same_group":
       return "Pick a different group to fold into.";
+    case "destination_full":
+      return "The Discord category that group is in is full, and belongs to another group. Give that group its own category first, or pick another.";
     case "would_overflow":
       return "That category would overflow and split.";
     case "guild_unavailable":
@@ -757,6 +759,7 @@ export function useExtractCategory(uid: string) {
         category_name: string;
         /** Present only when a file of its own was asked for too. */
         own_file?: { ok: boolean; url?: string | null; error?: string; message?: string };
+        sheet_warning?: string;
       }>(
         `/api/tag_groups/${tagGroupId}/extract-category`, "POST", ownFile ? { own_file: true } : undefined,
       ),
@@ -779,7 +782,7 @@ export function useConsolidateCategory(uid: string) {
       /** Also move tabs that are already in another group's file (their links change). */
       movePlacedSheets?: boolean;
     }) =>
-      apiSend<{ ok: boolean; destination_name: string; sheets: number }>(
+      apiSend<{ ok: boolean; destination_name: string; sheets: number; sheet_warning?: string }>(
         `/api/tag_groups/${tagGroupId}/consolidate`, "POST",
         { destination_tag_group_id: destinationTagGroupId, force, move_placed_sheets: movePlacedSheets },
       ),

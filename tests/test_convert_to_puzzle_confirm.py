@@ -12,7 +12,7 @@ from tests.conftest import make_cog, make_ctx, make_hunt, make_puzzle, make_roun
 PID, GID, CHAT_ID = 7, 5, 321
 
 
-async def _run(*, answer=True, used=False, chat=True, owner_after=None):
+async def _run(*, answer=True, used=False, chat=True, owner_after=None, service=None):
     """The command typed in Plum's channel, Plum being the target of Orchard.
     *owner_after*: whose target Plum is once the question is answered."""
     from bot.cogs.puzzles import Puzzles
@@ -23,7 +23,7 @@ async def _run(*, answer=True, used=False, chat=True, owner_after=None):
     cog = make_cog(puzzle=plum, hunt=make_hunt())
     cog.info, cog.set_channel_type = AsyncMock(), MagicMock()
     cog.service.group_chat_used = AsyncMock(return_value=used)
-    cog.service.convert_to_puzzle = AsyncMock()
+    cog.service.convert_to_puzzle = service or AsyncMock()
     ctx = make_ctx()
     ctx.interaction = None
     ctx.guild.get_channel.side_effect = lambda cid: MagicMock(id=cid) if cid == CHAT_ID else None
@@ -76,3 +76,14 @@ async def test_a_target_that_changed_while_asking_is_left_alone():
     converted, texts, _held = await _run(owner_after=make_round(id=6, target_puzzle_id=PID))
     converted.assert_not_awaited()
     assert "nothing changed" in texts[-1]
+
+
+@pytest.mark.parametrize("sheet_failed", [False, True])
+async def test_a_chat_that_would_not_delete_is_said_even_when_a_sheet_failed_too(sheet_failed):
+    async def convert(*_args, warnings):
+        warnings.append("the chat is still there")
+        if sheet_failed:
+            raise RuntimeError("sheet trouble")
+    _converted, texts, _held = await _run(service=convert)
+    assert texts[-1] == ":warning: the chat is still there"
+    assert ("sheet trouble" in texts[-2]) is sheet_failed

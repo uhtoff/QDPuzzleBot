@@ -54,8 +54,20 @@ def _bulk(mcl, env, fail=False, stay_put=()):
     return calls
 
 
+def _unsplit(mcl):
+    """The source is in one category, deleted by the real delete_single_category
+    (which moved out of consolidate_to, 2026-12-31)."""
+    import bot.core.category_layout as real
+    mcl.delete_group_categories = AsyncMock(return_value=False)
+    mcl.delete_single_category = real.delete_single_category
+
+
 @pytest.fixture
 def env(monkeypatch):
+    # What the teardown reads: both channels are puzzles', and staying.
+    monkeypatch.setattr("bot.store.PuzzleJsonDb", MagicMock(
+        get_solved_by_channel_ids=lambda ids: {i: False for i in ids if i in (801, 802)}))
+    monkeypatch.setattr("bot.store.TagGroupJsonDb", MagicMock(get_chat_owners=lambda ids: {}))
     _fresh_lock(monkeypatch)
     hunt = MagicMock(); hunt.id = 500
     meta = TagGroupData(name="spooky-meta"); meta.id = 10
@@ -98,7 +110,7 @@ async def test_consolidate_moves_channels_reverts_to_channel_home_and_deletes_ca
         mcl.move_channel_to_owner = AsyncMock(return_value=True)
         calls = _bulk(mcl, env)
         mcl.puzzle_count.return_value = 0
-        mcl.delete_group_categories = AsyncMock(return_value=False)  # single-category owner
+        _unsplit(mcl)  # single-category owner
         mcl.CATEGORY_SOFT_LIMIT = 48
         mpdb.get_by_attr.side_effect = lambda **kw: (
             env["target"] if kw.get("id") == 1 or kw.get("channel_id") == 801
@@ -135,7 +147,7 @@ async def test_consolidate_raises_would_overflow_unless_forced(env):
         mcl.puzzle_count.return_value = 49
         mcl.CATEGORY_SOFT_LIMIT = 48
         mcl.move_channel_to_owner = AsyncMock(return_value=True)
-        mcl.delete_group_categories = AsyncMock(return_value=False)
+        _unsplit(mcl)
         mpdb.get_by_attr.side_effect = lambda **kw: env["target"] if kw.get("id") == 1 else None
         with pytest.raises(RuntimeError, match="would_overflow"):
             await svc.consolidate_to(guild, hunt, meta, dest, force=False)
@@ -190,7 +202,7 @@ async def test_consolidate_solved_target_placed_below_divider_in_dest_primary(en
         mcl.is_split.return_value = False
         mcl.primary_category.side_effect = lambda g, grp: env["owned_cat"] if grp is meta else dest_cat
         mcl.puzzle_count.return_value = 0
-        mcl.delete_group_categories = AsyncMock(return_value=False)
+        _unsplit(mcl)
         mcl.CATEGORY_SOFT_LIMIT = 48
 
         async def _move(g, owner, dao, channel, solved):
@@ -232,7 +244,7 @@ async def test_consolidate_target_that_fails_to_place_is_kept(env):
         mcl.puzzle_count.return_value = 48
         mcl.CATEGORY_SOFT_LIMIT = 48
         mcl.move_channel_to_owner = AsyncMock(return_value=True)
-        mcl.delete_group_categories = AsyncMock(return_value=False)
+        _unsplit(mcl)
         mpdb.get_by_attr.side_effect = lambda **kw: env["target"] if kw.get("id") == 1 else None
         await svc.consolidate_to(guild, hunt, meta, dest, force=True)  # must NOT raise
     env["target_ch"].delete.assert_not_awaited()   # failed-to-place target is kept, not deleted
@@ -253,7 +265,7 @@ async def test_consolidate_keeps_channel_that_fails_to_move(env):
         mcl.puzzle_count.return_value = 48
         mcl.CATEGORY_SOFT_LIMIT = 48
         mcl.move_channel_to_owner = AsyncMock(side_effect=[True, False])  # 2nd fails
-        mcl.delete_group_categories = AsyncMock(return_value=False)       # non-split fallback
+        _unsplit(mcl)       # non-split fallback
         mpdb.get_by_attr.side_effect = lambda **kw: env["target"] if kw.get("id") == 1 else None
         await svc.consolidate_to(guild, hunt, meta, dest, force=True)
     # a channel that failed to move (and the category holding it) is NOT deleted
@@ -286,7 +298,7 @@ async def test_consolidate_protects_channel_that_did_not_physically_move(env):
         mcl.puzzle_count.return_value = 48
         mcl.CATEGORY_SOFT_LIMIT = 48
         mcl.move_channel_to_owner = AsyncMock(side_effect=_move)
-        mcl.delete_group_categories = AsyncMock(return_value=False)
+        _unsplit(mcl)
         mpdb.get_by_attr.side_effect = lambda **kw: env["target"] if kw.get("id") == 1 else None
         await svc.consolidate_to(guild, hunt, meta, dest, force=True)
     # the un-moved sub-meta channel is NOT deleted (survives, orphaned at worst)
@@ -305,7 +317,7 @@ def _together_world(env, mcl, mpdb, **bulk_kw):
     mcl.puzzle_count.return_value = 0
     mcl.CATEGORY_SOFT_LIMIT = 48
     mcl.move_channel_to_owner = AsyncMock(return_value=True)
-    mcl.delete_group_categories = AsyncMock(return_value=False)
+    _unsplit(mcl)
     mpdb.get_by_attr.side_effect = lambda **kw: (
         env["target"] if kw.get("id") == 1 or kw.get("channel_id") == 801
         else env["feeder"] if kw.get("channel_id") == 802 else None)
@@ -380,7 +392,7 @@ async def test_a_fold_placing_channels_one_at_a_time_waits_for_the_cache_between
         mcl.puzzle_count.return_value = 48             # full: one at a time
         mcl.CATEGORY_SOFT_LIMIT = 48
         mcl.move_channel_to_owner = AsyncMock(return_value=False)   # the feeder's move fails
-        mcl.delete_group_categories = AsyncMock(return_value=False)
+        _unsplit(mcl)
         mpdb.get_by_attr.side_effect = lambda **kw: (
             env["target"] if kw.get("id") == 1 or kw.get("channel_id") == 801
             else env["feeder"] if kw.get("channel_id") == 802 else None)
@@ -554,6 +566,36 @@ async def test_an_unused_chat_does_not_count_towards_an_overflow(monkeypatch):
         await _fold(used)
 
 
+@pytest.mark.parametrize("used", [True, False])
+async def test_a_chat_with_no_room_in_a_category_the_destination_only_shares(used, monkeypatch):
+    """Olive lives in Plum's category, which is full: a split is not Olive's to
+    make. Said as that, and nothing has moved."""
+    import bot.core.category_layout as cl
+    w = _fold_world(posts=[SOMEONE] if used else [])
+    olive = w.group(2, "Olive", home=_named(w, "Plum"), chat=False)
+    if used:
+        full = cl.puzzle_count(_named(w, "Plum"))
+    else:       # room for the target and its feeder, not for a chat that won't delete
+        full = cl.puzzle_count(_named(w, "Plum")) + 2
+        w.guild.undeletable.add(FERN_CHAT)
+    monkeypatch.setattr(cl, "CATEGORY_SOFT_LIMIT", full)
+    with w.patched(), pytest.raises(RuntimeError, match="destination_full"):
+        await w.svc.consolidate_to(w.guild, w.hunt, w.fern, olive, force=True)
+    assert w.category_of(FERN_CHAT) == "Fern"
+    assert w.fern.chat_channel_id == FERN_CHAT
+    assert w.fern.category_id == _named(w, "Fern").id
+    if used:
+        assert w.guild.moves == []
+
+
+async def test_whoever_folds_is_told_of_a_category_left_standing():
+    w = _fold_world()
+    w.group_db.get_chat_owners.side_effect = RuntimeError("database gone")
+    told = []
+    await _fold(w, warnings=told)
+    assert len(told) == 1 and "category Fern" in told[0]
+
+
 # ------------------------------------------------------------------ extract
 
 def _in_place_world(**kwargs):
@@ -566,9 +608,12 @@ def _in_place_world(**kwargs):
 
 
 async def _extract(w):
+    """Returns what the organiser is told."""
+    told = []
     with w.patched():
-        await w.svc.extract_target_to_category(w.guild, w.hunt, w.fern)
+        await w.svc.extract_target_to_category(w.guild, w.hunt, w.fern, warnings=told)
         await w.settle()
+    return told
 
 
 async def test_extract_makes_the_chat_of_a_group_without_one():
@@ -579,12 +624,14 @@ async def test_extract_makes_the_chat_of_a_group_without_one():
     assert chat.category_id == w.fern.category_id
     w.notifier.welcome.assert_awaited_once_with(
         w.guild, w.hunt, tag_group=w.fern, puzzle=None, channel=chat)
+    # Made in its place: a second request to move it there could only fail.
+    assert chat.id not in [moved for moved, _to in w.guild.moves]
 
 
 async def test_extract_moves_the_chat_a_group_kept_and_makes_none():
     w = _in_place_world(posts=[SOMEONE])
     channels = len(w.guild.channels)
-    await _extract(w)
+    assert await _extract(w) == []
     assert w.fern.chat_channel_id == FERN_CHAT
     assert w.names_in("Fern") == ["fern-general", "fern", "fennel", SOLVE_DIVIDER]
     assert len(w.guild.channels) == channels + 1        # the solved line only
@@ -604,7 +651,8 @@ async def test_extract_goes_ahead_when_the_chat_cannot_be_made_or_moved():
     makes a missing one."""
     w = _in_place_world(posts=[SOMEONE])
     w.guild.stuck.add(FERN_CHAT)
-    await _extract(w)
+    told = await _extract(w)
+    assert len(told) == 1 and "!reconcile" in told[0]
     assert w.names_in("Fern") == ["fern", "fennel", SOLVE_DIVIDER]
     assert (w.fern.chat_channel_id, w.category_of(FERN_CHAT)) == (FERN_CHAT, "Plum")
 
@@ -616,7 +664,8 @@ async def test_extract_goes_ahead_when_the_chat_cannot_be_made_or_moved():
             raise RuntimeError("no room")
         return await real(name, **kwargs)
     w.guild.create_text_channel = only_the_line
-    await _extract(w)
+    told = await _extract(w)
+    assert len(told) == 1 and "!reconcile" in told[0]
     assert w.names_in("Fern") == ["fern", "fennel", SOLVE_DIVIDER]
     assert not w.fern.chat_channel_id
 

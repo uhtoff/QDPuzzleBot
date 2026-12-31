@@ -2589,8 +2589,10 @@ async def convert_to_feeder(puzzle_id):
 
         orphaned = None
         warning = None
+        unfinished: list[str] = []
         try:
-            orphaned = await cog.service.convert_to_puzzle(guild, hunt_obj, puzzle)
+            orphaned = await cog.service.convert_to_puzzle(
+                guild, hunt_obj, puzzle, warnings=unfinished)
         except (discord.RateLimited, discord.HTTPException) as exc:
             return _discord_error_response(exc)
         except SheetRefreshError as exc:
@@ -2604,7 +2606,9 @@ async def convert_to_feeder(puzzle_id):
         if orphaned is not None:
             resp["orphaned"] = orphaned
         if warning:
-            resp["sheet_warning"] = warning
+            unfinished.insert(0, warning)
+        if unfinished:
+            resp["sheet_warning"] = " ".join(unfinished)
         return jsonify(resp)
 
 
@@ -3300,9 +3304,11 @@ async def extract_category(tag_group_id):
         return err
     assert ctx is not None and hunt_obj is not None and cog is not None and meta is not None
 
+    unfinished: list[str] = []
     try:
         async with puzzles_lock([meta.target_puzzle_id]):
-            category = await cog.service.extract_target_to_category(guild, hunt_obj, meta)
+            category = await cog.service.extract_target_to_category(
+                guild, hunt_obj, meta, warnings=unfinished)
     except RuntimeError as exc:
         return jsonify({"error": _error_slug(exc)}), 400
     except (discord.RateLimited, discord.HTTPException) as exc:
@@ -3329,6 +3335,8 @@ async def extract_category(tag_group_id):
     reply = {"ok": True, "category_name": category.name}
     if own_file is not None:
         reply["own_file"] = own_file
+    if unfinished:
+        reply["sheet_warning"] = " ".join(unfinished)
     return jsonify(reply)
 
 
@@ -3360,9 +3368,11 @@ async def consolidate_category(tag_group_id):
     if dest.id == meta.id:
         return jsonify({"error": "same_group"}), 400
 
+    unfinished: list[str] = []
     try:
         async with puzzles_lock([meta.target_puzzle_id]):
-            await cog.service.consolidate_to(guild, hunt_obj, meta, dest, force=force)
+            await cog.service.consolidate_to(
+                guild, hunt_obj, meta, dest, force=force, warnings=unfinished)
     except RuntimeError as exc:
         if str(exc) == "would_overflow":
             return jsonify({"error": "would_overflow"}), 409
@@ -3402,7 +3412,10 @@ async def consolidate_category(tag_group_id):
         task = asyncio.create_task(_run())
         _SHEET_TASKS.add(task)
         task.add_done_callback(_SHEET_TASKS.discard)
-    return jsonify({"ok": True, "destination_name": dest.name, "sheets": sheets})
+    reply = {"ok": True, "destination_name": dest.name, "sheets": sheets}
+    if unfinished:
+        reply["sheet_warning"] = " ".join(unfinished)
+    return jsonify(reply)
 
 
 # --- The deliberate sheet moves (organiser only; sheet engine stage 4) --------

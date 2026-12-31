@@ -393,6 +393,12 @@ async def _pick_button(ctx, lead, labels, by_name, cancelled, footnote="") -> "i
     return int(view.value)
 
 
+async def _send_warnings(ctx, warnings):
+    """What a service call that worked could not finish, one line each."""
+    if warnings:
+        await ctx.send("\n".join(f":warning: {text}" for text in warnings))
+
+
 class Puzzles(commands.Cog):
     MAX_CHANNELS_PER_CATEGORY = _channels.MAX_CHANNELS_PER_CATEGORY
     MAX_CHANNELS_PER_GUILD = 500
@@ -4821,9 +4827,10 @@ class Puzzles(commands.Cog):
             return await ctx.send(
                 ":x: Run this in a metapuzzle's own target-puzzle channel "
                 "(not a feeder or group channel).")
+        warnings: list = []
         try:
             new_category = await self.service.extract_target_to_category(
-                ctx.guild, hunt, meta)
+                ctx.guild, hunt, meta, warnings=warnings)
         except RuntimeError as exc:
             messages = {
                 "already_own_category":
@@ -4839,6 +4846,7 @@ class Puzzles(commands.Cog):
         await ctx.send(
             f":white_check_mark: Extracted **{meta.name}** into its own category "
             f"**{new_category.name}**.")
+        await _send_warnings(ctx, warnings)
         # 13 December rule 1: it is its own thing in Discord now. If its sheet
         # is still in a file it shares with another group, OFFER to give it a
         # file of its own too. Never automatic: its link would change.
@@ -4900,9 +4908,14 @@ class Puzzles(commands.Cog):
         # consolidate_category): taken for each service call only, so it is
         # never held across the question below nor into fold_sheets, which
         # takes this puzzle's lock itself.
+        warnings: list = []
+        full = (f":x: Couldn't consolidate: the category **{dest.name}** is in is full, and it "
+                f"belongs to another group. Give **{dest.name}** its own category first, or "
+                f"choose another group.")
         try:
             async with puzzles_lock([meta.target_puzzle_id]):
-                await self.service.consolidate_to(ctx.guild, hunt, meta, dest, force=False)
+                await self.service.consolidate_to(
+                    ctx.guild, hunt, meta, dest, force=False, warnings=warnings)
         except RuntimeError as exc:
             if str(exc) == "would_overflow":
                 if not await self._confirm_destructive(
@@ -4916,13 +4929,17 @@ class Puzzles(commands.Cog):
                 try:
                     async with puzzles_lock([meta.target_puzzle_id]):
                         await self.service.consolidate_to(
-                            ctx.guild, hunt, meta, dest, force=True)
+                            ctx.guild, hunt, meta, dest, force=True, warnings=warnings)
                 except RuntimeError as exc2:
-                    return await ctx.send(f":x: Couldn't consolidate ({exc2}).")
+                    return await ctx.send(full if str(exc2) == "destination_full"
+                                          else f":x: Couldn't consolidate ({exc2}).")
+            elif str(exc) == "destination_full":
+                return await ctx.send(full)
             else:
                 return await ctx.send(f":x: Couldn't consolidate ({exc}).")
         await ctx.send(
             f":white_check_mark: Consolidated **{meta.name}** into **{dest.name}**.")
+        await _send_warnings(ctx, warnings)
         # The sheets follow, where the destination has a file (rule 5). After
         # the channels, and holding no lock: sheet_ops takes each puzzle's.
         carried = await sheet_ops.fold_sheets(
@@ -4971,6 +4988,7 @@ class Puzzles(commands.Cog):
         # commands this carries no with_puzzle_mutex, so this is its only
         # acquisition; the puzzle is re-read under it rather than trusting the
         # pre-lock snapshot.
+        warnings: list = []
         try:
             async with puzzles_lock(convert_lock_ids(puzzle_id=puzzle.id)):
                 puzzle = PuzzleJsonDb.get_by_attr(id=puzzle.id) or puzzle
@@ -4980,9 +4998,11 @@ class Puzzles(commands.Cog):
                         await ctx.send(f":x: {puzzle.name} is no longer {asked.name}'s "
                                        "target — nothing changed.")
                         return
-                await self.service.convert_to_puzzle(ctx.guild, self.get_hunt(ctx), puzzle)
+                await self.service.convert_to_puzzle(
+                    ctx.guild, self.get_hunt(ctx), puzzle, warnings=warnings)
         except RuntimeError as e:
             await ctx.send(f":x: {e}")
+            await _send_warnings(ctx, warnings)
             return
         # Channel rename intentionally omitted (see convert_to_meta): the dashboard
         # label supersedes the name prefix and renames hit the strict rename bucket.
@@ -4991,6 +5011,7 @@ class Puzzles(commands.Cog):
         await ctx.send(
             ":white_check_mark: I've converted this puzzle into a feeder, other puzzles can no longer be tagged to it."
         )
+        await _send_warnings(ctx, warnings)
 
     async def _confirm_group_chat_goes(self, ctx, puzzle, tag_group) -> bool:
         """Ask before !convert_to_puzzle ends *tag_group*, which has a general chat.

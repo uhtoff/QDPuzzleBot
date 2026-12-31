@@ -40,6 +40,18 @@ def test_set_chat_channel_round_trips():
         _drop(a, b)
 
 
+def test_get_chat_owners_finds_only_chats():
+    a, b = _group("chat-a"), _group("chat-b")
+    try:
+        TagGroupJsonDb.set_chat_channel(a, 111)
+        TagGroupJsonDb.set_chat_channel(b, 222)
+        assert TagGroupJsonDb.get_chat_owners([222, 333, 111]) == {111: a, 222: b}
+        assert TagGroupJsonDb.get_chat_owners({333}) == {}
+        assert TagGroupJsonDb.get_chat_owners(()) == {}
+    finally:
+        _drop(a, b)
+
+
 def test_a_stale_commit_does_not_clear_the_chat():
     gid = _group("chat-stale")
     try:

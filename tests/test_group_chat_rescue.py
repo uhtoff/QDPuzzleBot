@@ -122,6 +122,31 @@ async def test_plums_own_chat_goes_when_plum_is_converted(world):
         p for p in world.puzzles if p.id == PLUM * 10))] == ["damson", "plum"]
 
 
+async def test_a_chat_discord_will_not_delete_is_told_and_listed_by_reconcile(world):
+    """The group is gone and the chat is a stray where !reconcile looks."""
+    world.guild.undeletable.add(PLUM_CHAT)
+    told = []
+    await world.svc.convert_to_puzzle(world.guild, world.hunt, _target(world, world.plum),
+                                      warnings=told)
+    await world.settle()
+    assert len(told) == 1 and "refused to delete" in told[0] and "!reconcile" in told[0]
+    assert world.plum not in world.groups
+    assert world.category_of(PLUM_CHAT) == "General"
+    report = MagicMock()
+    world.svc._collect_orphan_channels(world.guild, world.hunt, world.puzzles, report,
+                                       {world.hunt.category_id}, world.groups)
+    assert PLUM_CHAT in [c.args[0] for c in report.add_orphan_channel.call_args_list]
+
+
+async def test_a_chat_that_can_be_neither_deleted_nor_moved_is_told_as_that(world):
+    world.guild.undeletable.add(PLUM_CHAT)
+    world.guild.stuck.add(PLUM_CHAT)
+    told = []
+    await world.svc.convert_to_puzzle(world.guild, world.hunt, _target(world, world.plum),
+                                      warnings=told)
+    assert len(told) == 1 and "by hand" in told[0] and "!reconcile" not in told[0]
+
+
 async def test_a_folded_groups_chat_goes_when_that_group_is_converted(world):
     await world.svc.convert_to_puzzle(world.guild, world.hunt, _target(world, world.fern))
     await world.settle()

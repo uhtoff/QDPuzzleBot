@@ -26,7 +26,11 @@ def _no_store_lookups(monkeypatch):
     for name in ("TagGroupJsonDb", "HuntJsonDb"):
         stub = MagicMock()
         stub.get_by_attr.return_value = None
+        stub.get_chat_owners.return_value = {}
         monkeypatch.setattr(store, name, stub)
+    # What the teardown reads: no channel in these categories is a puzzle's.
+    monkeypatch.setattr(store, "PuzzleJsonDb",
+                        MagicMock(get_solved_by_channel_ids=MagicMock(return_value={})))
 
 
 def _svc():
@@ -272,10 +276,16 @@ async def test_keep_puzzles_group_type_deletes_chat_channel_keeps_feeder():
 
 @pytest.mark.asyncio
 async def test_keep_puzzles_split_state_protects_relocation_failure_from_blanket_delete():
-    """Integration coverage for the keep_channel_ids wiring: a puzzle whose
-    channel fails to relocate must survive the real (non-mocked)
-    delete_group_categories blanket per-category delete, while an
-    unprotected channel in the same category is still swept."""
+    """A puzzle whose channel fails to relocate must survive the real
+    (non-mocked) delete_group_categories blanket per-category delete, while an
+    unprotected channel in the same category is still swept.
+
+    CHANGED 2026-12-31: the category was deleted from under the kept channel,
+    which left it in none. It is left standing now, and named in the failures.
+    What protects the channel is its puzzle's row, read by the teardown."""
+    import bot.store as store
+    store.PuzzleJsonDb.get_solved_by_channel_ids.side_effect = (
+        lambda ids: {i: False for i in ids if i == 902})
     from bot.store.tag_group_category_data import TagGroupCategoryData
 
     svc = _svc()
@@ -287,7 +297,7 @@ async def test_keep_puzzles_split_state_protects_relocation_failure_from_blanket
     feeder_ch.delete = AsyncMock()
     stray_ch = MagicMock(id=903); stray_ch.delete = AsyncMock()   # unprotected leftover channel
 
-    round_cat = MagicMock(id=100)
+    round_cat = MagicMock(id=100); round_cat.name = "Plum"
     round_cat.channels = [feeder_ch, stray_ch]
     round_cat.text_channels = []          # no dedicated chat channel
     round_cat.delete = AsyncMock()
@@ -317,12 +327,12 @@ async def test_keep_puzzles_split_state_protects_relocation_failure_from_blanket
         failed = await svc.delete_round(guild, hunt, tag_group)
 
     feeder_ch.edit.assert_not_awaited()
-    feeder_ch.delete.assert_not_called()      # protected via keep_channel_ids
+    feeder_ch.delete.assert_not_called()      # still a puzzle's
     stray_ch.delete.assert_awaited_once()     # unprotected channel still swept
-    round_cat.delete.assert_awaited_once()    # category itself still torn down
+    round_cat.delete.assert_not_awaited()     # it still holds the feeder's channel
     tgcdb.delete_for_group.assert_called_once_with(5)
     pdb.delete.assert_not_called()            # feeder's DB row untouched
-    assert failed == ["Feeder"]
+    assert failed == ["Feeder", "the category Plum"]
 
 
 @pytest.mark.asyncio

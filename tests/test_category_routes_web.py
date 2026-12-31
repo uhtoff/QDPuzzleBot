@@ -290,3 +290,45 @@ async def test_convert_preview_says_whether_the_general_chat_is_used(web, used):
 @pytest.mark.asyncio
 async def test_convert_preview_of_a_target_with_no_group_has_no_chat(web):
     assert (await _convert_preview(web, used=True, group=None))["chat_used"] is False
+
+
+# ------------------------------------- what a change that worked left undone
+
+def _leaves_undone(text, result=None, error=None):
+    async def call(*_args, warnings, **_kwargs):
+        warnings.append(text)
+        if error is not None:
+            raise error
+        return result
+    return call
+
+
+@pytest.mark.asyncio
+async def test_extract_and_fold_pass_on_what_was_left_undone(web):
+    category = MagicMock()
+    category.name = "Spies"
+    web.cog.service.extract_target_to_category = _leaves_undone("no chat yet", category)
+    resp = await web.client.post("/api/tag_groups/5/extract-category")
+    assert (await resp.get_json())["sheet_warning"] == "no chat yet"
+
+    web.cog.service.consolidate_to = _leaves_undone("the category stays")
+    resp = await web.client.post("/api/tag_groups/5/consolidate",
+                                 json={"destination_tag_group_id": 6})
+    assert (await resp.get_json())["sheet_warning"] == "the category stays"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sheet_failed", [False, True])
+async def test_convert_passes_on_a_chat_that_would_not_delete(web, sheet_failed):
+    from bot.core.errors import SheetRefreshError
+    error = SheetRefreshError(failed_group_ids=[9]) if sheet_failed else None
+    web.cog.service.convert_to_puzzle = _leaves_undone("the chat is still there", 0, error)
+    import bot.store as store
+    store.PuzzleJsonDb.get_by_attr.return_value = MagicMock(id=50, is_target=True)
+    with patch("bot.web.actions._visible_hunt_for_puzzle",
+               AsyncMock(return_value=(make_hunt_ctx(), None))), \
+         patch("bot.web.actions.convert_lock_ids", return_value=[50]):
+        resp = await web.client.post("/api/puzzles/50/convert-to-feeder")
+    warning = (await resp.get_json())["sheet_warning"]
+    assert warning.endswith("the chat is still there")
+    assert ("failed to refresh" in warning) is sheet_failed

@@ -993,6 +993,14 @@ async def test_unsplit_completes_when_solved_category_gone(monkeypatch):
 
 # ----------------------------------------------------------------- teardown tests
 
+@pytest.fixture
+def nothing_in_use(monkeypatch):
+    """What the teardown reads: no channel is a puzzle's or a group's chat."""
+    import bot.store as store
+    monkeypatch.setattr(store, "PuzzleJsonDb", MagicMock(get_solved_by_channel_ids=lambda ids: {}))
+    monkeypatch.setattr(store, "TagGroupJsonDb", MagicMock(get_chat_owners=lambda ids: {}))
+
+
 @pytest.mark.asyncio
 async def test_delete_group_categories_removes_all_and_rows():
     primary = _cat(100, 5, n_channels=0); primary.delete = AsyncMock()
@@ -1026,7 +1034,7 @@ async def test_delete_group_categories_single_state_uses_legacy_only():
 
 
 @pytest.mark.asyncio
-async def test_delete_group_categories_deletes_child_channels():
+async def test_delete_group_categories_deletes_child_channels(nothing_in_use):
     primary = _cat(100, 5, n_channels=2); primary.delete = AsyncMock()
     for ch in primary.channels:
         ch.delete = AsyncMock()
@@ -1347,7 +1355,7 @@ async def test_move_channel_to_owner_split_state_exception_returns_false(monkeyp
 # ----------------------------------------------------------------- delete_group_categories keep_channel_ids
 
 @pytest.mark.asyncio
-async def test_delete_group_categories_keeps_protected_channel():
+async def test_delete_group_categories_keeps_protected_channel(nothing_in_use):
     keep = MagicMock(id=42); keep.delete = AsyncMock()
     doomed = MagicMock(id=43); doomed.delete = AsyncMock()
     cat = MagicMock(id=100); cat.channels = [keep, doomed]; cat.delete = AsyncMock()
