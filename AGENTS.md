@@ -107,8 +107,8 @@ timeout 180 pipenv run python -m pytest tests/ -q > /tmp/test.log 2>&1
 - Always wrap in `timeout` and write to a file (a killed run exits 124; read the log).
 - `bot/store/__init__.py` connects to MySQL on first use, so tests need a reachable DB; a
   gitignored `config.json` (local `puzzlebot_test`) provides creds. **Most** tests patch the
-  DAOs (below) and never touch it — but 36 store-layer files deliberately do run real
-  queries against `puzzlebot_test`. See "Live-DB tests" below.
+  DAOs (below) and never touch it — but a family of store-layer files deliberately does run
+  real queries against `puzzlebot_test`. See "Live-DB tests" below.
 
 ### Test harness
 
@@ -285,8 +285,9 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   deletes a mini: `tag_group.target_puzzle_id` has no foreign key). A placement is an
   `answer_placements` row onto it. Placing adds no tag and announces nothing; it only schedules the puzzle's matching tab (below). The
   group is made under that mini's lock (or under its parent's and all its minis', as a placement
-  does) and deleted under that mini's lock or its parent's (`delete_round` and
-  `_teardown_group_target` hold the group members' and target's locks); a placement holds the parent's lock and all
+  does) and deleted under that mini's lock or its parent's (`delete_round` holds the group
+  members' and target's locks; a change of type or of target that deletes the old target also holds
+  its minis', `run_group_locked(target_minis=True)`); a placement holds the parent's lock and all
   its minis' in one acquisition (`_given_under_lock`, `with_minis=True`). A given answer is placed on a
   parent's minis only, never on any other group.
 - A puzzle's given answers get a **matching tab** (stage 3, migration 082), the one tab for both
@@ -502,6 +503,8 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   stays first (`_make_plain_group_file`, reached through `ensure_group_file`). Made when the group is made in
   a groups hunt, and on demand by collect or a move anywhere with a Drive folder. Its members have no feed
   tag, so taking a puzzle out of a group altogether also asks the return question (`untag_from`).
+  Deleting the puzzle that holds a group file's last tab leaves a new notes tab in it
+  (`_leave_a_notes_tab`, from `delete_puzzle`): the group lives on, so the file stays.
 - **A group's file made only for a move that then fails is taken back** (`undo_group_file`, from
   `sheet_ops.move_into_group`), unless something else has arrived in it. The worker reads a SOLVE row again
   under the puzzle's lock, as it does a stub row. Reconcile reports pending `sheet_moves` rows more than ten
@@ -645,6 +648,41 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   and an Excel export/import loses them (`restore_master.py` is disaster recovery only).
   Others edit a shared copy; export it with `--id`/`--out`, diff against the record,
   and put a reviewed copy live by pointing `master_spreadsheet` at it.
+
+## Group general chats
+
+**Every group with its own Discord category has a general chat**, `<group>-general` (user,
+2026-12-31; spec `docs/superpowers/specs/2026-12-31-general-chat-every-group-design.md`). What was
+said in a deleted channel can't be got back, so that is the mistake to guard against; a spare
+channel costs almost nothing.
+
+- **`tag_group.chat_channel_id` (migration 095) is the only way to find a chat.** Ask
+  `group_chat.channel(guild, group)` (`bot/core/group_chat.py`); write it only through
+  `TagGroupJsonDb.set_chat_channel` (`commit()` does not). Never find a chat by name: the old name
+  rules live only in `group_chat.find_existing`, which adopts the chats of older groups (at
+  start-up, `Settings._adopt_group_chats`, and in `!reconcile`). A channel is never both a puzzle's
+  and a group's chat.
+- **A chat is deleted only when its group ends** (delete group, convert the target to a puzzle), or
+  by a fold when nobody but the bot has posted (`group_chat.has_posts`; unreadable counts as
+  posted). The archive commands copy it into a thread first.
+- **Every category teardown must rescue other groups' chats** (a used chat stays in the category it
+  was folded into). `delete_round` and `convert_to_puzzle` move them (`_move_out_other_chats`),
+  `consolidate_to` carries them. And at delete time no teardown deletes a channel the database
+  still gives to something that is staying, puzzle or chat: that is checked in the shared teardown
+  in `bot/core/category_layout.py` (`delete_group_categories`, `delete_single_category`). Put a new
+  teardown through those.
+- **Commands: a chat answers for its own group** (`_tag_group_for_channel`), wherever it sits.
+  `_category_group` / `_owner_for_channel` answer whose category a channel is in; ask them for
+  layout. `!sync`, `!archive_group` and `!archive_category` refuse in a chat outside its own group's
+  categories (`_refuse_displaced_chat`).
+- **`!reconcile` adopts, makes, renames and moves home** (`_reconcile_group_chats`, not on an
+  archived hunt). A new kind of action for a chat goes there, and one that changes nothing goes in
+  `NEEDS_A_PERSON` (`bot/core/reconcile.py` and `ReconcilePanel.tsx`). A stored chat is "gone"
+  only when Discord says NotFound (`_channel_exists`), never because the cache misses it.
+- **Going back to Metapuzzle, Capstone or Runaround offers the kept puzzle.** `kept_target_for`
+  is the one place that decides which.
+- The bridge mirrors stored chats from their first message (`bot/cogs/bridge.py`), and the unread
+  route lists them as `kind: "group"`.
 
 ## Dashboard look: what a colour means
 

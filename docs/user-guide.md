@@ -393,6 +393,11 @@ all the same conversation.
 Capturing messages for the viewer and the panel is something an admin turns on when the
 bot is deployed; until then the viewer has no history to show.
 
+A [group's general chat](#the-idea) is a Discord channel too, for talk about the group as a
+whole. You can read and reply to it in Puzzle Chat's [unread list](#the-unread-list); the
+dashboard's chat viewer is for puzzles only. Messages are captured from when the bot
+started capturing that chat, so for an older group the earlier talk is in Discord only.
+
 ### Voice
 
 Each hunt has one voice channel, and any puzzle can have its own.
@@ -665,9 +670,10 @@ with Discord's APP tag.
 ### The unread list
 
 A bar at the top of the panel counts the hunt's chats with new messages ("New in 4
-puzzles · 9 unread"). Click it to unfold the list: every puzzle and the general channel,
-not only ones you have open, newest first, five to a page, with a count, the latest
-message and how long ago. Click the bar again to fold it away.
+puzzles · 9 unread"). Click it to unfold the list: every puzzle, each group's
+[general chat](#the-idea) (listed as "Plum (general)") and the hunt's general channel, not
+only ones you have open, newest first, five to a page, with a count, the latest message and
+how long ago. Click the bar again to fold it away.
 
 - **A puzzle that has just been solved** shows a tick and "Solved: ANSWER (who solved
   it)", and stays listed for ten minutes after the solve; messages arriving after the
@@ -678,6 +684,9 @@ message and how long ago. Click the bar again to fold it away.
   **Spreadsheet**, **Discord** and **Puzzle page** open the chat you're reading.
 
   <img src="img/userguide/25-panel-peek.png" alt="Reading another puzzle's chat" width="400">
+- **A group's general chat** reads and replies like any other. It has no sheet or puzzle
+  page, so its header shows only **Discord**, and going to it (**Go to puzzle ↗**, or **↗**
+  on its row) opens the hunt board, as for the hunt's general channel.
 - **Ctrl/⌘-click, middle-click or ↗** on a row goes straight to the puzzle's tab, opening
   its sheet if needed.
 - **Mark all read** clears the list (with **Undo** for a few seconds).
@@ -885,6 +894,11 @@ at the top of the dashboard.
 
 - A **group** is a set of puzzles that belong together: a round, usually. Each group has
   its own Discord category and a 6-character **code** (shown on the board, e.g. `SULXHX`).
+- A group with a category of its own also has a **general chat**, named after it
+  (`#plum-general`), for talk about the group as a whole. A meta has a second channel of
+  its own, so talk about the meta stays apart. A puzzle made into a meta where it sits,
+  inside another group's category, has only its own channel until it is
+  [extracted](#discord-categories).
 - Most groups have a **meta**: the puzzle that the others' answers go into. A puzzle that
   contributes its answer **feeds** the meta.
 - A **capstone** is a meta fed by *information* rather than answers; puzzles **inform**
@@ -1838,6 +1852,10 @@ usually also type as a command.
 
 - Each hunt is a set of **categories**: one for the hunt, with its main channel, and one
   per group.
+- Each group's category is headed by its **general chat**, `#<group>-general`, above the
+  meta's channel. Renaming the group renames the chat; if the name is taken it gets a number
+  (`#plum-general-1`). The group's welcome is pinned there, and the meta's in the meta's own
+  channel.
 - Every puzzle gets **its own text channel** in its group's category. Meta channels carry
   an emoji (🧩 metapuzzle, 🧩🧩 a meta of metas, 👑 capstone, 🏃 runaround).
 - Solved puzzles sink below a `———solved———` divider in their category.
@@ -1947,10 +1965,16 @@ chapters, mentioned there beside the dashboard way. The ones you'll meet most:
 | Create a plain group | `!new_group Name` (or `!group Name`, `!g Name`) |
 | Create a capstone or a runaround | `!cs Name` · `!ra Name` |
 | Create a group with a meta named `Name - meta` | `!r Name` |
-| Rename | `!rename_puzzle New Name` (puzzle channel) · `!rename_group New Name` (group's channel) |
+| Rename | `!rename_puzzle New Name` (puzzle channel) · `!rename_group New Name` (group's general chat, or its meta's channel) |
 | Delete | `!delete_puzzle` · `!delete_group` · `!delete_hunt` (each asks first) |
 | Make this puzzle its group's meta | `!make_target` |
 | Heal Discord and Sheets | `!reconcile apply` |
+
+A command typed in a group's general chat acts on that group (`!p` adds a puzzle to it,
+`!info` re-posts its pin), even when the chat sits in another group's category after a
+[fold](#discord-categories). Commands that work on a whole category (`!sync`,
+`!archive_group`, `!archive_category`) do nothing from such a chat, and say what to do
+instead.
 
 The **[command reference](commands.md)** lists every command with its arguments, where to
 run it and who may use it.
@@ -1980,15 +2004,17 @@ Click **New group** at the top right of the hunt board, name it and pick its **T
 > make on that visit to the board.
 
 - **Metapuzzle** (the default): a group with a meta puzzle of the same name.
-- **Group**: a category and a chat channel, with no meta puzzle. Its
+- **Group**: a category and its general chat, with no meta puzzle. Its
   puzzles count as assigned: they are not listed under **Unassigned Feeders**.
 - **Capstone**: fed by *information* rather than answers.
 - **Runaround**: an end-of-hunt group.
 - **Round (Metapuzzle, meta named "X - meta")**: a metapuzzle group whose meta puzzle is
   named `Name - meta`, for a round whose meta hasn't a name of its own yet.
 
-Every group gets a 6-character **code**, shown on the board and on its pinned message in
-Discord.
+Every group gets a Discord category with a **general chat** in it (`#plum-general`); a group
+with a meta also gets the meta's own channel below the chat. If the Discord server has no
+room for all of them, nothing is made and you are told. Every group gets a 6-character
+**code** too, shown on the board and on its pinned message in Discord.
 
 *From Discord,* in the hunt's main channel: `!mp`, `!new_group`, `!cs`, `!ra` and `!r`
 make those five kinds, in that order.
@@ -2054,24 +2080,44 @@ to runaround**, and, in a group's column, **Make this the meta**
 
 - **Change type**: Metapuzzle, Group, Capstone or Runaround. The group's puzzles stay in
   it: converting to a capstone turns their tags into *informs*, and converting to a plain
-  group leaves them as members that feed nothing. Turning a plain **Group** into one of
-  the others makes a meta puzzle for it (the group's chat channel becomes the meta's
-  channel). Its puzzles then feed that meta, with the answers already in placed on it
-  (for a capstone they *inform* it instead).
+  group leaves them as members that feed nothing. The group's general chat stays as it is.
 - **Convert to feeder (keep puzzle)…**: the meta goes back to being an ordinary puzzle.
+  This ends the group, so **its general chat is deleted**; the dialog says in red when
+  people have posted there.
 - **Discord category**: **Extract to own category…** or **Fold into another category…**
   (see [Discord categories](#discord-categories)).
 - **Delete group…**
 
-Changing a group's type to **Group** removes its meta. The meta is *deleted* (after a
-confirmation, its sheet included) only when it is the one the bot made with the group:
-named like the group, or `Name - meta`, in the group's own category, with no separate chat
-channel. Any other meta, including a puzzle you turned into a meta yourself, stays in the
-group as an ordinary puzzle, with its channel and sheet.
+**Changing a meta group to Group** always asks what happens to the meta:
 
-*From Discord,* in the puzzle's channel: `!convert_to_meta`, `!convert_to_capstone`,
-`!convert_to_runaround`, `!convert_to_group`, `!convert_to_metapuzzle` and
-`!convert_to_puzzle`, following the same rules.
+- **Keep … in the group** (chosen to start with): it stays as an ordinary puzzle, with its
+  channel, sheet, answers and notes.
+- **Delete …: its chat, sheet and record**: the puzzle's channel and chat history, sheet
+  and record all go, with any minis. This can't be undone, and the dialog warns you first,
+  saying so if people have posted in its chat.
+
+A group with no Discord category of its own (a meta made where it sat) can only keep the
+puzzle: its channel is all the group has. To undo a meta made that way, **Convert to
+feeder** is usually what you want.
+
+**Changing a plain Group to Metapuzzle, Capstone or Runaround** asks you to confirm. A new
+meta puzzle named after the group is made, with a sheet and a channel of its own. The
+group's puzzles then feed it, with the answers already in placed on it (for a capstone they
+*inform* it instead). If a puzzle named after the group (or `Name - meta`) is already in
+it, such as one you kept when you made the group plain, you are asked "Plum is already in
+this group. Make it the meta?": **Make Plum the meta** keeps its channel, sheet, answers and
+notes and makes nothing; **Make a new meta** makes a second puzzle of the same name.
+
+*From Discord,* in the meta's channel: `!convert_to_capstone`, `!convert_to_runaround`,
+`!convert_to_metapuzzle`, `!convert_to_group` and `!convert_to_puzzle`, following the same
+rules. `!convert_to_group` also works from the group's general chat. It asks with buttons
+(**Keep … in …**, **Delete …**, **Cancel**), asks again before deleting, and changes
+nothing if you don't answer. If it deletes the channel you typed in, the reply goes to the
+group's general chat. `!convert_to_puzzle` asks before deleting a group's general chat
+(**Convert to puzzle**). In a plain group's chat, `!convert_to_meta`,
+`!convert_to_metapuzzle`, `!convert_to_capstone` and `!convert_to_runaround` change the
+group's type, asking about the kept puzzle in the same way. In an ordinary puzzle's channel
+`!convert_to_meta` makes that puzzle a meta where it sits.
 
 ### Making a different puzzle the meta
 
@@ -2081,8 +2127,8 @@ its puzzles, use **Make this the meta** in that puzzle's card menu (it reads *ca
 
 - **In a plain group,** the group becomes a meta group with that puzzle as its meta. The
   other puzzles now feed it, with the answers already in placed on it. The dialog's
-  **Type** makes it a capstone or runaround instead. The group keeps its chat channel
-  beside the new meta's.
+  **Type** makes it a capstone or runaround instead. The group keeps its general chat
+  above the new meta's channel.
 - **In a group that already has a meta,** you choose what happens to the old one: **Keep**
   it in the group as an ordinary puzzle, **Remove** it from the group, or **Delete** it.
   Delete suits the placeholder meta made before the real one turned up: it deletes the
@@ -2110,13 +2156,19 @@ sometimes needs rearranging.
 
 - **Extract to own category…** (the group's `⋮` menu) moves that meta and the puzzles that
   feed *only* it into a fresh Discord category — useful when a meta you promoted in place
-  has outgrown the category it was sharing. The dialog lists exactly which channels move
-  and how many category slots are free. Shared feeders and nested metas stay where they
-  are.
+  has outgrown the category it was sharing. The group gets a general chat at the top of the
+  new category (the one it kept from an earlier fold, else a new one). The dialog lists
+  exactly which channels move and how many category slots are free. Shared feeders and
+  nested metas stay where they are.
 - **Fold into another category…** (shown once the meta has its own category) is the
   reverse: it moves the meta and its puzzles into the destination group's category and
   deletes this meta's category — handy when you're short on categories but have channel
-  room to spare. If the destination would overflow, you're asked to confirm first.
+  room to spare. If the destination would overflow, you're asked to confirm first. If the
+  destination sits in another group's category and that is full, the fold is refused.
+- **The general chat in a fold:** if nobody but the bot has posted in it, it is deleted. If
+  anybody has (a message sent from Puzzle Chat counts), or its history can't be read, it
+  moves with the other channels and stays the group's chat. If the category it then sits
+  in goes away (that group is deleted or folded), the chat is moved, never deleted.
 
 You usually won't need to extract by hand: when a category fills up, the bot automatically
 gives a promoted-in-place meta its own category (the one you're adding to, or the fullest
@@ -2126,13 +2178,14 @@ does this when it actually frees up space.
 *From Discord,* in the meta's own puzzle channel: `!extract_target_to_category` and
 `!consolidate_to <destination>`. If a category's channels end up out of order (solved
 puzzles above the `———solved———` divider, say), `!tidy_category` in any of its channels
-puts them right: general (or the meta, while unsolved) on top, then unsolved puzzles, the
-divider, and solved puzzles below it.
+puts them right: the general chat on top (the group's, or the hunt's), then the meta while
+unsolved, then unsolved puzzles, the divider, and solved puzzles below it.
 
 ### Renaming and deleting
 
 **Renames:** click a puzzle's name at the top of its drawer, or a group's name in
-**Arrange**, then Enter or **✓** to save (Escape or **✕** cancels).
+**Arrange**, then Enter or **✓** to save (Escape or **✕** cancels). Renaming a group renames
+its Discord category and general chat, not its meta.
 
 **Deleting:** a puzzle from its drawer (**Delete puzzle…**) or its `⋮` menu in
 **Arrange**, a group from its `⋮` menu in **Arrange**. Each asks for confirmation — and
@@ -2148,6 +2201,9 @@ an organiser's job for the same reason.
 - **Delete the puzzles too** (*Delete it*, *Delete both*, *Delete all N*): deletes them as
   well, except puzzles shared with another group and other groups' metas, which are kept
   and moved the same way.
+
+Either way, a general chat that another group left in this category when it was
+[folded](#discord-categories) into it is moved to the hunt's general category, not deleted.
 
 Each choice counts only what it really deletes, and the dialog names the puzzles it keeps
 and why. When deleting the puzzles too would delete nothing more (say, a meta of metas
@@ -2172,7 +2228,7 @@ see only this section and the **Canvas view** switch.
   when the tab's name contains the puzzle's), or **The hunt** to make it a hunt working
   sheet, then press **Register**. Rows with nothing chosen are left alone.
 - **Reconcile Discord ↔ Database** is a self-repair pass: it finds missing channels,
-  sheets and tabs and puts them right, refreshes the roll-up tables, the Meta Matching tab
+  sheets and tabs and puts them right, mends each group's general chat (see below), refreshes the roll-up tables, the Meta Matching tab
   and the **Feeds:** links, and in a files-mode hunt puts misplaced or misnamed puzzle
   files back. **Report (dry run)** shows what it would do; **Apply fixes** does it.
   Deleting leftovers that belong to nothing (tabs too, so register any worth keeping first)
@@ -2182,6 +2238,13 @@ see only this section and the **Canvas view** switch.
   and categories and makes no Google Sheets calls, so it is the one to use when the Sheets
   quota is tight; Sheets only checks tabs and files and refreshes the tables, and leaves
   Discord's channels alone. The report says which half was run.
+  On a hunt that isn't archived, the Discord half lists **group_chat_create** (a group with
+  its own category has no chat: one is made, with its welcome), **group_chat_rename** (the
+  chat isn't named `<group>-general`) and **group_chat_move** (the chat is outside its
+  group's category). **group_chat_unclear** is for a plain group with no chat on record
+  whose category holds channels that belong to nothing: one of them is probably the chat,
+  so no chat is made and nothing is deleted. It names them; delete or move all but the real
+  chat and run it again. Applying then says that item needs a person.
 - **Reclaim image storage** deletes pictures nothing points at any more (replaced clue
   pictures, images taken off a puzzle, a deleted canvas). **Report** counts them first;
   the sweep asks you to type `sweep images`. Only pictures more than a day old are
@@ -2194,7 +2257,7 @@ A few tidy-ups exist only as Discord commands, because they are about Discord it
 
 | Command | Where | Does |
 |---|---|---|
-| `!sync` | a group's channel | Tags every channel in the category into the group. |
+| `!sync` | a group's channel | Tags every channel in the category into the group. Does nothing from a general chat outside its group's own category. |
 | `!rebuild` | a group's channel, or the hunt's | Regenerates meta roll-up tables. |
 | `!refresh_pins` | hunt's main channel | Re-posts every pinned message in the hunt with the current layout; run it once on a hunt started before the pins were redesigned. It works in the background, then names any it couldn't refresh. |
 | `!tidy_category` | any channel of the category | Puts the category's channels back in order. A group's category without a solved divider (groups made before 27 November 2026) gets one first. |
@@ -2444,7 +2507,8 @@ Sheets are kept, and the chat stays readable on the dashboard.
 - If the server (the hub, for a team hunt) has an **Archive category** set in Server
   settings, the archive channel goes at the top of it, made if missing; empty leaves it at
   the top level.
-- `!archive_group` and `!archive_channel` do the same for smaller scopes.
+- `!archive_group` and `!archive_channel` do the same for smaller scopes. `!archive_group`
+  does nothing from a general chat that sits outside its own group's category.
 
 Apart from archiving a team hunt to its hub, condensing channels is a Discord-only
 clean-up and deliberately has no dashboard button.
