@@ -42,7 +42,7 @@ makes one. A plain group that has no category and lives in a single channel stor
 unless the channel is a puzzle's: a channel is never both a puzzle's and a group's chat.
 
 **Name.** The group's name plus `-general`: `#plum-general`. Renaming the group renames the chat. A
-clash takes the next free `-2` name, as puzzle channels do.
+clash takes the next free number (`#plum-general-1`), as puzzle channels do.
 
 **Make a group,** of any type: the general chat first, then the target's channel, then the solved
 divider. The group's welcome is pinned in the chat and the meta's in its own channel. If any step
