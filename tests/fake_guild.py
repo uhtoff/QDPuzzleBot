@@ -302,6 +302,8 @@ class World:
         self.puzzle_db = PuzzleDao().fill(self.puzzles)
         self.hunt_db = MagicMock()
         self.hunt_db.get_by_attr.return_value = None
+        self.hunt_db.recorded_channel_ids.side_effect = lambda ids: {
+            cid for cid in ids if cid in (self.hunt.channel_id, self.hunt.voice_channel_id)}
         self.notifier = AsyncMock()
         bot = MagicMock()
         bot.get_cog.return_value = None

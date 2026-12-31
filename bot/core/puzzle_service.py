@@ -1786,21 +1786,45 @@ class PuzzleService:
         report.stray_files are never touched: a file in a hunt's Drive folder
         that reconcile did not create is reported, never deleted.
         *part* is reconcile()'s: ``discord`` deletes channels only (no Google
-        call), ``sheets`` tabs only (*guild* is not read)."""
+        call), ``sheets`` tabs only (*guild* is not read).
+
+        The list is as old as the run plus the wait for a confirm, so each channel
+        is looked up again just before it goes. One that belongs to something now
+        is kept and moved to report.in_use_channels. If that can't be read,
+        nothing more is deleted, tabs included, and report.in_use_unknown is set.
+
+        The caller holds no lock. Each check and its delete run under the hunt's
+        create lock, which a puzzle or group being made holds until its channel is
+        recorded, and layout_lock, under which an extract makes a chat; both are
+        released between channels."""
         if part not in RECONCILE_PARTS:
             raise ValueError(f"unknown reconcile part {part!r}")
         deleted = 0
         failures = 0
-        for channel_id, name in report.orphan_channels if part != PART_SHEETS else ():
-            channel = guild.get_channel(channel_id)
-            if channel is None:
-                continue
-            try:
-                await channel.delete(reason="reconcile: orphan channel (no DB puzzle)")
-                deleted += 1
-            except Exception:  # noqa: BLE001
-                logger.exception("reconcile: failed to delete orphan channel %s", channel_id)
-                failures += 1
+        for channel_id, name in list(report.orphan_channels) if part != PART_SHEETS else ():
+            async with hunt_create_lock(hunt.id), category_layout.layout_lock:
+                channel = guild.get_channel(channel_id)
+                if channel is None:
+                    continue
+                try:
+                    in_use = category_layout.channels_in_use([channel_id])
+                except Exception:  # noqa: BLE001
+                    logger.exception("reconcile: could not read whether channel %s is in "
+                                     "use; deleting nothing more", channel_id)
+                    report.in_use_unknown = True
+                    return deleted, failures
+                if in_use:
+                    logger.warning("reconcile: channel %s (%s) is in use now; kept",
+                                   channel_id, name)
+                    report.orphan_channels.remove((channel_id, name))
+                    report.in_use_channels.append((channel_id, name))
+                    continue
+                try:
+                    await channel.delete(reason="reconcile: orphan channel (no DB puzzle)")
+                    deleted += 1
+                except Exception:  # noqa: BLE001
+                    logger.exception("reconcile: failed to delete orphan channel %s", channel_id)
+                    failures += 1
 
         gsheet_cog = self._gsheet_cog(hunt) if part != PART_DISCORD else None
         if gsheet_cog is not None:

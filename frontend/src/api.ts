@@ -1507,6 +1507,10 @@ export interface ReconcileResult {
   stray_files: { id: string; name: string; url: string | null }[];
   failures: { target: string; error: string }[];
   deleted: number;
+  // The orphan delete: channels it left because they belong to something now, and
+  // whether it stopped because it could not check that.
+  kept_in_use?: number;
+  in_use_unknown?: boolean;
   // The half that was run; the server echoes it.
   part?: ReconcilePart;
 }

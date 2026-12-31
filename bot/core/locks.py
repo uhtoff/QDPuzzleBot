@@ -217,7 +217,8 @@ async def hunt_create_lock(hunt_id):
     no cycle. Keep it that way: acquiring a puzzle lock inside this would.
 
     !reconcile's group chat step holds it too (after the group's locks, before
-    layout_lock), so it never sees a group whose chat is still being made."""
+    layout_lock), so it never sees a group whose chat is still being made. So does
+    its orphan delete, for one channel at a time (before layout_lock)."""
     async with _HUNT_CREATE_LOCKS[hunt_id]:
         yield
 

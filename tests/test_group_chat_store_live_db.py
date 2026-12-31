@@ -95,3 +95,23 @@ async def test_the_dashboard_finds_a_chats_hunt_and_lists_the_hunts_chats():
         assert await data.get_group_chats(live_hunt_id() + 1_000_000) == []
     finally:
         _drop(a, b, bare)
+
+
+def test_a_hunts_recorded_channels_are_found():
+    """Its general and voice channels and a multi-team hunt's two, and no other id."""
+    from bot.store import HuntJsonDb
+    ids = [7_000_000_000_000_011 + i for i in range(5)]
+    old = HuntJsonDb.get_by_attr(id=live_hunt_id())
+    team = _exec("INSERT INTO multi_team_hunts (hub_guild_id, name, no_spoiler_channel_id, "
+                 "finishers_channel_id, created_at) VALUES (1, 'chat-mt', %s, %s, NOW())",
+                 (ids[2], ids[3]))
+    try:
+        _exec("UPDATE hunts SET channel_id = %s, voice_channel_id = %s WHERE id = %s",
+              (ids[0], ids[1], old.id))
+        assert HuntJsonDb.recorded_channel_ids(ids) == set(ids[:4])
+        assert HuntJsonDb.recorded_channel_ids([ids[1], ids[4]]) == {ids[1]}
+        assert HuntJsonDb.recorded_channel_ids(()) == set()
+    finally:
+        _exec("UPDATE hunts SET channel_id = %s, voice_channel_id = %s WHERE id = %s",
+              (old.channel_id or None, old.voice_channel_id or None, old.id))
+        _exec("DELETE FROM multi_team_hunts WHERE id = %s", (team,))

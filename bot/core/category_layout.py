@@ -792,6 +792,16 @@ def _live_channel_ids(owner, channel_ids, going) -> set:
                if group_id != own_group})
 
 
+def channels_in_use(channel_ids) -> set:
+    """Those of *channel_ids* the database gives to anything at all: a puzzle, a
+    group's general chat, or a hunt. For a delete that has no owner whose
+    channels are meant to go (`!reconcile apply orphans`). Read afresh each
+    call; raises when the database can't be read, and then nothing may go."""
+    from bot.store import HuntJsonDb
+    ids = list(channel_ids)
+    return _live_channel_ids(None, ids, ()) | HuntJsonDb.recorded_channel_ids(ids)
+
+
 async def _channel_ids_in(guild, categories) -> dict:
     """{category id: ids of the channels in it}, asked of Discord: for a moment
     after a move the cache still shows the old place. The cache if Discord

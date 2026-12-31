@@ -1863,6 +1863,20 @@ class Puzzles(commands.Cog):
             lines.append(f"\n{line}" if line.startswith("**") else line)
         return "\n".join(lines)
 
+    @staticmethod
+    def _format_orphans_deleted(report, deleted, failed):
+        """What the orphan delete did, and what it left. The dashboard says the
+        same (orphansDeletedMessage in ReconcilePanel.tsx)."""
+        msg = f":white_check_mark: Deleted {deleted} orphan(s)."
+        if kept := len(report.in_use_channels):
+            msg += f" {kept} channel{' was' if kept == 1 else 's were'} kept: in use now."
+        if failed:
+            msg += f" :warning: {failed} could not be deleted."
+        if report.in_use_unknown:
+            msg += (" :warning: I couldn't check which channels are in use, so nothing "
+                    "more was deleted. Run it again to finish.")
+        return msg
+
     @commands.hybrid_command(description="Reconcile Discord + Sheets against the DB (organiser only)")
     @app_commands.describe(
         mode="apply to fix what is found; leave empty for a report only",
@@ -1910,10 +1924,7 @@ class Puzzles(commands.Cog):
             if await self._confirm_destructive(ctx, desc):
                 deleted, failed = await self.service.delete_orphans(
                     ctx.guild, hunt, report, part=run_part)
-                msg = f":white_check_mark: Deleted {deleted} orphan(s)."
-                if failed:
-                    msg += f" :warning: {failed} could not be deleted."
-                await ctx.send(msg)
+                await ctx.send(self._format_orphans_deleted(report, deleted, failed))
 
     @commands.hybrid_command(
         description="Add/refresh emoji glyphs on every target channel in this hunt")

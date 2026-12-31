@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { ReconcilePanel, reconcileAppliedMessage, reconcilePartNote } from "./ReconcilePanel";
+import {
+  ReconcilePanel, orphansDeletedMessage, reconcileAppliedMessage, reconcilePartNote,
+} from "./ReconcilePanel";
 
 function html() {
   return renderToStaticMarkup(
@@ -55,5 +57,21 @@ describe("reconcileAppliedMessage", () => {
       "Reconcile applied 0 fix(es). 1 item needs a person: see the list.");
     expect(of("channel_create", "group_chat_unclear", "round_category_broken")).toBe(
       "Reconcile applied 1 fix(es). 2 items need a person: see the list.");
+  });
+});
+
+describe("orphansDeletedMessage", () => {
+  it("says how many channels were kept because they are in use now", () => {
+    expect(orphansDeletedMessage({ deleted: 2 })).toBe("Deleted 2 orphan(s).");
+    expect(orphansDeletedMessage({ deleted: 2, kept_in_use: 1, in_use_unknown: false })).toBe(
+      "Deleted 2 orphan(s). 1 channel was kept: in use now.");
+    expect(orphansDeletedMessage({ deleted: 0, kept_in_use: 3 })).toBe(
+      "Deleted 0 orphan(s). 3 channels were kept: in use now.");
+  });
+
+  it("says when it stopped because it could not check", () => {
+    expect(orphansDeletedMessage({ deleted: 0, kept_in_use: 0, in_use_unknown: true })).toBe(
+      "Deleted 0 orphan(s). The bot couldn't check which channels are in use, so nothing " +
+      "more was deleted. Run it again to finish.");
   });
 });

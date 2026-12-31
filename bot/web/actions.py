@@ -4275,7 +4275,10 @@ async def reconcile(uid):
     It limits the orphan delete the same way.
 
     Returns {ok, part, actions, orphan_channels, orphan_tabs, stray_files,
-    deleted, failures}. stray_files (files hunts) are reported only, never deleted.
+    deleted, kept_in_use, in_use_unknown, failures}. stray_files (files hunts) are
+    reported only, never deleted. kept_in_use: how many channels the orphan delete
+    left because they belong to something now; in_use_unknown: it stopped because
+    that could not be read.
     """
     ctx, hunt_obj, cog, guild, err = await _route_ctx(
         _visible_hunt_by_uid(uid), tier="organiser")
@@ -4330,6 +4333,8 @@ async def reconcile(uid):
                         for fid, name in report.stray_files],
         "failures": [{"target": t, "error": e} for t, e in report.failures],
         "deleted": deleted,
+        "kept_in_use": len(report.in_use_channels),
+        "in_use_unknown": report.in_use_unknown,
     })
 
 

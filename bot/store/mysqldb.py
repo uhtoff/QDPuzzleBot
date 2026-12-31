@@ -269,6 +269,21 @@ class MySQLHuntJsonDb(_MySQLBaseDb):
             "SELECT * FROM `hunts` WHERE `voice_channel_id` = %s LIMIT 1", (channel_id,))
         return HuntData.import_dict(row) if row else None
 
+    def recorded_channel_ids(self, channel_ids) -> set:
+        """Those of *channel_ids* recorded for a hunt: its general channel, its voice
+        channel, or a channel shared by the teams of a multi-team hunt."""
+        ids = tuple(channel_ids)
+        if not ids:
+            return set()
+        columns = (("hunts", "channel_id"), ("hunts", "voice_channel_id"),
+                   ("multi_team_hunts", "no_spoiler_channel_id"),
+                   ("multi_team_hunts", "finishers_channel_id"))
+        marks = ",".join(["%s"] * len(ids))
+        rows = self._fetch_all(
+            " UNION ".join(f"SELECT `{column}` AS id FROM `{table}` WHERE `{column}` IN ({marks})"
+                           for table, column in columns), ids * len(columns))
+        return {int(row["id"]) for row in rows}
+
     def get_by_name_for_guild(self, name, guild_snowflake):
         """Retrieve a Hunt by name, scoped to the Discord guild that owns it (M6).
 

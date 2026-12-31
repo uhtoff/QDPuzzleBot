@@ -675,6 +675,7 @@ async def test_collect_orphan_tabs_skips_structural_tabs():
 # Task 5: Orphan deletion
 # --------------------------------------------------------------------------
 
+@patch("bot.core.category_layout.channels_in_use", MagicMock(return_value=set()))
 def test_delete_orphans_deletes_channels_and_tabs():
     chan = AsyncMock()
     chan.delete = AsyncMock()
@@ -2098,6 +2099,7 @@ def _orphans_of_both_kinds():
     return chan, guild, gcog, report
 
 
+@patch("bot.core.category_layout.channels_in_use", MagicMock(return_value=set()))
 def test_delete_orphans_discord_only_deletes_channels_and_no_tab():
     chan, guild, gcog, report = _orphans_of_both_kinds()
     svc = _service_with_gsheet(gcog)
