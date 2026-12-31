@@ -4811,6 +4811,7 @@ class Puzzles(commands.Cog):
 
         Usage: `!extract_target_to_category`
         Run in the meta's own target-puzzle channel. Organisers/admins only.
+        The group gets a general chat there, or keeps the one it has.
         Dashboard: "Extract to own category…" in the meta's menu in Arrange."""
         hunt = self.get_hunt(ctx)
         meta = self.get_tag_group(ctx)
@@ -4876,6 +4877,8 @@ class Puzzles(commands.Cog):
         Usage: `!consolidate_to <destination-code> [sheets]`
         Run in the meta's own target-puzzle channel. Organisers/admins only.
         Not done lightly: it deletes this meta's category and moves its puzzles.
+        Its general chat moves too if anybody has posted in it; an unused one is
+        deleted.
         If the destination group has a spreadsheet of its own, this meta's
         puzzles that are in files of their own become tabs in it, and their
         links change. Add `sheets` to move tabs that are already in another
@@ -4939,12 +4942,25 @@ class Puzzles(commands.Cog):
         Usage: `!convert_to_puzzle`
         Example: `!convert_to_puzzle`
         Run in a meta puzzle's channel; other puzzles can no longer be tagged to it.
-        Organisers/admins only. Alias: `!convert_to_feeder`."""
+        Its group ends, so the group's general chat is deleted: if it has one, you
+        are asked first. Organisers/admins only. Alias: `!convert_to_feeder`."""
+        # Hybrid-friendly sending: the question can outlast a slash command's window.
+        if ctx.interaction:
+            await ctx.defer()
         if (puzzle := self.get_puzzle(ctx)) is None:
             await ctx.channel.send(":x: This doesn't appear to be a puzzle.")
             return
         elif puzzle.is_target is False:
             await ctx.channel.send(":x: This puzzle is already a feeder.")
+            return
+
+        # Asked with no lock held, so a waiting question never holds up a
+        # dashboard write; what was asked about is checked again under it.
+        asked = TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id)
+        if asked is not None and group_chat.channel(ctx.guild, asked) is None:
+            asked = None        # no chat to lose: nothing to ask
+        if asked is not None and not await self._confirm_group_chat_goes(ctx, puzzle, asked):
+            await ctx.send(":x: Cancelled — nothing changed.")
             return
 
         # Target + every member, in ONE sorted acquisition (H5) — the same set the
@@ -4958,6 +4974,12 @@ class Puzzles(commands.Cog):
         try:
             async with puzzles_lock(convert_lock_ids(puzzle_id=puzzle.id)):
                 puzzle = PuzzleJsonDb.get_by_attr(id=puzzle.id) or puzzle
+                if asked is not None:
+                    owner = TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id)
+                    if owner is None or owner.id != asked.id:
+                        await ctx.send(f":x: {puzzle.name} is no longer {asked.name}'s "
+                                       "target — nothing changed.")
+                        return
                 await self.service.convert_to_puzzle(ctx.guild, self.get_hunt(ctx), puzzle)
         except RuntimeError as e:
             await ctx.send(f":x: {e}")
@@ -4969,6 +4991,19 @@ class Puzzles(commands.Cog):
         await ctx.send(
             ":white_check_mark: I've converted this puzzle into a feeder, other puzzles can no longer be tagged to it."
         )
+
+    async def _confirm_group_chat_goes(self, ctx, puzzle, tag_group) -> bool:
+        """Ask before !convert_to_puzzle ends *tag_group*, which has a general chat.
+        True only on Convert."""
+        used = await self.service.group_chat_used(ctx.guild, tag_group)
+        confirm = ConfirmView(ctx.author.id, confirm_label="Convert to puzzle")
+        confirm.message = await ctx.send(
+            f"This makes {puzzle.name} an ordinary puzzle and ends the group "
+            f"{tag_group.name}: its general chat (and chat history) is deleted."
+            + (" **People have posted in its general chat.**" if used else "")
+            + " This can't be undone.", view=confirm)
+        await confirm.wait()
+        return confirm.value is True
 
     def get_settings(self, ctx):
         data = None
@@ -7562,6 +7597,10 @@ class Puzzles(commands.Cog):
         thread_name = hunt_archive.thread_name_for_channel(channel)
         await hunt_archive.archive_and_delete_channel(
             ctx.bot, archive_to, webhook, channel, thread_name=thread_name)
+        # Any group's general chat, not only this category's: the group has none now.
+        chat_of = TagGroupJsonDb.get_by_chat_channel(channel.id)
+        if chat_of is not None:
+            TagGroupJsonDb.set_chat_channel(chat_of.id, None)
         return True
 
     @commands.command()
@@ -7593,6 +7632,11 @@ class Puzzles(commands.Cog):
         # Delete the channels without many messages and move the others to the end of the main category
         # TODO Look at the channel move method
         for channel in solved_category.channels:
+            if TagGroupJsonDb.get_by_chat_channel(channel.id) is not None:
+                # A group's general chat is moved however quiet, under its own name.
+                last_position += 1
+                await channel.edit(category=hunt_category, position=last_position)
+                continue
             num_messages = len([m async for m in channel.history(limit=10)])
             if num_messages > 7:
                 last_position += 1

@@ -3140,6 +3140,12 @@ class PuzzleService:
         return channel is not None and await group_chat.has_posts(
             channel, self.bot.user.id, ignore_message_id=ignore_message_id)
 
+    async def group_chat_used(self, guild, tag_group) -> bool:
+        """Whether people have posted in *tag_group*'s general chat, for the warning
+        before it is deleted. False when it has none."""
+        chat = group_chat.channel(guild, tag_group) if guild is not None else None
+        return chat is not None and await group_chat.has_posts(chat, self.bot.user.id)
+
     async def _delete_old_target(self, guild, hunt, old):
         """Delete *old*, already demoted from its group's target, through
         delete_puzzle. Returns ``(OldTargetDeletion, all_gone, sheet_error)``:
@@ -5549,6 +5555,7 @@ class PuzzleService:
             # delete_round/delete_hunt), or the categories are orphaned with
             # no map left to find them by. Legacy single-category rounds keep
             # today's behaviour: everything stays physically in place.
+            chat = group_chat.channel(guild, target_group) if guild is not None else None
             if guild is not None and category_layout.is_split(
                     target_group, TagGroupCategoryDb):
                 await self._teardown_converted_group_categories(
@@ -5567,6 +5574,10 @@ class PuzzleService:
                        if isinstance(group_file, str) and group_file
                        and sheet_location.groups_get_files(hunt) else [])
             TagGroupJsonDb.delete(target_group.id)
+            if chat is not None:
+                # The group has ended, so its chat goes, wherever it sits (user,
+                # 2026-12-31). After the row: what was said can't be got back.
+                await self._safe_delete_channel(guild, chat.id)
             if members or (isinstance(group_file, str) and group_file
                            and sheet_location.groups_get_files(hunt)):
                 # The group is gone, as if deleted keeping its puzzles (user,
@@ -5660,20 +5671,113 @@ class PuzzleService:
         they're also tagged to, else the hunt's general container — then tear
         the categories and join rows down. Best-effort per channel: one that
         cannot be relocated is left in place and protected from the category
-        teardown, mirroring delete_round's keep_puzzles handling."""
+        teardown, mirroring delete_round's keep_puzzles handling. So are the
+        channels of other groups folded in here: their chats and their puzzles."""
         owned = {r.category_id
                  for r in category_layout.group_categories(tag_group, TagGroupCategoryDb)}
-        keep_ids = set()
-        for member in PuzzleJsonDb.get_all_from_tag_group(tag_group.id):
+        chats, stuck = await self._move_out_other_chats(guild, hunt, tag_group)
+        # The group's own chat is the caller's to delete, once the group has gone.
+        keep_ids = {chat.id for chat in chats} | {group_chat.channel_id(guild, tag_group)}
+        members = PuzzleJsonDb.get_all_from_tag_group(tag_group.id)
+        for member in members:
             if not member.channel_id:
                 continue
             channel = guild.get_channel(member.channel_id)
             if channel is None or channel.category_id not in owned:
                 continue
-            if not await self._relocate_kept_puzzle(guild, hunt, tag_group, member, channel):
+            # *owned*: a nested meta's home is one of these categories, and "it is
+            # home already" must not pass for moved out.
+            if not await self._relocate_kept_puzzle(
+                    guild, hunt, tag_group, member, channel, owned):
                 keep_ids.add(member.channel_id)
-        await category_layout.delete_group_categories(
-            guild, tag_group, TagGroupCategoryDb, keep_channel_ids=frozenset(keep_ids))
+        not_moved = await self._move_out_foreign_puzzles(
+            guild, hunt, owned, {p.channel_id for p in members if p.channel_id})
+        keep_ids |= {p.channel_id for p in not_moved}
+        standing = frozenset(chat.category_id for chat in stuck)
+        if not await category_layout.delete_group_categories(
+                guild, tag_group, TagGroupCategoryDb, keep_channel_ids=frozenset(keep_ids),
+                keep_category_ids=standing) and tag_group.category_id not in standing:
+            # The moves above shrank the group enough for the background
+            # clean-up to undo its split: one category is left.
+            await self._delete_single_category(guild, tag_group.category_id)
+
+    async def _delete_single_category(self, guild, category_id):
+        """Delete the one category of a group that is not split, and its solved
+        line. No other channel is deleted. Logs, never raises."""
+        category = category_layout._category_by_id(guild, category_id)
+        if category is None:
+            return
+        for ch in list(category.channels):
+            if getattr(ch, "name", "") == self._SOLVE_DIVIDER_NAME:
+                try:
+                    await ch.delete(reason=self._DISCORD_DELETE_REASON)
+                except Exception:
+                    logger.exception("could not delete the solved line of category %s",
+                                     category_id)
+        try:
+            await category.delete(reason=self._DISCORD_DELETE_REASON)
+        except Exception:
+            logger.exception("could not delete category %s", category_id)
+
+    async def _move_out_other_chats(self, guild, hunt, tag_group) -> tuple[list, list]:
+        """Before *tag_group*'s categories are torn down, move every other
+        group's chat in them to the hunt's general category, as those groups'
+        own puzzle channels are. Returns ``(chats, stuck)``: every such chat,
+        and those still where they were. The caller must delete none of *chats*
+        (the cache can go on showing a moved one in its old category), nor the
+        category of a *stuck* one."""
+        chats = []
+        for category_id in {tag_group.category_id} | {
+                row.category_id for row in TagGroupCategoryDb.get_for_group(tag_group.id)}:
+            category = category_layout._category_by_id(guild, category_id)
+            if category is not None:
+                chats += group_chat.other_groups_chats(category, tag_group)
+        stuck = []
+        for chat in chats:
+            was_in = chat.category_id
+            if await category_layout.move_channel_to_owner(
+                    guild, hunt, HuntCategoryDb, chat, False):
+                await self._wait_until_left(chat, was_in)
+            if chat.category_id == was_in:
+                logger.warning("chat %s could not be moved out of category %s, which is "
+                               "left standing", chat.id, was_in)
+                stuck.append(chat)
+            else:
+                await self._name_moved_chat(chat, TagGroupJsonDb.get_by_chat_channel(chat.id))
+        return chats, stuck
+
+    async def _name_moved_chat(self, chat, tag_group):
+        """Give *chat*, just moved, the name it should have where it is now: the
+        plain one may be taken there, or free again. Logs, never raises."""
+        try:
+            want = group_chat.name_for(chat, tag_group.name)
+            if self.needs_rename(chat, want):
+                await self.safe_rename(chat, want)
+        except Exception:  # noqa: BLE001
+            logger.warning("could not rename the moved chat %s", chat.id, exc_info=True)
+
+    async def _move_out_foreign_puzzles(self, guild, hunt, category_ids,
+                                        member_channel_ids) -> list:
+        """Move the puzzle channels in *category_ids* that are not in
+        *member_channel_ids* (a folded group's own puzzles) to the hunt's general
+        category. Returns the puzzles whose channels would not move."""
+        not_moved = []
+        for category_id in category_ids:
+            category = category_layout._category_by_id(guild, category_id)
+            if category is None:
+                continue
+            for channel in list(category.channels):
+                if getattr(channel, "name", "") == self._SOLVE_DIVIDER_NAME:
+                    continue
+                if channel.id in member_channel_ids:
+                    continue
+                foreign_puzzle = PuzzleJsonDb.get_by_attr(channel_id=channel.id)
+                if foreign_puzzle is None:
+                    continue
+                if not await category_layout.move_channel_to_owner(
+                        guild, hunt, HuntCategoryDb, channel, foreign_puzzle.solved):
+                    not_moved.append(foreign_puzzle)
+        return not_moved
 
     def feeders_orphaned_by_convert(self, puzzle):
         """Read-only: the feeders that converting *puzzle* back to a feeder would
@@ -5963,6 +6067,11 @@ class PuzzleService:
         contribution row on an unrelated meta's sheet. The protected puzzle's
         channel is relocated out of the round category (below).
         """
+        # First, before anything is deleted.
+        other_chats, stuck_chats = (
+            await self._move_out_other_chats(guild, hunt, tag_group)
+            if guild is not None else ([], []))
+        standing_category_ids = {chat.category_id for chat in stuck_chats}
         narrow = keep_puzzles
         all_puzzles = PuzzleJsonDb.get_all_from_tag_group(tag_group.id)
 
@@ -6003,7 +6112,7 @@ class PuzzleService:
             and p.has_edge(tag_group.id, "feeds")
         ]
 
-        failed_channels = []
+        failed_channels = [chat.name for chat in stuck_chats]
         other_fed_group_ids = set()
         clue_targets: set = set()
         deleted_files = set()
@@ -6071,7 +6180,8 @@ class PuzzleService:
                 "delete_round: failed to redraw clue targets %s after deleting "
                 "member puzzles of group %s", clue_failed, tag_group.id)
 
-        relocation_failed_channel_ids = set()
+        # Channels the teardown below must not delete.
+        kept_channel_ids = {chat.id for chat in other_chats}
         if to_keep and guild is not None:
             owned_category_ids = {tag_group.category_id} if tag_group.category_id else set()
             owned_category_ids |= {
@@ -6086,7 +6196,7 @@ class PuzzleService:
                 if not await self._relocate_kept_puzzle(
                         guild, hunt, tag_group, puzzle, channel, owned_category_ids):
                     failed_channels.append(puzzle.name)
-                    relocation_failed_channel_ids.add(puzzle.channel_id)
+                    kept_channel_ids.add(puzzle.channel_id)
 
         # Both modes: the group's chat is part of its own footprint. A full
         # delete used to skip it, and the legacy single-category teardown below
@@ -6111,23 +6221,11 @@ class PuzzleService:
             foreign_owned_category_ids |= {
                 row.category_id for row in TagGroupCategoryDb.get_for_group(tag_group.id)
             }
-            member_channel_ids = {p.channel_id for p in all_puzzles if p.channel_id}
-            for category_id in foreign_owned_category_ids:
-                category = category_layout._category_by_id(guild, category_id)
-                if category is None:
-                    continue
-                for channel in list(category.channels):
-                    if getattr(channel, "name", "") == self._SOLVE_DIVIDER_NAME:
-                        continue
-                    if channel.id in member_channel_ids:
-                        continue
-                    foreign_puzzle = PuzzleJsonDb.get_by_attr(channel_id=channel.id)
-                    if foreign_puzzle is None:
-                        continue
-                    if not await category_layout.move_channel_to_owner(
-                            guild, hunt, HuntCategoryDb, channel, foreign_puzzle.solved):
-                        failed_channels.append(foreign_puzzle.name)
-                        relocation_failed_channel_ids.add(channel.id)
+            for foreign_puzzle in await self._move_out_foreign_puzzles(
+                    guild, hunt, foreign_owned_category_ids,
+                    {p.channel_id for p in all_puzzles if p.channel_id}):
+                failed_channels.append(foreign_puzzle.name)
+                kept_channel_ids.add(foreign_puzzle.channel_id)
 
         if guild is not None:
             # Split rounds own several categories (unsolved/solved/overflow); delete
@@ -6139,21 +6237,10 @@ class PuzzleService:
             # tag_group row, so deleting that first would wipe the rows this reads.
             if not await category_layout.delete_group_categories(
                 guild, tag_group, TagGroupCategoryDb,
-                keep_channel_ids=frozenset(relocation_failed_channel_ids),
-            ) and tag_group.category_id:
-                category = discord.utils.get(guild.categories, id=tag_group.category_id)
-                if category is not None:
-                    for ch in list(category.channels):
-                        if getattr(ch, "name", "") == self._SOLVE_DIVIDER_NAME:
-                            try:
-                                await ch.delete(reason=self._DISCORD_DELETE_REASON)
-                            except Exception:
-                                logger.exception("delete_round: could not delete divider channel")
-                    try:
-                        await category.delete(reason=self._DISCORD_DELETE_REASON)
-                    except Exception:
-                        logger.exception("delete_round: could not delete category %s",
-                                         tag_group.category_id)
+                keep_channel_ids=frozenset(kept_channel_ids),
+                keep_category_ids=frozenset(standing_category_ids),
+            ) and tag_group.category_id not in standing_category_ids:
+                await self._delete_single_category(guild, tag_group.category_id)
 
         TagGroupJsonDb.delete(tag_group.id)
         category_order.schedule(guild, hunt)
@@ -7090,7 +7177,9 @@ class PuzzleService:
         Moves meta's target channel + exclusive plain feeders into a freshly cloned
         category, flips ``meta.category_id`` from the target channel id to the new
         category id (so the group becomes an ordinary single-category owner), and
-        triggers consolidation on any source categories it emptied.
+        triggers consolidation on any source categories it emptied. The group's
+        general chat heads the category: the one it kept from an earlier fold,
+        else a new one.
 
         Raises RuntimeError("already_own_category") if meta already owns a real
         category, "no_category_space" at the guild category cap, or
@@ -7127,7 +7216,11 @@ class PuzzleService:
             # feeders. Sub-metas never appear here (excluded by select_extract_puzzles).
             unsolved = [p for p in puzzles if not p.solved]
             solved = [p for p in puzzles if p.solved]
-            pos = 0
+            chat, chat_made, chat_source = await self._chat_into_new_category(
+                guild, meta, new_category)
+            if chat_source is not None:
+                sources.add(chat_source)
+            pos = 0 if chat is None else 1
             for p in unsolved:
                 channel = guild.get_channel(p.channel_id)
                 if channel is None:
@@ -7160,6 +7253,16 @@ class PuzzleService:
             TagGroupJsonDb.commit(meta)
             await self._refresh_channel_glyph(guild, hunt, target_puzzle)
 
+        if chat is not None:
+            await self._name_moved_chat(chat, meta)
+        if chat_made:
+            try:
+                await self.notifier.welcome(
+                    guild, hunt, tag_group=meta, puzzle=None, channel=chat)
+            except Exception:  # noqa: BLE001
+                logger.warning("extract_target_to_category: no welcome in the chat of group %s",
+                               meta.id, exc_info=True)
+
         # Consolidate each vacated source so the previous owner folds/un-splits.
         for cid in sources:
             src = category_layout._category_by_id(guild, cid)
@@ -7168,8 +7271,29 @@ class PuzzleService:
         category_order.schedule(guild, hunt)
         return new_category
 
-    def _channels_to_consolidate(self, guild, hunt, meta):
+    async def _chat_into_new_category(self, guild, meta, category):
+        """Put *meta*'s general chat at the top of *category*, just made for it by
+        an extract: the chat it has, else a new one. Returns ``(chat, made,
+        source_category_id)``, or ``(None, False, None)`` when that failed: the
+        extract goes on, a chat that would not move stays the group's where it is,
+        and !reconcile makes a missing one. Caller holds layout_lock."""
+        chat = group_chat.channel(guild, meta)
+        made = chat is None
+        try:
+            if chat is None:
+                chat = await group_chat.make(guild, meta, category)
+            source = None if made else chat.category_id
+            await chat.edit(category=category, position=0)
+        except Exception:  # noqa: BLE001
+            logger.exception("extract_target_to_category: no chat in group %s's new category",
+                             meta.id)
+            return None, False, None
+        return chat, made, source
+
+    def _channels_to_consolidate(self, guild, hunt, meta, chat=None):
         """(channels_with_puzzle, owned_categories) to move when consolidating *meta*.
+        *chat*: the group's own chat, first, when it moves too; one that is not
+        given is left out. Other groups' chats in its categories always ride along.
 
         Category-owning meta: every non-divider channel across its owned categories
         (primary + split rows); nested channel-home metas ride along. Channel-home
@@ -7183,7 +7307,7 @@ class PuzzleService:
             all_groups = TagGroupJsonDb.get_all(hunt.id)
             target_ids = {g.target_puzzle_id for g in all_groups if g.target_puzzle_id}
             puzzles = select_extract_puzzles(meta, target_puzzle, members, target_ids)
-            moves = []
+            moves: list[tuple[Any, Any]] = [(chat, None)] if chat is not None else []
             for p in puzzles:
                 ch = guild.get_channel(p.channel_id)
                 if ch is not None:
@@ -7195,10 +7319,11 @@ class PuzzleService:
                 cat = category_layout._category_by_id(guild, row.category_id)
                 if cat is not None and cat.id not in {c.id for c in owned}:
                     owned.append(cat)
-        moves = []
+        own_chat_id = group_chat.channel_id(guild, meta)
+        moves = [(chat, None)] if chat is not None else []
         for cat in owned:
             for ch in list(cat.channels):
-                if ch.name == SOLVE_DIVIDER:
+                if ch.name == SOLVE_DIVIDER or ch.id == own_chat_id:
                     continue
                 moves.append((ch, PuzzleJsonDb.get_by_attr(channel_id=ch.id)))
         return moves, owned
@@ -7229,9 +7354,13 @@ class PuzzleService:
     async def consolidate_to(self, guild, hunt, meta, destination, force=False):
         """Fold *meta* into *destination*'s category, reverting meta to channel-home.
 
+        Its general chat is deleted if nobody has posted in it. A used one moves
+        with the group's channels and stays its chat, as do the used chats of
+        groups folded in here before (user, 2026-12-31).
+
         Raises RuntimeError("no_target_puzzle") if meta's target is missing,
-        "discord_error" if the one request that moves the channels failed
-        (channels moved before the failed request stay moved; try again),
+        "discord_error" if the one request that moves the channels failed, or a
+        chat would not move (channels already moved stay moved; try again),
         "bad_destination" if the destination has no category, or "would_overflow"
         if placing the channels would push the destination past the soft cap and not
         *force*. Returns *destination*."""
@@ -7244,7 +7373,15 @@ class PuzzleService:
         if dest_primary is None:
             raise RuntimeError("bad_destination")
 
-        moves, owned = self._channels_to_consolidate(guild, hunt, meta)
+        chat = group_chat.channel(guild, meta)
+        used_chat = (chat if chat is not None
+                     and await group_chat.has_posts(chat, self.bot.user.id) else None)
+        moves, owned = self._channels_to_consolidate(guild, hunt, meta, used_chat)
+        moving_chats: list[tuple[Any, Any]] = (
+            [(used_chat, meta)] if used_chat is not None else [])
+        for category in owned:
+            moving_chats += [(other, TagGroupJsonDb.get_by_chat_channel(other.id))
+                             for other in group_chat.other_groups_chats(category, meta)]
         incoming = sum(1 for _c, p in moves if not getattr(p, "solved", False))
         if (not force and not category_layout.is_split(destination, TagGroupCategoryDb)
                 and category_layout.puzzle_count(dest_primary) + incoming
@@ -7287,23 +7424,24 @@ class PuzzleService:
         # Otherwise the destination is split, or will have to split to take
         # them: each channel is placed by the layout's own rules, one at a time.
         for channel, puzzle in ([] if together else moves):
-            solved = getattr(puzzle, "solved", False)
-            was_in = getattr(channel, "category_id", None)
-            if getattr(puzzle, "is_target", False):
-                moved = await self._place_channel_in_category(dest_primary, channel, solved)
-            else:
-                moved = await category_layout.move_channel_to_owner(
-                    guild, destination, TagGroupCategoryDb, channel, solved)
-            if moved:
-                # Each single move renumbers every text channel in the server
-                # from the cache: wait until the cache shows THIS move before
-                # the next one is worked out from it.
-                await self._wait_until_left(channel, was_in)
-            if not moved or getattr(channel, "category_id", None) in owned_ids:
+            if not await self._fold_one_channel(
+                    guild, destination, dest_primary, channel, puzzle, owned_ids):
                 keep_ids.add(channel.id)
-                logger.warning(
-                    "consolidate_to: channel %s not relocated out of the source; "
-                    "leaving it in place", getattr(channel, "id", "?"))
+
+        # A chat still in a doomed category stops the fold: the group keeps its
+        # category, nothing is deleted, and a second try moves the rest.
+        if any(moving.id in keep_ids for moving, _owner in moving_chats):
+            raise RuntimeError("discord_error")
+        if chat is not None and used_chat is None:
+            # Nobody had posted when the fold began: read again, now that it is
+            # about to go.
+            if not await group_chat.delete_if_unused(chat, meta, self.bot.user.id):
+                if not await self._fold_one_channel(
+                        guild, destination, dest_primary, chat, None, owned_ids):
+                    raise RuntimeError("discord_error")
+                moving_chats.append((chat, meta))
+            # Gone, or moved: the cache may not show it yet.
+            keep_ids.add(chat.id)
 
         if owned:
             if not await category_layout.delete_group_categories(
@@ -7331,7 +7469,33 @@ class PuzzleService:
         meta.category_id = target_puzzle.channel_id
         TagGroupJsonDb.commit(meta)
         await self._refresh_channel_glyph(guild, hunt, target_puzzle)
+        for moved_chat, owner in moving_chats:
+            await self._name_moved_chat(moved_chat, owner)
         return destination
+
+    async def _fold_one_channel(self, guild, destination, dest_primary, channel, puzzle,
+                                owned_ids) -> bool:
+        """Move one channel of a fold by the layout's own rules. False (logged)
+        when it is still in one of *owned_ids*, the categories about to go, or
+        would not move."""
+        solved = getattr(puzzle, "solved", False)
+        was_in = getattr(channel, "category_id", None)
+        if getattr(puzzle, "is_target", False):
+            moved = await self._place_channel_in_category(dest_primary, channel, solved)
+        else:
+            moved = await category_layout.move_channel_to_owner(
+                guild, destination, TagGroupCategoryDb, channel, solved)
+        if moved:
+            # Each single move renumbers every text channel in the server
+            # from the cache: wait until the cache shows THIS move before
+            # the next one is worked out from it.
+            await self._wait_until_left(channel, was_in)
+        if not moved or getattr(channel, "category_id", None) in owned_ids:
+            logger.warning(
+                "consolidate_to: channel %s not relocated out of the source; "
+                "leaving it in place", getattr(channel, "id", "?"))
+            return False
+        return True
 
     @pushes_board(matching=_not_a_mini)
     async def rename_puzzle(self, guild, hunt, puzzle, name, on_channel_clash="suffix"):
@@ -10985,7 +11149,7 @@ class PuzzleService:
         server) and a category holding a failed channel is kept. A re-run
         finishes a partial one: the hub channel is found again by its topic, and
         threads already completely written are skipped (see
-        _archive_channel_into). Puzzle channels outside the swept categories
+        _archive_channel_into). Puzzle channels and group chats outside the swept categories
         (e.g. orphaned by a partial run) are archived too."""
         report = hunt_archive.HuntArchiveReport()
         team = hunt_archive.resolve_team_name(guild, hunt, invoker)
@@ -11005,6 +11169,10 @@ class PuzzleService:
         stragglers = {}
         candidate_ids = [
             p.channel_id for p in PuzzleJsonDb.get_all_from_hunt(hunt.id) if p.channel_id]
+        # A group's chat left in a category nothing owns any more: the bot is
+        # about to leave this server.
+        candidate_ids += [
+            g.chat_channel_id for g in TagGroupJsonDb.get_all(hunt.id) if g.chat_channel_id]
         for cid in candidate_ids:
             ch = guild.get_channel(cid)
             if ch is None or ch.id in stragglers:

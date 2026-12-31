@@ -7,6 +7,7 @@ from bot.core.discord_channels import SOLVE_DIVIDER
 from bot.core.puzzle_service import PuzzleService
 from bot.store.puzzle_data import PuzzleData
 from bot.store.tag_group_data import TagGroupData, EDGE_FEEDS, EDGE_TARGET
+from tests.fake_guild import World
 
 
 def _fresh_lock(monkeypatch):
@@ -395,3 +396,237 @@ async def test_waiting_for_a_move_gives_up_quietly(env):
     await PuzzleService._wait_until_left(channel, None)     # nothing to wait for
     channel.category_id = 800
     await PuzzleService._wait_until_left(channel, 900)
+
+
+# ------------------------------------------------ the group's general chat
+#
+# Over an in-memory server (tests/fake_guild.py), with the real category_layout
+# and group_chat. Plum (1) and Fern (3) each have a category of their own.
+
+SOMEONE = 7
+PLUM_CHAT, FERN_CHAT = 100, 300
+
+
+def _fold_world(posts=(), **kwargs):
+    w = World()
+    w.plum = w.group(1, "Plum")
+    w.fern = w.group(3, "Fern", posts=posts, **kwargs)
+    w.fennel = w.puzzle(31, "Fennel", _named(w, "Fern"), {3: "feeds"})
+    return w
+
+
+def _named(w, name):
+    return next((c for c in w.guild.categories if c.name == name), None)
+
+
+async def _fold(w, **kwargs):
+    with w.patched():
+        await w.svc.consolidate_to(w.guild, w.hunt, w.fern, w.plum, **kwargs)
+        await w.settle()
+
+
+def _assert_folded(w):
+    assert _named(w, "Fern") is None
+    assert w.fern.category_id == w.puzzles[1].channel_id
+    assert {"fern", "fennel"} <= set(w.names_in("Plum"))
+
+
+async def test_fold_deletes_a_chat_nobody_has_used():
+    w = _fold_world()
+    await _fold(w)
+    assert w.guild.get_channel(FERN_CHAT) is None
+    assert not w.fern.chat_channel_id
+    w.group_db.set_chat_channel.assert_called_once()
+    assert w.plum.chat_channel_id == PLUM_CHAT
+    _assert_folded(w)
+
+
+async def test_fold_moves_a_used_chat_with_the_group():
+    w = _fold_world(posts=[SOMEONE])
+    await _fold(w)
+    assert w.fern.chat_channel_id == FERN_CHAT
+    assert w.names_in("Plum") == ["plum-general", "plum", "fern-general", "fern", "fennel",
+                                  SOLVE_DIVIDER]
+    _assert_folded(w)
+
+
+async def test_fold_moves_a_chat_whose_history_cannot_be_read():
+    w = _fold_world()
+    w.guild.get_channel(FERN_CHAT).unreadable = True
+    await _fold(w)
+    assert w.fern.chat_channel_id == FERN_CHAT
+    assert w.category_of(FERN_CHAT) == "Plum"
+    _assert_folded(w)
+
+
+@pytest.mark.parametrize("split_destination", [False, True])
+async def test_a_chat_first_used_during_the_fold_is_moved_not_deleted(split_destination):
+    """Read again just before the delete: what was said a moment ago counts."""
+    w = _fold_world()
+    if split_destination:
+        w.split(w.plum)
+    chat = w.guild.get_channel(FERN_CHAT)
+
+    def someone_posts():
+        chat.messages.append(SOMEONE)
+        chat.on_history = None
+    chat.on_history = someone_posts
+    await _fold(w)
+    assert w.fern.chat_channel_id == FERN_CHAT
+    assert w.category_of(FERN_CHAT) == "Plum"
+    _assert_folded(w)
+
+
+async def test_an_unused_chat_that_will_not_delete_is_moved():
+    w = _fold_world()
+    w.guild.undeletable.add(FERN_CHAT)
+    await _fold(w)
+    assert w.fern.chat_channel_id == FERN_CHAT
+    assert w.category_of(FERN_CHAT) == "Plum"
+    _assert_folded(w)
+
+
+@pytest.mark.parametrize("split_destination", [False, True])
+@pytest.mark.parametrize("split_source", [False, True])
+async def test_a_used_chat_that_will_not_move_stops_the_fold(split_destination, split_source):
+    """Nothing is deleted: not the chat, not the category it is in. The group
+    keeps that category, so the same fold can be asked for again."""
+    w = _fold_world(posts=[SOMEONE])
+    if split_destination:
+        w.split(w.plum)
+    if split_source:
+        w.split(w.fern)
+    w.guild.stuck.add(FERN_CHAT)
+    with pytest.raises(RuntimeError, match="discord_error"):
+        await _fold(w)
+    assert w.category_of(FERN_CHAT) == "Fern"
+    assert w.fern.chat_channel_id == FERN_CHAT
+    assert w.fern.category_id == _named(w, "Fern").id
+
+    w.guild.stuck.clear()
+    await _fold(w)
+    assert w.category_of(FERN_CHAT) == "Plum"
+    _assert_folded(w)
+
+
+async def test_an_unused_chat_that_will_neither_delete_nor_move_stops_the_fold():
+    w = _fold_world()
+    w.guild.undeletable.add(FERN_CHAT)
+    w.guild.stuck.add(FERN_CHAT)
+    with pytest.raises(RuntimeError, match="discord_error"):
+        await _fold(w)
+    assert w.category_of(FERN_CHAT) == "Fern"
+    assert w.fern.chat_channel_id == FERN_CHAT
+
+
+@pytest.mark.parametrize("split_destination", [False, True])
+async def test_a_moved_chat_takes_the_next_free_name(split_destination):
+    w = _fold_world(posts=[SOMEONE])
+    w.guild.channel("fern-general", _named(w, "Plum"))
+    if split_destination:
+        w.split(w.plum)
+    await _fold(w)
+    assert w.guild.get_channel(FERN_CHAT).name == "fern-general-1"
+
+
+async def test_folding_a_folded_group_on_takes_its_used_chat_along():
+    """Fern sits in Plum's category and is folded into Olive's instead."""
+    w = _fold_world(posts=[SOMEONE])
+    await _fold(w)
+    olive = w.group(2, "Olive")
+    with w.patched():
+        await w.svc.consolidate_to(w.guild, w.hunt, w.fern, olive)
+        await w.settle()
+    assert w.names_in("Olive") == ["olive-general", "olive", "fern-general", "fern", "fennel",
+                                   SOLVE_DIVIDER]
+    assert w.names_in("Plum") == ["plum-general", "plum", SOLVE_DIVIDER]
+
+
+async def test_an_unused_chat_does_not_count_towards_an_overflow(monkeypatch):
+    """Two channels come in (the target and its feeder), not three."""
+    import bot.core.category_layout as cl
+    w = _fold_world()
+    monkeypatch.setattr(cl, "CATEGORY_SOFT_LIMIT", 4)
+    await _fold(w)
+    _assert_folded(w)
+    used = _fold_world(posts=[SOMEONE])
+    with pytest.raises(RuntimeError, match="would_overflow"):
+        await _fold(used)
+
+
+# ------------------------------------------------------------------ extract
+
+def _in_place_world(**kwargs):
+    """Fern was made a meta in place: it lives in Plum's category."""
+    w = World()
+    w.plum = w.group(1, "Plum")
+    w.fern = w.group(3, "Fern", home=_named(w, "Plum"), **kwargs)
+    w.fennel = w.puzzle(31, "Fennel", _named(w, "Plum"), {3: "feeds"})
+    return w
+
+
+async def _extract(w):
+    with w.patched():
+        await w.svc.extract_target_to_category(w.guild, w.hunt, w.fern)
+        await w.settle()
+
+
+async def test_extract_makes_the_chat_of_a_group_without_one():
+    w = _in_place_world(chat=False)
+    await _extract(w)
+    chat = w.guild.get_channel(w.fern.chat_channel_id)
+    assert w.names_in("Fern") == ["fern-general", "fern", "fennel", SOLVE_DIVIDER]
+    assert chat.category_id == w.fern.category_id
+    w.notifier.welcome.assert_awaited_once_with(
+        w.guild, w.hunt, tag_group=w.fern, puzzle=None, channel=chat)
+
+
+async def test_extract_moves_the_chat_a_group_kept_and_makes_none():
+    w = _in_place_world(posts=[SOMEONE])
+    channels = len(w.guild.channels)
+    await _extract(w)
+    assert w.fern.chat_channel_id == FERN_CHAT
+    assert w.names_in("Fern") == ["fern-general", "fern", "fennel", SOLVE_DIVIDER]
+    assert len(w.guild.channels) == channels + 1        # the solved line only
+    w.notifier.welcome.assert_not_awaited()
+
+
+async def test_extract_gives_a_numbered_chat_its_plain_name_back():
+    w = _in_place_world(posts=[SOMEONE])
+    w.guild.get_channel(FERN_CHAT).name = "fern-general-1"
+    w.guild.channel("fern-general", _named(w, "Plum"))
+    await _extract(w)
+    assert w.guild.get_channel(FERN_CHAT).name == "fern-general"
+
+
+async def test_extract_goes_ahead_when_the_chat_cannot_be_made_or_moved():
+    """The chat is not lost, and the group still gets its category; !reconcile
+    makes a missing one."""
+    w = _in_place_world(posts=[SOMEONE])
+    w.guild.stuck.add(FERN_CHAT)
+    await _extract(w)
+    assert w.names_in("Fern") == ["fern", "fennel", SOLVE_DIVIDER]
+    assert (w.fern.chat_channel_id, w.category_of(FERN_CHAT)) == (FERN_CHAT, "Plum")
+
+    w = _in_place_world(chat=False)
+    real = w.guild.create_text_channel
+
+    async def only_the_line(name, **kwargs):
+        if name != SOLVE_DIVIDER:
+            raise RuntimeError("no room")
+        return await real(name, **kwargs)
+    w.guild.create_text_channel = only_the_line
+    await _extract(w)
+    assert w.names_in("Fern") == ["fern", "fennel", SOLVE_DIVIDER]
+    assert not w.fern.chat_channel_id
+
+
+async def test_extract_then_fold_then_extract_keeps_one_chat():
+    w = _in_place_world(chat=False)
+    await _extract(w)
+    first = w.fern.chat_channel_id
+    w.guild.get_channel(first).messages.append(SOMEONE)
+    await _fold(w)
+    await _extract(w)
+    assert w.fern.chat_channel_id == first
+    assert w.names_in("Fern") == ["fern-general", "fern", "fennel", SOLVE_DIVIDER]

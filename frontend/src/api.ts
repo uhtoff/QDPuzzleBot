@@ -1394,16 +1394,23 @@ export function useSetExpectedFeedingAnswers(uid: string) {
 export interface ConvertPreview {
   orphan_count: number;
   orphan_feeders: { id: number; name: string }[];
+  /** People have posted in the group's general chat, which is deleted with the group. */
+  chat_used: boolean;
 }
 
 /** Read-only preview for the convert-to-feeder confirm dialog: how many feeders
- * (and which) demoting this metapuzzle would orphan. Only fetched while enabled. */
+ * (and which) demoting this metapuzzle would orphan, and whether the group's chat has
+ * been used. Only fetched while enabled. */
 export function useConvertToFeederPreview(puzzleId: number | null, enabled: boolean) {
   return useQuery({
     queryKey: ["convert-preview", puzzleId],
     queryFn: () =>
       apiGet<ConvertPreview>(`/api/puzzles/${puzzleId}/convert-to-feeder/preview`),
     enabled: enabled && puzzleId != null,
+    // As useChangeTypePreview: always read on open, and quick to say it failed.
+    staleTime: 0,
+    gcTime: 0,
+    retry: 1,
   });
 }
 

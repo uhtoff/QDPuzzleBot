@@ -775,11 +775,13 @@ def maybe_consolidate_category(guild, category):
 
 
 # ----------------------------------------------------------------- teardown
-async def delete_group_categories(guild, tag_group, dao, keep_channel_ids=frozenset()):
+async def delete_group_categories(guild, tag_group, dao, keep_channel_ids=frozenset(),
+                                  keep_category_ids=frozenset()):
     """Split state: delete every category the group owns (channels and all,
     except any channel id in *keep_channel_ids* — left in place, since
     Discord doesn't cascade-delete children when their category goes) and
-    drop the join rows. Returns True if it handled deletion, False if the
+    drop the join rows. A category in *keep_category_ids* is emptied the same
+    way but left standing. Returns True if it handled deletion, False if the
     group is in single-category state (caller should run its legacy path).
     """
     rows = dao.get_for_group(tag_group.id)
@@ -799,6 +801,8 @@ async def delete_group_categories(guild, tag_group, dao, keep_channel_ids=frozen
                     logger.exception(
                         "delete_group_categories: could not delete channel %s",
                         getattr(ch, "id", "?"))
+            if cat.id in keep_category_ids:
+                continue
             try:
                 await cat.delete(reason=DELETE_REASON)
             except Exception:

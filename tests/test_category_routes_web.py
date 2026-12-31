@@ -258,3 +258,35 @@ async def test_a_refused_own_file_does_not_undo_the_category(web):
     body = await resp.get_json()
     assert body["category_name"] == "Spies"
     assert body["own_file"]["ok"] is False and body["own_file"]["error"] == "solved"
+
+
+# --------------------------------------------- the convert-to-feeder preview
+
+async def _convert_preview(web, *, used, group=META):
+    from bot.store import PuzzleJsonDb, TagGroupJsonDb
+
+    target = _puzzle(50, "Spies (meta)")
+    target.is_target = True
+    PuzzleJsonDb.get_by_attr.return_value = target
+    TagGroupJsonDb.get_by_attr.side_effect = (
+        lambda **kw: group if kw == {"target_puzzle_id": 50} else None)
+    web.cog.service.feeders_orphaned_by_convert = MagicMock(return_value=[_puzzle(51, "Mole")])
+    web.cog.service.group_chat_used = AsyncMock(return_value=used)
+    with patch("bot.web.actions._visible_hunt_for_puzzle",
+               AsyncMock(return_value=(make_hunt_ctx(), None))):
+        resp = await web.client.get("/api/puzzles/50/convert-to-feeder/preview")
+    assert resp.status_code == 200
+    return await resp.get_json()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("used", [True, False])
+async def test_convert_preview_says_whether_the_general_chat_is_used(web, used):
+    assert await _convert_preview(web, used=used) == {
+        "orphan_count": 1, "orphan_feeders": [{"id": 51, "name": "Mole"}], "chat_used": used}
+    assert web.cog.service.group_chat_used.await_args.args[1] is META
+
+
+@pytest.mark.asyncio
+async def test_convert_preview_of_a_target_with_no_group_has_no_chat(web):
+    assert (await _convert_preview(web, used=True, group=None))["chat_used"] is False

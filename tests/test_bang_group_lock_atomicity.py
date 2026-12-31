@@ -270,6 +270,7 @@ async def test_convert_to_puzzle_does_not_let_a_feeder_resurrect_the_deleted_gro
         from bot.store import HuntJsonDb, TagGroupJsonDb
         hunt = HuntJsonDb.get_by_attr(id=live_hunt_id())
         ctx_a = _make_ctx(770011, channel_id=880012)
+        ctx_a.interaction = None      # typed, not a slash command
         _seed_environment(
             cog, ctx_a, channel_type="Metapuzzle", hunt=hunt,
             puzzle=PuzzleJsonDb.get_by_attr(id=target),

@@ -60,6 +60,7 @@ import { groupTarget } from "../lib/groupTarget";
 import { canMakeTarget, makeTargetErrorOutcome, makeTargetLabel, makeTargetToast, targetKind } from "../lib/makeTarget";
 import { MakeTargetModal, type OldTarget } from "./MakeTargetModal";
 import { changeTypeToast, promoteMessage, typeInWords, type OnTarget } from "../lib/changeType";
+import { chatGoesWarning, CONVERT_CHECKING, CONVERT_MESSAGE, CONVERT_UNCHECKED } from "../lib/convertToFeeder";
 import { ChangeToGroupModal } from "./ChangeToGroupModal";
 import { AddToGroupPicker } from "./AddToGroupPicker";
 import { MatchingPanel } from "./MatchingPanel";
@@ -821,6 +822,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
   // show (and this preview) steady through the close fade.
   const convertShown = useLingering(convertTarget);
   const convertPreview = useConvertToFeederPreview(convertShown.value?.id ?? null, convertShown.value != null);
+  const chatGoes = chatGoesWarning(convertPreview.isError ? undefined : convertPreview.data);
   // Puzzle awaiting a delete confirm (null = modal closed).
   const [deleteTarget, setDeleteTarget] = useState<Puzzle | null>(null);
   // Group awaiting a delete confirm (null = modal closed).
@@ -1463,16 +1465,14 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
           confirmPhrase={convertShown.value.name}
           confirmLabel="Convert to feeder"
         >
-          <Text size="sm">
-            This deletes the metapuzzle&rsquo;s group and demotes it to an ordinary feeder.
-            Its Google sheet is restructured back to a plain puzzle.
-          </Text>
-          {convertPreview.isLoading ? (
+          <Text size="sm">{CONVERT_MESSAGE}</Text>
+          {chatGoes !== null && <Text size="sm" c="red">{chatGoes}</Text>}
+          {convertPreview.isError ? (
+            <Text size="sm" c="dimmed">{CONVERT_UNCHECKED}</Text>
+          ) : convertPreview.isLoading ? (
             <Group gap={6}>
               <Loader size="xs" />
-              <Text size="sm" c="dimmed">
-                Checking which feeders would be orphaned&hellip;
-              </Text>
+              <Text size="sm" c="dimmed">{CONVERT_CHECKING}</Text>
             </Group>
           ) : convertPreview.data && convertPreview.data.orphan_count > 0 ? (
             <Text size="sm" c="red">

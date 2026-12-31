@@ -77,6 +77,18 @@ async def make(guild, group, category, *, position: "int | None" = None):
     return made
 
 
+def other_groups_chats(category, group) -> list:
+    """The chats in *category* that belong to any group but *group*: chats people
+    had used when their group was folded in here. Whatever takes the category
+    away moves these out first."""
+    chats = []
+    for ch in category.text_channels:
+        owner = TagGroupJsonDb.get_by_chat_channel(ch.id)
+        if owner is not None and owner.id != group.id:
+            chats.append(ch)
+    return chats
+
+
 def _unowned(channels, group) -> list:
     """Those of *channels* that could be *group*'s chat: not the solved divider,
     and not a puzzle's, the hunt's general, or another group's chat or home. A
@@ -150,3 +162,21 @@ async def has_posts(channel, bot_user_id: int, *, ignore_message_id=None) -> boo
         logger.warning("could not read the history of channel %s", channel.id, exc_info=True)
         return True
     return False
+
+
+async def delete_if_unused(chat, group, bot_user_id: int) -> bool:
+    """Delete *chat* and clear it from *group*, unless people have posted in it
+    (read here, just before the delete). True when it has gone. False when it is
+    still there, used or refusing to be deleted: it is still the group's chat."""
+    if await has_posts(chat, bot_user_id):
+        return False
+    try:
+        await chat.delete(reason=DELETE_REASON)
+    except discord.NotFound:
+        pass
+    except Exception:
+        logger.exception("could not delete the unused chat %s of group %s", chat.id, group.id)
+        return False
+    TagGroupJsonDb.set_chat_channel(group.id, None)
+    group.chat_channel_id = 0
+    return True

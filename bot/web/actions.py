@@ -2528,14 +2528,15 @@ async def retag_puzzle(puzzle_id):
 @login_required
 async def convert_to_feeder_preview(puzzle_id):
     """Read-only preview for the convert confirm dialog: how many feeders (and
-    which) demoting this metapuzzle would orphan by deleting its round."""
-    ctx, _hunt_obj, _cog, _guild, err = await _route_ctx(
+    which) demoting this metapuzzle would orphan by deleting its round, and
+    whether people have posted in the group's general chat, which goes too."""
+    ctx, _hunt_obj, _cog, guild, err = await _route_ctx(
         _visible_hunt_for_puzzle(puzzle_id), tier="organiser", need_cog=False)
     if err:
         return err
     assert ctx is not None
 
-    from bot.store import PuzzleJsonDb
+    from bot.store import PuzzleJsonDb, TagGroupJsonDb
 
     puzzle = PuzzleJsonDb.get_by_attr(id=puzzle_id)
     if puzzle is None:
@@ -2547,7 +2548,9 @@ async def convert_to_feeder_preview(puzzle_id):
     if cog is None:
         return jsonify({"error": "bot_unavailable"}), 503
     orphans = cog.service.feeders_orphaned_by_convert(puzzle)
+    group = TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle_id)
     return jsonify({
+        "chat_used": group is not None and await cog.service.group_chat_used(guild, group),
         "orphan_count": len(orphans),
         "orphan_feeders": [{"id": p.id, "name": p.name} for p in orphans],
     })

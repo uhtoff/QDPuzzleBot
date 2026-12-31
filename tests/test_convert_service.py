@@ -530,7 +530,7 @@ class TestConvertToPuzzleSplitRound:
         bot = MagicMock(); bot.get_cog.return_value = None
         svc = PuzzleService(bot)
         svc.safe_rename = AsyncMock()
-        guild = MagicMock()
+        guild = MagicMock(categories=[])
         hunt = make_hunt(id=10, category_id=500)
         meta = make_puzzle(id=1, is_target=True, channel_id=901, tags=[5])
         feeder = make_puzzle(id=2, channel_id=902, tags=[5])

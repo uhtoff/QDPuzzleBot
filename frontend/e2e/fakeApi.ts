@@ -56,7 +56,8 @@ export const EVIDENCE: EvidenceItem[] = [
 
 /** The routes a test can fail or hold. */
 export type RouteKey = "placement" | "answer_placement" | "feeds_nothing" | "given_expected" | "edit" | "remove" | "rebuild" | "evidence"
-  | "mark_create" | "mark_edit" | "mark_delete" | "media_upload" | "sheet_move" | "sheet_own" | "collect" | "change_type";
+  | "mark_create" | "mark_edit" | "mark_delete" | "media_upload" | "sheet_move" | "sheet_own" | "collect" | "change_type"
+  | "convert_preview" | "convert";
 export interface Sent { method: string; path: string; body: unknown }
 interface Failure { status: number; body: unknown }
 interface Hold { key: RouteKey; arrived: Promise<void>; release: () => void; markArrived: () => void; gate: Promise<void> }
@@ -73,8 +74,8 @@ const PUSHES_BOARD: ReadonlySet<RouteKey> = new Set(["placement", "answer_placem
   // The sheet moves: after_block_move pushes the board once the tabs have new addresses, and a
   // collect pushes it as each sheet lands and again at the end.
   "sheet_move", "sheet_own", "collect",
-  // convert_tag_group_type.
-  "change_type"]);
+  // convert_tag_group_type, convert_to_puzzle.
+  "change_type", "convert"]);
 
 export class FakeApi {
   readonly detail: HuntDetail;
@@ -87,6 +88,8 @@ export class FakeApi {
   /** What the server would say of a group about to become a plain Group (the preview's fields);
    *  `fails`: that request fails. */
   readonly changeType = { can_delete: true, target_chat_used: false, fails: false };
+  /** What the convert-to-feeder preview says of the group's general chat. */
+  readonly convert = { chat_used: false };
   rebuildReply: unknown = { ok: true, problems: [] };
   /** Board events sent: the page's own writes echoed, and `fromOutside` pushes. */
   boardPushes = 0;
@@ -448,8 +451,15 @@ export class FakeApi {
         return json({ target: target ? { id: target.id, name: target.name } : null, can_delete,
           target_chat_used: can_delete && this.changeType.target_chat_used });
       }
+      if (/^\/api\/puzzles\/\d+\/convert-to-feeder\/preview$/.test(p)) {
+        return json({ orphan_count: 0, orphan_feeders: [], chat_used: this.convert.chat_used });
+      }
       if (/^\/api\/avatars\/\w+\.svg$/.test(p)) return { status: 404, body: {} };
       return null;
+    }
+    if (method === "POST" && (m = p.match(/^\/api\/puzzles\/(\d+)\/convert-to-feeder$/))) {
+      this.detail.board = this.detail.board.filter((g) => g.target_puzzle_id !== +m![1]);
+      return json({ ok: true, orphaned: 0 });
     }
     if (method === "POST" && p === `/api/hunts/${HUNT_UID}/unregistered-tabs`) return this.registerTab(b);
     // Deleting a sheet and unlinking one: off the list either way (the tab itself is not faked).
@@ -731,7 +741,9 @@ export class FakeApi {
 }
 
 function routeKey(method: string, p: string): RouteKey | null {
+  if (/^\/api\/puzzles\/\d+\/convert-to-feeder\/preview$/.test(p)) return "convert_preview";
   if (method === "GET") return null;
+  if (/^\/api\/puzzles\/\d+\/convert-to-feeder$/.test(p)) return "convert";
   if (method === "POST" && /^\/api\/hunts\/[^/]+\/media$/.test(p)) return "media_upload";
   if (/\/given\/\d+\/placement$/.test(p)) return "placement";
   if (/\/answers\/\d+\/placement$/.test(p)) return "answer_placement";
