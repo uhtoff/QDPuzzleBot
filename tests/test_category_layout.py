@@ -1596,3 +1596,21 @@ async def test_one_incoming_channel_is_still_one_request():
     assert guild._state.http.bulk_channel_update.await_args.args[1] == [
         {"id": 1, "position": 0}, {"id": 31, "position": 1, "parent_id": 100},
         {"id": 99, "position": 2}]
+
+
+@pytest.mark.asyncio
+async def test_splitting_a_full_category_leaves_the_group_chat_in_the_first():
+    """The chat sits above the divider and is not a solved puzzle, so a split,
+    which only moves what is below the divider, leaves it where it is."""
+    guild, primary, solved_cat, div, unsolved, solved = _split_fixtures()
+    chat = MagicMock(position=0)
+    chat.name = "round-1-general"
+    chat.edit = AsyncMock()
+    primary.channels.insert(0, chat)
+    dao = MagicMock()
+    dao.get_for_group.return_value = []
+
+    await layout.split_group(guild, MagicMock(id=5, category_id=100, name="Round 1"), dao)
+
+    chat.edit.assert_not_awaited()
+    solved[0].edit.assert_awaited_once_with(category=solved_cat, position=0)

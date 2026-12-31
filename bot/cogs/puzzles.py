@@ -3937,6 +3937,10 @@ class Puzzles(commands.Cog):
                 ":exclamation: Category creation failed — server may be full or "
                 "the category already exists."
             )
+        elif code == "guild_full":
+            await ctx.send(
+                ":x: There is not enough space on the server to create a new group, "
+                "please inform the moderators. Nothing was created.")
         elif code == "no_group_file":
             await ctx.send(
                 ":x: The group named after `sheet=` has no spreadsheet to share, and "
@@ -3950,6 +3954,7 @@ class Puzzles(commands.Cog):
         "no_category_space": "its category could not be created (server full?)",
         "category_exists": "its category already exists",
         "no_space": "not enough room on the server",
+        "guild_full": "not enough room on the server",
         "no_group_file": "the group named after `sheet=` has no spreadsheet to share",
     }
 
@@ -5966,7 +5971,8 @@ class Puzzles(commands.Cog):
         embed = self._welcome_embed(tag_group.name, dashboard, description,
                                     self.WELCOME_COLOUR_GROUP)
         code = tag_group.group_code
-        embed.set_footer(text=self._code_footer(code))
+        capstone = tag_group.type == "Capstone"
+        embed.set_footer(text=self._code_footer(code, capstone=capstone))
         if getattr(tag_group, "google_sheet_id", None):
             embed.add_field(
                 name="Links", inline=False,
@@ -5978,15 +5984,13 @@ class Puzzles(commands.Cog):
         )
         embed.add_field(
             name="Tagging (run in the other puzzle's channel)",
-            value=self._tagging_field_value(code, "group"),
+            value=self._tagging_field_value(code, "group", capstone=capstone),
             inline=False,
         )
-        embed.add_field(
-            name="Organisers",
-            value=("`!sync` tag every puzzle in this category into the group · "
-                   "`!make_target` in a member's channel makes it this group's meta"),
-            inline=False,
-        )
+        organisers = "`!sync` tag every puzzle in this category into the group"
+        if not tag_group.target_puzzle_id:
+            organisers += " · `!make_target` in a member's channel makes it this group's meta"
+        embed.add_field(name="Organisers", value=organisers, inline=False)
         if kwargs.get("update", False):
             return await self._refresh_pinned_info(channel, embed=embed)
         else:

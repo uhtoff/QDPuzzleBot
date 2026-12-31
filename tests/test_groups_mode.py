@@ -1189,7 +1189,9 @@ async def _make_group(svc, hunt, sheet_group, ensure):
     new_category.edit = AsyncMock()
     template.clone = AsyncMock(return_value=new_category)
     guild.categories = [template]
-    with patch(f"{SERVICE}.TagGroupJsonDb") as gdb, patch(f"{SERVICE}.PuzzleJsonDb") as pdb, \
+    guild.create_text_channel = AsyncMock(return_value=MagicMock(id=444, position=3))
+    with patch(f"{SERVICE}.TagGroupJsonDb") as gdb, patch("bot.core.group_chat.TagGroupJsonDb"), \
+            patch(f"{SERVICE}.PuzzleJsonDb") as pdb, \
             patch(f"{SERVICE}.get_or_create_channel", AsyncMock(return_value=(MagicMock(), True))), \
             patch(f"{SERVICE}.discord.utils.get",
                   side_effect=lambda items, **kw: template if kw.get("id") == hunt.category_id else None):

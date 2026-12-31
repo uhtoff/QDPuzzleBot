@@ -330,11 +330,13 @@ async def test_create_round_divider_goes_below_the_category_channels():
     new_cat.edit = AsyncMock()
     notifier = MagicMock()
     notifier.welcome = AsyncMock()
+    guild.create_text_channel = AsyncMock(return_value=MagicMock(id=444, position=3))
     meta_puzzle = make_puzzle(id=77, name="New Round", is_target=True, channel_id=222)
     guild.get_channel = MagicMock(return_value=MagicMock(id=222))
     made = AsyncMock(return_value=(MagicMock(id=333), True))
 
     with patch("bot.core.puzzle_service.TagGroupJsonDb") as rdb, \
+         patch("bot.core.group_chat.TagGroupJsonDb"), \
          patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
          patch("bot.core.puzzle_service.get_or_create_channel", made), \
          patch.object(svc, "create_puzzle", AsyncMock(return_value=meta_puzzle)):
@@ -360,6 +362,7 @@ async def test_create_round_creates_round_and_meta_puzzle():
     new_cat.edit = AsyncMock()
     notifier = MagicMock()
     notifier.welcome = AsyncMock()
+    guild.create_text_channel = AsyncMock(return_value=MagicMock(id=444, position=3))
 
     # The service makes the meta puzzle via its own create_puzzle; stub that seam so
     # this test isolates the round/meta orchestration (mirrors web_create_round :820).
@@ -367,6 +370,7 @@ async def test_create_round_creates_round_and_meta_puzzle():
     guild.get_channel = MagicMock(return_value=MagicMock(id=222))
 
     with patch("bot.core.puzzle_service.TagGroupJsonDb") as rdb, \
+         patch("bot.core.group_chat.TagGroupJsonDb"), \
          patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
          patch("bot.core.puzzle_service.get_or_create_channel",
                AsyncMock(return_value=(MagicMock(id=333), True))), \
@@ -396,10 +400,13 @@ async def test_create_round_rolls_back_on_failure():
     new_cat.delete = AsyncMock()
     notifier = MagicMock()
     notifier.welcome = AsyncMock()
+    chat = MagicMock(id=444, position=3, delete=AsyncMock())
+    guild.create_text_channel = AsyncMock(return_value=chat)
 
     cleanup_mock = AsyncMock()
 
     with patch("bot.core.puzzle_service.TagGroupJsonDb") as rdb, \
+         patch("bot.core.group_chat.TagGroupJsonDb"), \
          patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
          patch("bot.core.puzzle_service.get_or_create_channel",
                AsyncMock(return_value=(MagicMock(id=333), True))), \
@@ -420,6 +427,7 @@ async def test_create_round_rolls_back_on_failure():
     rdb.delete.assert_called_once_with(5)
     cleanup_mock.assert_not_awaited()
     new_cat.delete.assert_awaited_once()
+    chat.delete.assert_awaited_once()     # not yet listed in the category
 
 
 @pytest.mark.asyncio
@@ -632,3 +640,181 @@ async def test_create_puzzle_url_uses_shared_guess():
     committed = pdb.commit.call_args.args[0]
     assert committed.url == guess_puzzle_url(hunt.url, "puzzles", "_", "Crème Brûlée")
     assert committed.url == "https://hunt.example.com/puzzles/creme_brulee"
+
+
+# Every group with its own category gets a general chat (user, 2026-12-31). These
+# run the real create_puzzle against a guild that keeps track of where channels
+# end up, so the order in the category is what is asserted.
+
+class _FakeGuild:
+    """Just enough of a guild to make a group in. Positions behave as Discord's
+    do for this: a new channel goes to the bottom, and editing a position puts
+    the channel before whatever held it."""
+
+    def __init__(self, *, existing=1, cached=True):
+        self.cached = cached
+        self.template = MagicMock(id=1, position=0)
+        self.template.clone = AsyncMock(side_effect=self._clone)
+        self.categories = [self.template]
+        self.channels = [MagicMock(id=9000 + i) for i in range(existing)]
+        self.made = []      # the text channels that exist now, in creation order
+        self.category = None
+        self.create_text_channel = AsyncMock(side_effect=self._create)
+        self._next = 100
+
+    def _clone(self, name):
+        category = MagicMock(id=2, channels=[])
+        category.name = name
+        category.text_channels = category.channels
+        category.edit = AsyncMock()
+
+        async def delete(**_):
+            self.categories.remove(category)
+        category.delete = AsyncMock(side_effect=delete)
+        self.categories.append(category)
+        self.category = category
+        return category
+
+    def _create(self, name, category=None, position=None, **_):
+        self._next += 1
+        channel = MagicMock(id=self._next, category=category, type=discord.ChannelType.text)
+        channel.name = name
+        channel.mention = f"<#{self._next}>"
+        channel.position = self._next if position is None else position
+
+        async def edit(position=None, **_):
+            ordered = [c for c in self.ordered() if c is not channel]
+            index = next((i for i, c in enumerate(ordered) if c.position >= position), len(ordered))
+            ordered.insert(index, channel)
+            for i, c in enumerate(ordered):
+                c.position = i
+
+        async def delete(**_):
+            if channel not in self.made:
+                raise discord.HTTPException(MagicMock(), "already gone")
+            self.made.remove(channel)
+            if channel in category.channels:
+                category.channels.remove(channel)
+        channel.edit = AsyncMock(side_effect=edit)
+        channel.delete = AsyncMock(side_effect=delete)
+        self.made.append(channel)
+        if self.cached:
+            category.channels.append(channel)
+            self.channels.append(channel)
+        return channel
+
+    def ordered(self):
+        return sorted(self.made, key=lambda c: c.position)
+
+    def names(self):
+        return [c.name for c in self.ordered()]
+
+    def named(self, name):
+        return next(c for c in self.made if c.name == name)
+
+
+async def _make_group(guild, group_type, *, notifier=None, svc=None):
+    """create_tag_group over *guild*. Returns (group, target, row DAO, puzzle DAO)."""
+    if svc is None:
+        svc, _ = _service_with_sheets()
+    with patch("bot.core.puzzle_service.TagGroupJsonDb") as rdb, \
+         patch("bot.core.group_chat.TagGroupJsonDb") as chat_db, \
+         patch("bot.core.puzzle_service.TagGroupCategoryDb") as cdb, \
+         patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb:
+        rdb.check_duplicates_in_hunt.return_value = False
+        pdb.check_duplicates_in_hunt.return_value = False
+        cdb.get_for_group.return_value = []
+        rdb.commit.side_effect = lambda r: setattr(r, "id", 5)
+        rdb.generate_uid.return_value = "GRP001"
+        rdb.get_by_attr.return_value = None
+        pdb.commit.side_effect = lambda p: setattr(p, "id", 77)
+        pdb.get_all_from_hunt.return_value = []
+        _make_group.daos = (rdb, pdb, chat_db)
+        new_round, puzzle = await svc.create_tag_group(
+            guild, _svc_hunt(), "Plum", notifier=notifier,
+            meta_puzzle_name=False if group_type == "Group" else "Plum",
+            round_type=group_type)
+    return new_round, puzzle, rdb, chat_db
+
+
+@pytest.mark.parametrize("group_type", ["Metapuzzle", "Capstone", "Runaround", "Group"])
+async def test_every_new_group_gets_one_chat_above_its_target_and_divider(group_type):
+    from bot.core.discord_channels import SOLVE_DIVIDER
+    guild = _FakeGuild()
+    notifier = MagicMock(welcome=AsyncMock())
+
+    new_round, puzzle, rdb, chat_db = await _make_group(guild, group_type, notifier=notifier)
+
+    names = guild.names()
+    chat = guild.named("plum-general")
+    assert names.count("plum-general") == 1
+    assert new_round.chat_channel_id == chat.id
+    chat_db.set_chat_channel.assert_called_once_with(5, chat.id)
+    welcomes = {call.kwargs["channel"].id: call.kwargs.get("puzzle")
+                for call in notifier.welcome.await_args_list}
+    if group_type == "Group":
+        assert puzzle is None
+        assert names == ["plum-general", SOLVE_DIVIDER]
+        assert notifier.welcome.await_count == 1
+        assert welcomes == {chat.id: None}
+    else:
+        assert len(names) == 3
+        assert names[0] == "plum-general" and names[2] == SOLVE_DIVIDER
+        target = guild.named(names[1])
+        assert puzzle.channel_id == target.id != chat.id
+        # Two welcomes in two channels: the group's in the chat, the target's in its own.
+        assert notifier.welcome.await_count == 2
+        assert welcomes == {chat.id: None, target.id: puzzle}
+        # The group welcome is posted once the group knows its target, so it can name it.
+        group_call = notifier.welcome.await_args_list[-1].kwargs
+        assert group_call["channel"] is chat
+        assert group_call["tag_group"].target_puzzle_id == puzzle.id
+
+
+@pytest.mark.parametrize("cached", [True, False])
+async def test_a_failed_target_channel_takes_the_chat_divider_category_and_row(cached):
+    """`cached=False`: Discord has not yet shown the new channels to the bot, so
+    the category looks empty when the create is rolled back."""
+    from bot.core.discord_channels import SOLVE_DIVIDER
+
+    guild = _FakeGuild(cached=cached)
+    # Only the chat and the divider may be made: the third channel is the target's.
+    real_create = guild._create
+
+    def create(name, **kwargs):
+        if name not in ("plum-general", SOLVE_DIVIDER):
+            raise discord.HTTPException(MagicMock(), "boom")
+        return real_create(name, **kwargs)
+    guild.create_text_channel.side_effect = create
+
+    with pytest.raises(discord.HTTPException):
+        await _make_group(guild, "Metapuzzle")
+
+    rdb = _make_group.daos[0]
+    assert guild.create_text_channel.await_count == 3    # chat and divider had been made
+    assert guild.names() == []
+    assert guild.categories == [guild.template]
+    rdb.delete.assert_called_once_with(5)
+
+
+@pytest.mark.parametrize("group_type, existing, refused", [
+    ("Metapuzzle", 497, False),     # chat, target, divider
+    ("Metapuzzle", 498, True),
+    ("Group", 498, False),          # chat, divider
+    ("Group", 499, True),
+])
+async def test_a_group_is_refused_before_anything_when_its_channels_will_not_fit(
+        group_type, existing, refused):
+    guild = _FakeGuild(existing=existing, cached=False)
+    if not refused:
+        new_round, _, _, _ = await _make_group(guild, group_type)
+        assert new_round.chat_channel_id
+        return
+
+    with pytest.raises(RuntimeError, match="guild_full"):
+        await _make_group(guild, group_type)
+
+    rdb = _make_group.daos[0]
+    guild.template.clone.assert_not_awaited()
+    guild.create_text_channel.assert_not_awaited()
+    rdb.commit.assert_not_called()

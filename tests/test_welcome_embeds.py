@@ -761,3 +761,26 @@ async def test_a_group_with_a_spreadsheet_links_it_and_one_without_has_no_links_
     assert with_file["Links"] == (
         "[Group spreadsheet](https://docs.google.com/spreadsheets/d/GROUPFILE1)")
     assert "Links" not in {f.name for f in (await embed_for("")).fields}
+
+
+# Every group with its own category now has a chat (user, 2026-12-31), so this
+# welcome is also read by groups that already have a target.
+
+async def test_the_chat_of_a_group_with_a_target_does_not_offer_to_make_one():
+    for gtype in ("Metapuzzle", "Capstone", "Runaround"):
+        targeted = await group_embed(gtype, 70)
+        assert "<#555000111222333444>" in targeted.description
+        assert "!make_target" not in _field(targeted, "Organisers")
+        assert "`!sync`" in _field(targeted, "Organisers")
+    plain = await group_embed("Group", 0)
+    assert "`!make_target`" in _field(plain, "Organisers")
+
+
+async def test_the_chat_of_a_capstone_recommends_informs():
+    capstone = await group_embed("Capstone", 70)
+    tagging = _field(capstone, "Tagging (run in the other puzzle's channel)")
+    assert tagging.startswith("`!informs LH42XY` inform this capstone")
+    assert "!informs" in capstone.footer.text and "!feeds" not in capstone.footer.text
+    meta = await group_embed("Metapuzzle", 70)
+    assert _field(meta, "Tagging (run in the other puzzle's channel)").startswith(
+        "`!feeds_only LH42XY` join this group")

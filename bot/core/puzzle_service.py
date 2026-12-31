@@ -8673,7 +8673,10 @@ class PuzzleService:
     async def create_tag_group(self, guild, hunt, name, notifier=None,
                                meta_puzzle_name=None, round_type="Metapuzzle",
                                sheet_group=None):
-        """Create a new metapuzzle/round: category clone + group row + optional meta puzzle.
+        """Create a new metapuzzle/round: category clone + group row + general chat +
+        optional meta puzzle. Every group made here has a chat
+        (``new_round.chat_channel_id``). Raises RuntimeError("guild_full") before
+        anything is created when the server cannot take all its channels.
 
         Returns (TagGroupData, PuzzleData) when ``meta_puzzle_name`` is not False,
         else (TagGroupData, None).  Raises RuntimeError("<code>") on recoverable
@@ -8703,6 +8706,10 @@ class PuzzleService:
             raise RuntimeError("puzzle_name_clash")
         if len(guild.categories) >= MAX_CATEGORIES:
             raise RuntimeError("no_category_space")
+        # The chat, the target's channel and the solved divider.
+        channels_needed = 1 + int(create_meta) + int(SOLVE_CATEGORY is False)
+        if len(guild.channels) + channels_needed > MAX_CHANNELS_PER_GUILD:
+            raise RuntimeError("guild_full")
 
         new_category_name = clean_category_name(name)
         existing_category = discord.utils.get(guild.categories, name=new_category_name)
@@ -8718,13 +8725,13 @@ class PuzzleService:
 
         new_category = None
         group_text_channel = None
+        divider = None
         new_round = None
         puzzle = None
         is_group = round_type == "Group"
         try:
-            # Every group clones the hunt's template category and gets the solved
-            # divider. A Group (no target) also gets a general chat, made first
-            # so it sits above the divider.
+            # Every group clones the hunt's template category and gets a general
+            # chat and the solved divider, the chat made first so it sits on top.
             new_category = await ref_category.clone(name=new_category_name)
             await new_category.edit(position=ref_category.position + 1)
 
@@ -8746,15 +8753,13 @@ class PuzzleService:
             # Initial commit so the row has an id (rollback safety).
             TagGroupJsonDb.commit(new_round)
 
-            if is_group:
-                group_text_channel = await group_chat.make(guild, new_round, new_category)
+            group_text_channel = await group_chat.make(guild, new_round, new_category)
             if SOLVE_CATEGORY is False:
-                # Below everything: a Group's just-made chat channel may not be
-                # in the category cache yet, so go one past its own position.
-                divider_position = (group_text_channel.position + 1
-                                    if group_text_channel is not None
-                                    else bottom_position(new_category))
-                await get_or_create_channel(
+                # Below everything: the just-made chat may not be in the
+                # category cache yet, so go at least one past its own position.
+                divider_position = max(group_text_channel.position + 1,
+                                       bottom_position(new_category))
+                divider, _ = await get_or_create_channel(
                     guild=guild, category=new_category, channel_name=SOLVE_DIVIDER,
                     channel_type="text", position=divider_position,
                 )
@@ -8789,6 +8794,12 @@ class PuzzleService:
                 await self.ensure_group_file(hunt, new_round)
             elif new_round.target_puzzle_id:
                 await self._group_gained_target(hunt, new_round)
+            # Last, so it can name the target and link the group's file.
+            if notifier is not None:
+                await notifier.welcome(
+                    guild, hunt, tag_group=new_round,
+                    puzzle=None, channel=group_text_channel,
+                )
 
             return new_round, puzzle
         except Exception:
@@ -8802,17 +8813,21 @@ class PuzzleService:
             if puzzle is not None:
                 await self._cleanup_orphan_puzzle(hunt, puzzle)
             if new_category is not None:
-                try:
-                    for ch in list(new_category.channels):
+                # The chat and divider by hand too: Discord may not have shown
+                # them in the category yet.
+                channels = list(new_category.channels)
+                listed = {ch.id for ch in channels}
+                channels += [ch for ch in (group_text_channel, divider)
+                             if ch is not None and ch.id not in listed]
+                for ch in channels:
+                    try:
                         await ch.delete(reason="create_round rollback")
+                    except Exception:
+                        logger.exception("create_round: rollback of channel %s failed", ch.id)
+                try:
                     await new_category.delete(reason="create_round rollback")
                 except Exception:
                     logger.exception("create_round: rollback of orphan category failed")
-            if group_text_channel is not None:
-                try:
-                    await group_text_channel.delete(reason="create_round rollback")
-                except Exception:
-                    logger.exception("create_round: rollback of group text channel failed")
             raise
 
     def _sole_informs_target(self, puzzle):
