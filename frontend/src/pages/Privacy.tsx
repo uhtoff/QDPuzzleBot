@@ -24,7 +24,7 @@ export function PrivacyPolicy({ site }: { site: SiteInfo }) {
       <Stack gap="md">
         <Title order={1}>Privacy policy</Title>
         <Text c="dimmed" size="sm">
-          Last updated: 1 December 2026
+          Last updated: 31 December 2026
         </Text>
 
         <Title order={3}>Who runs this</Title>
@@ -69,11 +69,12 @@ export function PrivacyPolicy({ site }: { site: SiteInfo }) {
           that is known. This is the hunt&apos;s access log, and it is kept with the hunt.
         </Text>
 
-        <Title order={3}>Puzzle channels</Title>
+        <Title order={3}>Discord messages</Title>
         <Text>
-          If the message bridge is enabled, messages posted in puzzle channels (author name and
-          avatar, text, embeds and attachments) are stored on the server so the dashboard can
-          show chat and keep a hunt archive. Attachments are downloaded to the server.
+          If the message bridge is enabled, messages posted in puzzle channels and the general
+          chats of hunts and groups (author name and avatar, text, embeds and attachments) are
+          stored on the server so the dashboard can show chat and keep a hunt archive.
+          Attachments are downloaded to the server.
         </Text>
 
         <Title order={3}>Browser extension (Puzzle Chat, for Chrome and Firefox)</Title>
@@ -107,9 +108,9 @@ export function PrivacyPolicy({ site }: { site: SiteInfo }) {
           </List.Item>
           <List.Item>
             While you are signed in, the extension receives live message notifications for every
-            puzzle channel you can see on the dashboard, not just the puzzle open in the panel. It
-            uses them only to show chat, the unread count and optional notifications. Message
-            content is held in memory only; only unread counts are kept in the browser&apos;s session storage.
+            puzzle channel, and the general chats of hunts and groups, that you can see on the
+            dashboard, not just the puzzle open in the panel. It uses them only to show
+            chat, the unread count and optional notifications. Message content is held in memory only; only unread counts are kept in the browser&apos;s session storage.
             Nothing is sent anywhere else.
           </List.Item>
           <List.Item>

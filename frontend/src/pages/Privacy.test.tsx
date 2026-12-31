@@ -16,14 +16,15 @@ describe("PrivacyPolicy", () => {
     const html = render({ name: "QD Puzzbot", contact: "ops@example.test", test_instance: false });
     expect(html).toContain("QD Puzzbot");
     expect(html).toContain("ops@example.test");
-    expect(html).toContain("Last updated: 1 December 2026");
+    expect(html).toContain("Last updated: 31 December 2026");
     expect(html).toContain("Google account linking (optional)");
     expect(html).toContain("a Google account is never required to participate");
     expect(html).toContain("do not request access to your Google Drive or store Google access tokens");
     expect(html).not.toContain("RETENTION PERIOD");
     expect(html).toContain("deleted once they are 30 days old");
     expect(html).toContain("web-server logs follow the same 30-day rule");
-    expect(html).toContain("every puzzle channel you can see on the dashboard");
+    expect(html).toContain("messages posted in puzzle channels and the general chats of hunts and groups (author");
+    expect(html).toContain("every puzzle channel, and the general chats of hunts and groups, that you can see on the dashboard");
     expect(html).toContain("only unread counts are kept in the browser&#x27;s session storage");
     expect(html).toContain("kept with the hunt");
     expect(html).toContain("in the browser&#x27;s local storage");
