@@ -15,7 +15,7 @@ from bot.core.puzzle_service import PuzzleService
 from bot.core.reconcile import ReconcileReport
 from bot.cogs.puzzles import Puzzles
 from bot.core.sheet_location import spreadsheet_for
-from bot.store.puzzle_data import PuzzleData
+from bot.store.puzzle_data import AdditionalSheetData, PuzzleData
 from tests.conftest import make_cog, make_ctx, make_hunt
 
 
@@ -666,9 +666,12 @@ async def test_collect_orphan_tabs_skips_structural_tabs():
     hunt = make_hunt(id=1, google_sheet_id="SS", solved_sheet_id="ARC",
                      unassigned_sheet_page_id=200, evidence_sheet_page_id=201)
     p = _puzzle(google_page_id="100")
-    p.additional_sheets = [SimpleNamespace(google_page_id="101")]
+    p.additional_sheets = [AdditionalSheetData(google_page_id="101")]
     report = ReconcileReport()
-    await svc._collect_orphan_tabs(hunt, [p], report)
+    with patch.object(ps.PuzzleJsonDb, "get_all_from_hunt", return_value=[p]), \
+         patch.object(ps.SheetsJsonDb, "get_by_hunt", return_value=[]):
+        await svc._collect_orphan_tabs(
+            hunt, report, {"100", "101", "200", "201", "300", "999"})
     assert report.orphan_tabs == [(999, "old-puzzle")]
 
 
@@ -676,8 +679,16 @@ async def test_collect_orphan_tabs_skips_structural_tabs():
 # Task 5: Orphan deletion
 # --------------------------------------------------------------------------
 
+@pytest.fixture
+def nothing_owns_a_tab():
+    """The records the orphan delete asks before each tab: none names one."""
+    with patch.object(ps.PuzzleJsonDb, "get_all_from_hunt", return_value=[]), \
+         patch.object(ps.SheetsJsonDb, "get_by_hunt", return_value=[]):
+        yield
+
+
 @patch("bot.core.category_layout.channels_in_use", MagicMock(return_value=set()))
-def test_delete_orphans_deletes_channels_and_tabs():
+def test_delete_orphans_deletes_channels_and_tabs(nothing_owns_a_tab):
     chan = AsyncMock()
     chan.delete = AsyncMock()
     guild = MagicMock()
@@ -1212,8 +1223,8 @@ def _healthy_files_hunt():
 
 def test_a_healthy_files_hunt_reports_nothing():
     """Spec acceptance 7, and the read budget: each folder listed once, one
-    read of the minimeta's file (two minis, still one), the reference read by
-    the orphan scan -- no read of any other puzzle's file."""
+    read of the minimeta's file (two minis, still one), the reference read twice
+    for the orphan scan (at the start and at the end) -- no read of any other puzzle's file."""
     puzzles, folders, tabs = _healthy_files_hunt()
     gcog = _files_gcog(folders, tabs)
     report, _ = _run_files(gcog, puzzles, apply=False,
@@ -1224,7 +1235,7 @@ def test_a_healthy_files_hunt_reports_nothing():
     assert report.has_orphans() is False
     assert report.failures == []
     assert sorted(c.args[0] for c in gcog.list_folder.await_args_list) == ["FOLDER", "SOLVED"]
-    assert sorted(c.args[0] for c in gcog.sheet_list.await_args_list) == ["FMM", "REF"]
+    assert sorted(c.args[0] for c in gcog.sheet_list.await_args_list) == ["FMM", "REF", "REF"]
 
 
 def test_apply_on_a_healthy_files_hunt_changes_nothing():
@@ -1431,7 +1442,7 @@ def _files_hunt_with_archive():
     return hunt
 
 
-def test_a_stray_file_is_reported_and_never_deleted():
+def test_a_stray_file_is_reported_and_never_deleted(nothing_owns_a_tab):
     """Neither the reference, the Solved subfolder nor a puzzle's file is a
     stray; `apply orphans` (delete_orphans) leaves the stray alone."""
     a = _own("A", 1, "FA")
@@ -1536,8 +1547,9 @@ def _loose_sheet_orphan_scan(hunt, spreadsheet_id):
     p.additional_sheets = []
     report = ReconcileReport()
     loose = [SimpleNamespace(google_page_id="500"), SimpleNamespace(google_page_id="501")]
-    with patch.object(ps.SheetsJsonDb, "get_by_hunt", return_value=loose) as by_hunt:
-        asyncio.run(svc._collect_orphan_tabs(hunt, [p], report))
+    with patch.object(ps.SheetsJsonDb, "get_by_hunt", return_value=loose) as by_hunt, \
+         patch.object(ps.PuzzleJsonDb, "get_all_from_hunt", return_value=[p]):
+        asyncio.run(svc._collect_orphan_tabs(hunt, report, {"100", "500", "501", "999"}))
     by_hunt.assert_called_once_with(hunt.id)
     gcog.sheet_list.assert_awaited_once_with(spreadsheet_id)
     return report
@@ -1928,7 +1940,7 @@ def test_a_sheets_only_run_on_a_files_hunt_makes_the_same_reads_as_a_full_run():
     _run_files(gcog, puzzles, apply=False, part="sheets",
                loose=[SimpleNamespace(google_page_id="500")])
     assert sorted(c.args[0] for c in gcog.list_folder.await_args_list) == ["FOLDER", "SOLVED"]
-    assert sorted(c.args[0] for c in gcog.sheet_list.await_args_list) == ["FMM", "REF"]
+    assert sorted(c.args[0] for c in gcog.sheet_list.await_args_list) == ["FMM", "REF", "REF"]
 
 
 def _run_engine(part, *, apply):
@@ -2112,7 +2124,7 @@ def test_delete_orphans_discord_only_deletes_channels_and_no_tab():
     gcog.get_spreadsheet_id.assert_not_called()
 
 
-def test_delete_orphans_sheets_only_deletes_tabs_and_no_channel():
+def test_delete_orphans_sheets_only_deletes_tabs_and_no_channel(nothing_owns_a_tab):
     chan, _guild, gcog, report = _orphans_of_both_kinds()
     svc = _service_with_gsheet(gcog)
     deleted, failures = asyncio.run(

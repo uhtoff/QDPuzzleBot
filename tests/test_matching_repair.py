@@ -546,10 +546,11 @@ async def test_orphan_scan_skips_old_matching_tabs():
         51: {"title": "Meta Matching (old 2)", "tables": [], "values": []},
         52: {"title": "Stray", "tables": [], "values": []}})
     report = MagicMock()
-    hunt = make_hunt(id=1, matching_sheet_page_id=None, unassigned_sheet_page_id=None,
+    hunt = make_hunt(id=1, google_sheet_id="SS", matching_sheet_page_id=None, unassigned_sheet_page_id=None,
                      evidence_sheet_page_id=None)
-    with patch("bot.core.puzzle_service.SheetsJsonDb") as S:
-        S.get_by_hunt.return_value = []
-        await _svc(fake)._collect_orphan_tabs(hunt, [], report)
+    with patch("bot.core.puzzle_service.SheetsJsonDb") as S, \
+            patch("bot.core.puzzle_service.PuzzleJsonDb") as P:
+        S.get_by_hunt.return_value = P.get_all_from_hunt.return_value = []
+        await _svc(fake)._collect_orphan_tabs(hunt, report, {"50", "51", "52"})
     report.add_orphan_tab.assert_called_once_with(52, "Stray")
 

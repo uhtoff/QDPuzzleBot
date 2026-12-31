@@ -1868,13 +1868,16 @@ class Puzzles(commands.Cog):
         """What the orphan delete did, and what it left. The dashboard says the
         same (orphansDeletedMessage in ReconcilePanel.tsx)."""
         msg = f":white_check_mark: Deleted {deleted} orphan(s)."
-        if kept := len(report.in_use_channels):
-            msg += f" {kept} channel{' was' if kept == 1 else 's were'} kept: in use now."
+        channels, tabs = len(report.in_use_channels), len(report.in_use_tabs)
+        if channels or tabs:
+            kept = " and ".join(f"{n} {noun}{'' if n == 1 else 's'}"
+                                for n, noun in ((channels, "channel"), (tabs, "tab")) if n)
+            msg += f" {kept} {'was' if channels + tabs == 1 else 'were'} kept: in use now."
         if failed:
             msg += f" :warning: {failed} could not be deleted."
         if report.in_use_unknown:
-            msg += (" :warning: I couldn't check which channels are in use, so nothing "
-                    "more was deleted. Run it again to finish.")
+            msg += (" :warning: I couldn't check what is in use, so nothing more was "
+                    "deleted. Run it again to finish.")
         return msg
 
     @commands.hybrid_command(description="Reconcile Discord + Sheets against the DB (organiser only)")

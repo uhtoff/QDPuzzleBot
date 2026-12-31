@@ -2234,8 +2234,8 @@ see only this section and the **Canvas view** switch.
   roll-up tables, the Meta Matching tab and the **Feeds:** links, and in a files-mode hunt
   puts misplaced or misnamed puzzle files back. **Report (dry run)** shows what it would do;
   **Apply fixes** does it. Deleting leftovers that belong to nothing (tabs too, so register
-  any worth keeping first) is a separate step that asks you to type `delete orphans`. It can
-  do just one half: choose **Discord only** or **Sheets only** before pressing Report or
+  any worth keeping first) is a separate step that asks you to type `delete orphans`. One
+  that has come into use since the report is kept. Reconcile can do just one half: choose **Discord only** or **Sheets only** before pressing Report or
   Apply (**Both** is the default). Discord only checks channels and categories and makes no
   Google Sheets calls, so it is the one to use when the Sheets quota is tight; Sheets only
   checks tabs and files and refreshes the tables, and leaves Discord's channels alone. The

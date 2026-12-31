@@ -61,17 +61,21 @@ describe("reconcileAppliedMessage", () => {
 });
 
 describe("orphansDeletedMessage", () => {
-  it("says how many channels were kept because they are in use now", () => {
+  it("says how many channels and tabs were kept because they are in use now", () => {
     expect(orphansDeletedMessage({ deleted: 2 })).toBe("Deleted 2 orphan(s).");
-    expect(orphansDeletedMessage({ deleted: 2, kept_in_use: 1, in_use_unknown: false })).toBe(
+    expect(orphansDeletedMessage({ deleted: 2, kept_channels: 1, kept_tabs: 0, in_use_unknown: false })).toBe(
       "Deleted 2 orphan(s). 1 channel was kept: in use now.");
-    expect(orphansDeletedMessage({ deleted: 0, kept_in_use: 3 })).toBe(
+    expect(orphansDeletedMessage({ deleted: 0, kept_channels: 3 })).toBe(
       "Deleted 0 orphan(s). 3 channels were kept: in use now.");
+    expect(orphansDeletedMessage({ deleted: 1, kept_channels: 0, kept_tabs: 1 })).toBe(
+      "Deleted 1 orphan(s). 1 tab was kept: in use now.");
+    expect(orphansDeletedMessage({ deleted: 0, kept_channels: 1, kept_tabs: 2 })).toBe(
+      "Deleted 0 orphan(s). 1 channel and 2 tabs were kept: in use now.");
   });
 
   it("says when it stopped because it could not check", () => {
-    expect(orphansDeletedMessage({ deleted: 0, kept_in_use: 0, in_use_unknown: true })).toBe(
-      "Deleted 0 orphan(s). The bot couldn't check which channels are in use, so nothing " +
-      "more was deleted. Run it again to finish.");
+    expect(orphansDeletedMessage({ deleted: 0, kept_channels: 0, kept_tabs: 0, in_use_unknown: true })).toBe(
+      "Deleted 0 orphan(s). The bot couldn't check what is in use, so nothing more was " +
+      "deleted. Run it again to finish.");
   });
 });

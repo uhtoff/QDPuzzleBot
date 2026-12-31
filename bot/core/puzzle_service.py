@@ -39,7 +39,7 @@ from bot.store.rollup_data import RollupData
 from bot.store.tag_group_data import MINIMETA_GROUP_TYPE, TagGroupData
 from bot.store.hunt_data import HuntData
 from bot.core.locks import (GROUP_BUSY, group_file_lock, hunt_create_lock, rollup_lock,
-                            puzzle_lock, run_group_locked)
+                            puzzle_lock, register_lock, run_group_locked)
 from bot.core.team_name import clean_team_name
 from bot.core.errors import (
     ChannelNameClash, FoldRefused, OldTargetNotDeleted, SheetRefreshError,
@@ -1554,6 +1554,7 @@ class PuzzleService:
                     "reconcile: could not pre-fetch tab snapshot; falling back to "
                     "per-puzzle tab lookups")
                 present_ids = None
+        tabs_before = await self._main_tab_ids(hunt, present_ids) if do_sheets else None
 
         group_tabs: dict = {}    # {group file id: its tab ids, or None when unreadable}
         # Channels to put in place, by category: placed together after the
@@ -1660,7 +1661,7 @@ class PuzzleService:
             self._collect_orphan_channels(
                 guild, hunt, puzzles, report, hunt_category_ids, rounds, chat_ids)
         if do_sheets:
-            await self._collect_orphan_tabs(hunt, puzzles, report)
+            await self._collect_orphan_tabs(hunt, report, tabs_before)
         return report
 
     @staticmethod
@@ -1747,45 +1748,62 @@ class PuzzleService:
             getattr(hunt, "evidence_sheet_page_id", None)) if page is not None}
         return pages, set(self._pending_stub_places(hunt)[1])
 
-    async def _collect_orphan_tabs(self, hunt, puzzles, report):
+    async def _main_tab_ids(self, hunt, present_ids) -> "frozenset | None":
+        """The tab ids (str) of the hunt's live spreadsheet as a reconcile starts:
+        from *present_ids* (_fetch_present_tab_ids) when it has them, else read.
+        None when they cannot be read, or without a sheets cog."""
+        gsheet_cog = self._gsheet_cog(hunt)
+        if gsheet_cog is None:
+            return None
+        spreadsheet = gsheet_cog.get_spreadsheet_id()
+        if present_ids and spreadsheet in present_ids:
+            return present_ids[spreadsheet]
+        try:
+            sheets = (await gsheet_cog.sheet_list(spreadsheet))["sheets"]
+        except Exception:  # noqa: BLE001
+            logger.exception("reconcile: could not list the tabs at the start")
+            return None
+        return frozenset(str(s["properties"].get("sheetId", 0)) for s in sheets)
+
+    def _unused_tabs(self, hunt, spreadsheet_id, sheets) -> list:
+        """The (tab id, title) of each of *sheets*, tabs of *spreadsheet_id*, that
+        belongs to nothing by the records as they are now. What the orphan list
+        offers and what the orphan delete may delete are both this. Raises if
+        any record cannot be read."""
+        in_use = self._pages_in_use(hunt, PuzzleJsonDb.get_all_from_hunt(hunt.id))
+        return self._free_tabs(hunt, spreadsheet_id, sheets, in_use)
+
+    async def _collect_orphan_tabs(self, hunt, report, before):
+        """List the tabs of the hunt's live spreadsheet that belong to nothing.
+        *before*: the ids of those there when the run started (_main_tab_ids). A
+        newer one is left out: an extra sheet, a mini, a template or an unsolved
+        puzzle gets its tab first and its record after, under locks this run does
+        not hold. The next run judges it. With None nothing is offered."""
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is None:
             return
+        if before is None:
+            logger.warning("reconcile: no orphan scan of hunt %s's tabs: those there at the "
+                           "start are not known", hunt.id)
+            return
         # The hunt's live spreadsheet -- in a files hunt, the reference one.
         spreadsheet = gsheet_cog.get_spreadsheet_id()
-        # A puzzle with its own file (files mode) has no tab here.
-        valid = {str(p.google_page_id) for p in puzzles
-                 if p.google_page_id and not p.on_solved_sheet and not p.google_sheet_id}
-        # Additional per-puzzle sheets are real puzzle tabs, not orphans.
-        for puzzle in puzzles:
-            for sheet in getattr(puzzle, "additional_sheets", None) or []:
-                if sheet.google_page_id:
-                    valid.add(str(sheet.google_page_id))
-        # Leaving out the hunt's loose sheets once reported them as orphans, and
-        # `apply orphans` deleted them. If these cannot be read, scan nothing:
-        # a missing exclusion would offer a tab in use for deletion.
-        try:
-            hunt_pages, stubs = self._hunt_level_pages(hunt)
-        except Exception:  # noqa: BLE001
-            logger.exception("reconcile: could not read the hunt's own tabs for orphan scan")
-            return
-        valid |= hunt_pages | stubs
         try:
             sheets = (await gsheet_cog.sheet_list(spreadsheet))["sheets"]
         except Exception:  # noqa: BLE001
             logger.exception("reconcile: could not list tabs for orphan scan")
             return
-        for sheet in sheets:
-            props = sheet.get("properties", {})
-            if props.get("hidden"):
-                continue
-            title = props.get("title", "")
-            if self._is_structural_title(title):
-                continue
-            sheet_id = props.get("sheetId")
-            if str(sheet_id) in valid:
-                continue
-            report.add_orphan_tab(sheet_id, title or str(sheet_id))
+        # The records are read AFTER the tabs, so a tab listed here that has been
+        # recorded since the run started counts. If they cannot be read, offer
+        # nothing: a missing one would offer a tab in use for deletion.
+        try:
+            unused = self._unused_tabs(hunt, spreadsheet, sheets)
+        except Exception:  # noqa: BLE001
+            logger.exception("reconcile: could not read which tabs are in use for orphan scan")
+            return
+        for page, title in unused:
+            if page in before:
+                report.add_orphan_tab(int(page), title or page)
 
     async def delete_orphans(self, guild, hunt, report, *, part=PART_ALL):
         """Delete the orphan channels/tabs recorded in `report`. Tolerant of
@@ -1796,14 +1814,16 @@ class PuzzleService:
         call), ``sheets`` tabs only (*guild* is not read).
 
         The list is as old as the run plus the wait for a confirm, so each channel
-        is looked up again just before it goes. One that belongs to something now
-        is kept and moved to report.in_use_channels. If that can't be read,
-        nothing more is deleted, tabs included, and report.in_use_unknown is set.
+        and tab is looked up again just before it goes. One that belongs to
+        something now is kept and moved to report.in_use_channels or in_use_tabs.
+        If that can't be read, nothing more is deleted, of either kind, and
+        report.in_use_unknown is set.
 
         The caller holds no lock. Each check and its delete run under the hunt's
-        create lock, which a puzzle or group being made holds until its channel is
-        recorded, and layout_lock, under which an extract makes a chat; both are
-        released between channels."""
+        create lock, which a puzzle or group being made holds until its channel
+        and tab are recorded. With it, for a channel: layout_lock, under which an
+        extract makes a chat; for a tab: register_lock, held while a tab is
+        registered. All are released between two deletes."""
         if part not in RECONCILE_PARTS:
             raise ValueError(f"unknown reconcile part {part!r}")
         deleted = 0
@@ -1836,13 +1856,28 @@ class PuzzleService:
         gsheet_cog = self._gsheet_cog(hunt) if part != PART_DISCORD else None
         if gsheet_cog is not None:
             spreadsheet = gsheet_cog.get_spreadsheet_id()
-            for sheet_id, title in report.orphan_tabs:
-                try:
-                    await gsheet_cog.delete_sheet_tab(sheet_id, spreadsheet)
-                    deleted += 1
-                except Exception:  # noqa: BLE001
-                    logger.exception("reconcile: failed to delete orphan tab %s", sheet_id)
-                    failures += 1
+            for sheet_id, title in list(report.orphan_tabs):
+                async with register_lock(hunt.id), hunt_create_lock(hunt.id):
+                    tab = {"properties": {"sheetId": sheet_id, "title": title}}
+                    try:
+                        unused = self._unused_tabs(hunt, spreadsheet, [tab])
+                    except Exception:  # noqa: BLE001
+                        logger.exception("reconcile: could not read whether tab %s is in "
+                                         "use; deleting nothing more", sheet_id)
+                        report.in_use_unknown = True
+                        return deleted, failures
+                    if not unused:
+                        logger.warning("reconcile: tab %s (%s) is in use now; kept",
+                                       sheet_id, title)
+                        report.orphan_tabs.remove((sheet_id, title))
+                        report.in_use_tabs.append((sheet_id, title))
+                        continue
+                    try:
+                        await gsheet_cog.delete_sheet_tab(sheet_id, spreadsheet)
+                        deleted += 1
+                    except Exception:  # noqa: BLE001
+                        logger.exception("reconcile: failed to delete orphan tab %s", sheet_id)
+                        failures += 1
         return deleted, failures
 
     async def refresh_target(self, hunt, tag_group):

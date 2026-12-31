@@ -120,8 +120,8 @@ async def test_when_the_check_fails_nothing_is_deleted(settle, dao, method):
     said = await _apply_orphans(w, broken)
     assert {c.id for c in w.guild.channels} == before
     assert said[1:] == [
-        ":white_check_mark: Deleted 0 orphan(s). :warning: I couldn't check which channels "
-        "are in use, so nothing more was deleted. Run it again to finish."]
+        ":white_check_mark: Deleted 0 orphan(s). :warning: I couldn't check what is in use, "
+        "so nothing more was deleted. Run it again to finish."]
 
 
 async def test_a_failed_check_leaves_the_tabs_too():
@@ -191,9 +191,9 @@ async def test_the_dashboard_keeps_them_and_says_how_many(settle):
         w.group_db.get_chat_owners.side_effect = RuntimeError("database gone")
         second = await post()
 
-    assert (first["deleted"], first["kept_in_use"], first["in_use_unknown"]) == (3, 1, False)
+    assert (first["deleted"], first["kept_channels"], first["in_use_unknown"]) == (3, 1, False)
     assert first["orphan_channels"] and "date" not in [
         c["name"] for c in first["orphan_channels"]]     # not offered for deletion again
     assert "date" in _names(w)
-    assert (second["deleted"], second["kept_in_use"], second["in_use_unknown"]) == (0, 0, True)
+    assert (second["deleted"], second["kept_channels"], second["in_use_unknown"]) == (0, 0, True)
     assert "stray-3" in _names(w)

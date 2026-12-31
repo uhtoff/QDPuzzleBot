@@ -218,7 +218,8 @@ async def hunt_create_lock(hunt_id):
 
     !reconcile's group chat step holds it too (after the group's locks, before
     layout_lock), so it never sees a group whose chat is still being made. So does
-    its orphan delete, for one channel at a time (before layout_lock)."""
+    its orphan delete, for one channel at a time (before layout_lock) or one tab at a
+    time (after register_lock)."""
     async with _HUNT_CREATE_LOCKS[hunt_id]:
         yield
 
@@ -296,9 +297,11 @@ async def hunt_sheet_lock(hunt_id):
 
 @asynccontextmanager
 async def register_lock(hunt_id):
-    """Serialize registering hand-added tabs in one hunt (sheet_ops.register_tab,
-    its only user). ORDER: this lock FIRST, then the puzzle's or the hunt sheet
-    lock; nothing that holds either ever asks for this one, so there is no cycle."""
+    """Serialize registering hand-added tabs in one hunt (sheet_ops.register_tab)
+    with each other and with !reconcile's orphan delete, which holds it for one tab
+    at a time. ORDER: this lock FIRST, then the puzzle's, the hunt sheet lock or
+    hunt_create_lock; nothing that holds one of those ever asks for this one, so
+    there is no cycle."""
     async with _REGISTER_LOCKS[hunt_id]:
         yield
 

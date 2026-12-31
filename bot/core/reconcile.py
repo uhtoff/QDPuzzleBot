@@ -44,10 +44,11 @@ class ReconcileReport:
     # are not the reference spreadsheet). Reported only -- never deleted, and
     # not orphans (has_orphans ignores them), so `apply orphans` leaves them.
     stray_files: List[Tuple[str, str]] = field(default_factory=list)      # (file_id, name)
-    # What the orphan delete (delete_orphans) did not delete: channels that turned
-    # out to be in use by then, taken off orphan_channels; and whether it stopped
-    # because it could not read what is in use.
+    # What the orphan delete (delete_orphans) did not delete: channels and tabs that
+    # turned out to be in use by then, taken off the two lists above; and whether it
+    # stopped because it could not read what is in use.
     in_use_channels: List[Tuple[int, str]] = field(default_factory=list)  # (channel_id, name)
+    in_use_tabs: List[Tuple[int, str]] = field(default_factory=list)      # (sheet_id, title)
     in_use_unknown: bool = False
     # The half the run did (RECONCILE_PARTS), so the report can say so.
     part: str = PART_ALL
