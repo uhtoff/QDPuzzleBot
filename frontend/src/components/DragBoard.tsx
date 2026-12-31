@@ -59,9 +59,10 @@ import { answerTargetCodes, chipDropAction, chipsFor, isRealGroup, type BoardBuc
 import { groupTarget } from "../lib/groupTarget";
 import { canMakeTarget, makeTargetErrorOutcome, makeTargetLabel, makeTargetToast, targetKind } from "../lib/makeTarget";
 import { MakeTargetModal, type OldTarget } from "./MakeTargetModal";
-import { changeTypeToast, promoteMessage, typeInWords, type OnTarget } from "../lib/changeType";
+import { changeTypeToast, typeInWords, type OnTarget, type TargetChoice } from "../lib/changeType";
 import { chatGoesWarning, CONVERT_CHECKING, CONVERT_MESSAGE, CONVERT_UNCHECKED } from "../lib/convertToFeeder";
 import { ChangeToGroupModal } from "./ChangeToGroupModal";
+import { ChangeToTargetModal } from "./ChangeToTargetModal";
 import { AddToGroupPicker } from "./AddToGroupPicker";
 import { MatchingPanel } from "./MatchingPanel";
 import { DEFAULT_SCOPE, headerProgress, huntTotals, overfillFor, overfillPrompt, panelPuzzles, type PendingOp, type RowScope } from "../lib/matching";
@@ -1077,7 +1078,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
   const runChangeType = useCallback(
     (
       group: BoardGroup, type: string,
-      choice?: { onTarget: OnTarget; target: { id: number; name: string } | null },
+      choice?: TargetChoice & { onTarget?: OnTarget; target?: { id: number; name: string } | null },
     ) => {
       const id = group.tag_group_id;
       const deleting = choice?.onTarget === "delete" ? choice.target : null;
@@ -1087,9 +1088,15 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
         run: () =>
           changeTypeMutate({
             tagGroupId: id, type, onTarget: choice?.onTarget, expectedTargetId: deleting?.id,
+            keptPuzzleId: choice?.kept?.id, newTarget: choice?.newTarget,
           }),
-        done: (data) => ({ message: changeTypeToast(group.name, type, deleting?.name ?? null, data) }),
+        done: (data) => ({
+          message: changeTypeToast(group.name, type, deleting?.name ?? null, data, choice?.kept?.name),
+        }),
         failed: (reason, err) => {
+          if (err instanceof ApiError && err.slug === "choice_changed") {
+            return `${choice?.kept?.name ?? group.name} changed while this was open, so nothing was changed. Try again.`;
+          }
           const outcome = makeTargetErrorOutcome(err instanceof ApiError ? err.slug : undefined, reason, group.name);
           return outcome.close
             ? outcome.message
@@ -1111,7 +1118,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
     (group: BoardGroup, type: string) => {
       const isTargeted = (group.target_puzzle_id ?? 0) > 0;
       // To a plain Group asks what happens to the target; giving a plain group a
-      // target makes a puzzle, so it is confirmed too.
+      // target makes a puzzle or reuses the kept one, so it is confirmed too.
       if (isTargeted === (type === "Group")) setChangeTypeConfirm({ group, type });
       else runChangeType(group, type);
     },
@@ -1553,17 +1560,15 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
             }}
           />
         ) : (
-          <ConfirmModal
+          <ChangeToTargetModal
+            group={change.group}
+            type={change.type}
             opened={opened}
             onClose={() => setChangeTypeConfirm(null)}
-            onConfirm={() => {
-              runChangeType(change.group, change.type);
+            onConfirm={(choice) => {
+              runChangeType(change.group, change.type, choice);
               setChangeTypeConfirm(null);
             }}
-            title={`Change type to ${change.type}`}
-            message={promoteMessage(change.group.name, change.type, change.group.own_category === true)}
-            confirmLabel="Change type"
-            confirmColor="grape"
           />
         )}
       </Lingering>

@@ -8,7 +8,7 @@ import path from "node:path";
 import type { Page, Route, WebSocketRoute } from "@playwright/test";
 import { buildFixtures, FIXED_NOW, HUNT_UID, ORIGIN } from "../../ops/guide-screenshots/fixtures.mjs";
 import { givenKey } from "../src/lib/given";
-import type { EvidenceItem, GivenAnswer, HuntDetail, MediaMark, MiniPuzzle, Puzzle, PuzzleImage } from "../src/types";
+import type { BoardGroup, EvidenceItem, GivenAnswer, HuntDetail, MediaMark, MiniPuzzle, Puzzle, PuzzleImage } from "../src/types";
 import { DIST } from "./global-setup";
 
 export { HUNT_UID, ORIGIN };
@@ -448,7 +448,9 @@ export class FakeApi {
         const g = this.group(+m[1])!;
         const target = g.puzzles.find((x) => x.id === g.target_puzzle_id);
         const can_delete = target != null && this.changeType.can_delete;
+        const kept = this.keptTarget(g);
         return json({ target: target ? { id: target.id, name: target.name } : null, can_delete,
+          kept: kept ? { id: kept.id, name: kept.name } : null,
           target_chat_used: can_delete && this.changeType.target_chat_used });
       }
       if (/^\/api\/puzzles\/\d+\/convert-to-feeder\/preview$/.test(p)) {
@@ -600,11 +602,20 @@ export class FakeApi {
       return json({ ok: true, started: true, sheets: moving.length, group: g.name }, 202);
     }
     if ((m = p.match(/^\/api\/tag_groups\/(\d+)\/change-type$/)) && method === "POST") {
-      // change_group_type, to a plain Group only: the target is kept in the group, or deleted.
+      // change_group_type. To a plain Group the target is kept in the group, or deleted; from
+      // one, the kept puzzle is the target again unless a new one is asked for (not faked
+      // further than the type: no puzzle is made).
       if (!this.detail.hunt.can_manage) return json({ error: "forbidden" }, 403);
       const g = this.group(+m[1]);
       if (!g) return json({ error: "round_not_found" }, 404);
-      if (b.type !== "Group") return null;
+      if (b.type !== "Group") {
+        if (g.target_puzzle_id) return null;
+        const kept = b.new_target ? undefined : this.keptTarget(g);
+        if (b.kept_puzzle_id != null && kept?.id !== b.kept_puzzle_id) return json({ error: "choice_changed" }, 409);
+        g.group_type = b.type as string;
+        if (kept) g.target_puzzle_id = kept.id;
+        return json({ ok: true, summary: "" });
+      }
       const onTarget = b.on_target ?? "keep";
       if (onTarget !== "keep" && onTarget !== "delete") return json({ error: "invalid_on_target" }, 400);
       const target = g.target_puzzle_id;
@@ -624,6 +635,13 @@ export class FakeApi {
       return json(this.rebuildReply);
     }
     return null;
+  }
+
+  /** PuzzleService.kept_target_for: a plain group's member with its name. */
+  private keptTarget(g: BoardGroup) {
+    if (g.target_puzzle_id) return undefined;
+    const same = (n: string) => [g.name, `${g.name} - meta`].some((w) => n.localeCompare(w, undefined, { sensitivity: "base" }) === 0);
+    return g.puzzles.find((x) => same(x.name));
   }
 
   /** create_mark / update_mark / delete_mark, for pieces (the kind these tests draw), with

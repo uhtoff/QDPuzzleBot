@@ -673,18 +673,21 @@ export function useChangeGroupType(uid: string) {
     // onTarget: what happens to the group's target when it becomes a plain Group.
     // expectedTargetId goes with "delete": the puzzle the dialog named, so the server
     // refuses when the target has since changed.
-    mutationFn: ({ tagGroupId, type, onTarget, expectedTargetId }: {
+    // keptPuzzleId / newTarget: a plain group's choice of target (neither: the server's).
+    mutationFn: ({ tagGroupId, type, onTarget, expectedTargetId, keptPuzzleId, newTarget }: {
       tagGroupId: number; type: string; onTarget?: OnTarget; expectedTargetId?: number;
+      keptPuzzleId?: number; newTarget?: boolean;
     }) =>
       // deleted: present only when a delete was tried; whether the puzzle went.
       apiSend<{ ok: boolean; summary?: string; sheet_warning?: string; deleted?: boolean }>(
         `/api/tag_groups/${tagGroupId}/change-type`, "POST",
-        { type, on_target: onTarget, expected_target_id: expectedTargetId },
+        { type, on_target: onTarget, expected_target_id: expectedTargetId,
+          kept_puzzle_id: keptPuzzleId, new_target: newTarget },
       ),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
-    // The target moved while the dialog was open: re-read the board.
+    // The target, or the chosen puzzle, changed while the dialog was open: re-read the board.
     onError: (err) => {
-      if (err instanceof ApiError && err.slug === "target_changed") {
+      if (err instanceof ApiError && (err.slug === "target_changed" || err.slug === "choice_changed")) {
         void qc.invalidateQueries({ queryKey: ["hunt", uid] });
       }
     },

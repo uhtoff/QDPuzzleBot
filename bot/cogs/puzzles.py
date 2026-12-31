@@ -4324,12 +4324,43 @@ class Puzzles(commands.Cog):
             f"{target.channel_mention or target.name}. Run `!make_target` in a puzzle's "
             f"channel to make that puzzle the {kind} instead.")
 
+    async def _ask_kept_target(self, ctx, tag_group, kept, new_type):
+        """Which puzzle becomes *tag_group*'s target: *kept*, a member with its
+        name, or a new one. Returns convert_tag_group_type's choice arguments,
+        or None for Cancel or no answer. Takes no lock."""
+        # Hybrid-friendly sending: the question can outlast a slash command's window.
+        if ctx.interaction and not ctx.interaction.response.is_done():
+            await ctx.defer()
+        word = _GROUP_TARGET_KIND.get(new_type, "target")
+        short = self._short_name(kept.name, self._LABEL_PUZZLE_NAME_MAX)
+        view = ChoiceView(ctx.author.id, [
+            ("kept", self._button_label(f"Make {short} the {word}"),
+             discord.ButtonStyle.primary),
+            ("new", f"Make a new {word}", discord.ButtonStyle.secondary),
+            ("cancel", "Cancel", discord.ButtonStyle.secondary),
+        ])
+        view.message = await ctx.send(
+            f"{kept.name} is already in this group. Make it the {word} again?", view=view)
+        await view.wait()
+        if view.value == "kept":
+            return {"kept_puzzle_id": kept.id}
+        return {"new_target": True} if view.value == "new" else None
+
     async def _promote_plain_group(self, ctx, tag_group, new_type):
         """Bang twin of the web change_group_type route for a plain Group:
         the same locks (members via convert_lock_ids + group_lock, one sorted
         acquisition, re-taken if the members changed while waiting), the same
         re-read and already-done check under them, then
-        service.convert_tag_group_type."""
+        service.convert_tag_group_type. A member with the group's name is
+        asked about first (_ask_kept_target), with no lock held."""
+        choice: dict = {}
+        kept = self.service.kept_target_for(tag_group)
+        if kept is not None:
+            answer = await self._ask_kept_target(ctx, tag_group, kept, new_type)
+            if answer is None:
+                await ctx.send(":x: Cancelled — nothing changed.")
+                return
+            choice = answer
         hunt = self.get_hunt(ctx)
         group_id = tag_group.id
         kind = new_type.lower()
@@ -4339,7 +4370,7 @@ class Puzzles(commands.Cog):
         async def _promote(fresh):
             nonlocal summary
             fresh, summary = await self.service.convert_tag_group_type(
-                ctx.guild, hunt, fresh, new_type)
+                ctx.guild, hunt, fresh, new_type, **choice)
             tag_group_out[0] = fresh
 
         tag_group_out = [tag_group]
@@ -4363,7 +4394,12 @@ class Puzzles(commands.Cog):
             sheet_warning = exc
             tag_group = TagGroupJsonDb.get_by_attr(id=group_id) or tag_group
         except RuntimeError as e:
-            await ctx.send(f":x: {e}")
+            if str(e) == "choice_changed":
+                changed = kept.name if kept is not None else tag_group.name
+                await ctx.send(f":x: {changed} changed while you were deciding, so nothing "
+                               "was changed. Run the command again.")
+            else:
+                await ctx.send(f":x: {e}")
             return
         # Only reached after the under-lock re-read found the group.
         assert tag_group is not None
@@ -4375,7 +4411,11 @@ class Puzzles(commands.Cog):
                   if tag_group.target_puzzle_id else None)
         text = (f":white_check_mark: I've converted this group into a {kind}. Other puzzles "
                 f"can now be tagged to it using its code {tag_group.group_code}.")
-        if target is not None:
+        if target is not None and "kept_puzzle_id" in choice:
+            word = _GROUP_TARGET_KIND.get(tag_group.type, "target")
+            text += (f" {target.name} is its {word} again, in "
+                     f"{target.channel_mention or target.name}.")
+        elif target is not None:
             text += f" Its channel is {target.channel_mention or target.name}."
         if summary:
             text += f" {summary}"
@@ -4667,7 +4707,9 @@ class Puzzles(commands.Cog):
 
         Usage: `!convert_to_meta`
         Example: `!convert_to_meta`
-        Run in the puzzle's channel. Organisers/admins only."""
+        Run in the puzzle's channel. Organisers/admins only. In a plain group's chat
+        it changes the group: a puzzle there with the group's name is offered as
+        its meta again, or a new one is made."""
         await self._run_convert_to_type(
             ctx, "Metapuzzle", "Metapuzzle",
             error_if_not_meta=False,
@@ -4687,7 +4729,9 @@ class Puzzles(commands.Cog):
         Example: `!convert_to_capstone`
         Run in the puzzle's channel. A regular puzzle is promoted in place
         (like !convert_to_meta, but straight to capstone); a meta's feeders
-        flip feeds → informs. Organisers/admins only."""
+        flip feeds → informs. Organisers/admins only. In a plain group's chat it
+        changes the group: a puzzle there with the group's name is offered as its
+        capstone, or a new one is made."""
         await self._run_convert_to_type(
             ctx, "Capstone", "Capstone",
             error_if_not_meta=None,
@@ -4706,7 +4750,9 @@ class Puzzles(commands.Cog):
         Usage: `!convert_to_runaround`
         Example: `!convert_to_runaround`
         Run in the puzzle's channel. A regular puzzle is promoted in place;
-        a meta keeps its membership edges. Organisers/admins only."""
+        a meta keeps its membership edges. Organisers/admins only. In a plain group's
+        chat it changes the group: a puzzle there with the group's name is offered
+        as its runaround, or a new one is made."""
         await self._run_convert_to_type(
             ctx, "Runaround", "Runaround",
             error_if_not_meta=None,
@@ -4799,7 +4845,8 @@ class Puzzles(commands.Cog):
         Usage: `!convert_to_metapuzzle`
         Example: `!convert_to_metapuzzle`
         Run in a meta puzzle's channel; feeders revert to the 'feeds' edge.
-        Organisers/admins only."""
+        Organisers/admins only. In a plain group's chat it changes the group, as
+        `!convert_to_meta` does there."""
         await self._run_convert_to_type(
             ctx, "Metapuzzle", "Metapuzzle",
             error_if_not_meta=True,

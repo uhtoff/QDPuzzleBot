@@ -125,9 +125,9 @@ through the same service.)
 
 | Command | Aliases | Does |
 |---|---|---|
-| `!convert_to_meta` | | Turn a feeder into a metapuzzle others can be tagged to. |
-| `!convert_to_capstone` | | Convert a meta into a capstone. |
-| `!convert_to_runaround` | | Convert a meta into a runaround. |
+| `!convert_to_meta` | | Turn a feeder into a metapuzzle others can be tagged to. In a plain group's chat it changes the group instead (below). |
+| `!convert_to_capstone` | | Convert a meta into a capstone. In a plain group's chat it changes the group instead (below). |
+| `!convert_to_runaround` | | Convert a meta into a runaround. In a plain group's chat it changes the group instead (below). |
 | `!convert_to_group` | | Convert a meta into a group (category without a meta puzzle), asking what happens to the meta: **keep** it in the group as an ordinary puzzle, with its channel and sheet, or **delete** it (its channel and chat history, its sheet and its record; asks you to confirm, and can't be undone). No answer changes nothing. The group's general chat stays either way. A group with no Discord category of its own can only keep it. If you delete the channel you typed this in, the reply is in the group's general chat. |
 | `!convert_to_metapuzzle` | | Convert a capstone/runaround/group back into a plain metapuzzle (feeders revert to the `feeds` edge). |
 | `!convert_to_puzzle` | `!convert_to_feeder` | Convert a meta back into an ordinary feeder. Its group ends, so the group's general chat is deleted: if it has one, you are asked first, and told if people have posted there. |
@@ -135,8 +135,11 @@ through the same service.)
 
 Run in a plain group's chat channel (a group with no meta puzzle), `!convert_to_meta`,
 `!convert_to_metapuzzle`, `!convert_to_capstone` and `!convert_to_runaround` promote the
-group itself: the new meta gets a channel of its own, and the chat stays the group's, as
-with the dashboard's group type change.
+group itself, and the chat stays the group's, as with the dashboard's group type change. A
+new meta gets a channel of its own. When a puzzle with the group's name is already in the
+group (one kept when the group was made plain), you are asked whether it is the meta again,
+keeping its channel, sheet, answers and notes, or a new one is made; no answer changes
+nothing. `!make_target` in that chat asks the same.
 
 ## Puzzles
 

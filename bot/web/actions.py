@@ -3013,7 +3013,12 @@ async def change_group_type(tag_group_id):
     the puzzle-keyed convert bang commands.
 
     Body {"type": "<label>", "on_target"?: "keep"|"delete",
-    "expected_target_id"?: int}. "on_target" is what happens to the group's target
+    "expected_target_id"?: int, "kept_puzzle_id"?: int, "new_target"?: bool}.
+    A plain group that gets a type with a target takes the member the preview
+    offered ("kept") as that target; "new_target" asks for a new puzzle
+    instead, "kept_puzzle_id" names the one the dialog showed, and with neither
+    the offered one is used. A choice that no longer applies is 409
+    choice_changed and nothing changes. "on_target" is what happens to the group's target
     when it becomes a plain Group: kept as an ordinary puzzle (the default), or
     deleted. "delete" must name the puzzle the dialog showed: when that is no
     longer the target, 409 target_changed and nothing changes. The reply has
@@ -3038,6 +3043,18 @@ async def change_group_type(tag_group_id):
     if deleting and (not isinstance(expected_target_id, int)
                      or isinstance(expected_target_id, bool)):
         return jsonify({"error": "invalid_expected_target_id"}), 400
+    kept_puzzle_id = body.get("kept_puzzle_id")
+    if kept_puzzle_id is not None and (not isinstance(kept_puzzle_id, int)
+                                       or isinstance(kept_puzzle_id, bool)):
+        return jsonify({"error": "invalid_kept_puzzle_id"}), 400
+    new_target = body.get("new_target", False)
+    if not isinstance(new_target, bool) or (new_target and kept_puzzle_id is not None):
+        return jsonify({"error": "invalid_new_target"}), 400
+    choice: dict[str, Any] = {}
+    if kept_puzzle_id is not None:
+        choice["kept_puzzle_id"] = kept_puzzle_id
+    if new_target:
+        choice["new_target"] = True
 
     from bot.store import TagGroupJsonDb
     tag_group = TagGroupJsonDb.get_by_attr(id=tag_group_id)
@@ -3055,7 +3072,7 @@ async def change_group_type(tag_group_id):
         if deleting and fresh.target_puzzle_id != expected_target_id:
             return "target_changed"
         _group, summary = await cog.service.convert_tag_group_type(
-            guild, hunt_obj, fresh, new_type, on_target=on_target)
+            guild, hunt_obj, fresh, new_type, on_target=on_target, **choice)
 
     try:
         # Target + every member, in ONE sorted acquisition (H5), matching the
@@ -3064,6 +3081,7 @@ async def change_group_type(tag_group_id):
         # member and takes no lock of its own, so this is the only acquisition.
         outcome = await run_group_locked(
             tag_group_id, _convert, initial=tag_group, target_minis=deleting,
+            extra_ids=frozenset({kept_puzzle_id} if kept_puzzle_id is not None else ()),
             done=lambda g: group_type_done(g, new_type))
         if outcome is GROUP_MISSING:
             return jsonify({"error": "round_not_found"}), 404
@@ -3073,6 +3091,10 @@ async def change_group_type(tag_group_id):
         if outcome == "target_changed" or (outcome is GROUP_DONE and deleting):
             return jsonify({"error": "target_changed"}), 409
         if outcome is GROUP_DONE:
+            if kept_puzzle_id is not None:
+                done = TagGroupJsonDb.get_by_attr(id=tag_group_id)
+                if done is None or done.target_puzzle_id != kept_puzzle_id:
+                    return jsonify({"error": "choice_changed"}), 409
             return jsonify({"ok": True, "summary": f"no change (already {new_type})"})
     # SheetRefreshError subclasses RuntimeError, so it must be caught first —
     # otherwise a stale-sheet warning would be misreported as a 400 error.
@@ -3080,7 +3102,8 @@ async def change_group_type(tag_group_id):
         warning = str(exc)
         deleted = exc.old_target_deletion is not None and exc.old_target_deletion.deleted
     except RuntimeError as exc:
-        return jsonify({"error": _error_slug(exc)}), 400
+        status = 409 if str(exc) == "choice_changed" else 400
+        return jsonify({"error": _error_slug(exc)}), status
     except (discord.RateLimited, discord.HTTPException) as exc:
         return _discord_error_response(exc)
     except HttpError:
@@ -3108,9 +3131,10 @@ async def change_group_type(tag_group_id):
 @actions_bp.route("/tag_groups/<int:tag_group_id>/change-type/preview", methods=["GET"])
 @login_required
 async def change_group_type_preview(tag_group_id):
-    """Read-only facts for the dialog that makes this a plain Group: its target,
+    """Read-only facts for the Change type dialog. To a plain Group: its target,
     whether that may be deleted, and whether people have posted in its chat
-    (looked up only when it may be deleted)."""
+    (looked up only when it may be deleted). From one: "kept", the member that
+    would become the target again (PuzzleService.kept_target_for), or null."""
     _ctx, _hunt, cog, guild, err = await _route_ctx(
         _visible_hunt_for_tag_group(tag_group_id), tier="organiser")
     if err:
@@ -3124,7 +3148,9 @@ async def change_group_type_preview(tag_group_id):
     target = (PuzzleJsonDb.get_by_attr(id=tag_group.target_puzzle_id)
               if tag_group.target_puzzle_id else None)
     can_delete = target is not None and cog.service.can_delete_target(guild, tag_group)
+    kept = None if tag_group.target_puzzle_id else cog.service.kept_target_for(tag_group)
     return jsonify({
+        "kept": {"id": kept.id, "name": kept.name} if kept is not None else None,
         "target": {"id": target.id, "name": target.name} if target is not None else None,
         "can_delete": can_delete,
         "target_chat_used": can_delete and await cog.service.target_chat_used(guild, target),

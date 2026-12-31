@@ -106,3 +106,65 @@ test.describe("change a group's type", () => {
     expect(cut).toEqual([]);
   });
 });
+
+// Going back: The Midway was made a plain group and kept its puzzle of the same name.
+test.describe("change a plain group back", () => {
+  test.beforeEach(({ api }) => {
+    const group = api.detail.board.find((g) => g.tag_group_id === MIDWAY_GROUP)!;
+    group.group_type = "Group";
+    group.target_puzzle_id = 0;
+  });
+  const KEPT = "Make The Midway the meta";
+  const NEW = "Make a new meta";
+
+  test("confirming untouched sends the kept puzzle", async ({ page, api }) => {
+    const dialog = await chooseType(page, "Metapuzzle");
+    await expect(dialog.getByText("The Midway is already in this group. Make it the meta again?")).toBeVisible();
+    await expect(dialog.getByRole("radio", { name: KEPT })).toBeChecked();
+    await expect(dialog.getByRole("radio", { name: NEW })).not.toBeChecked();
+    const held = api.hold("change_type");
+    await dialog.getByRole("button", { name: "Change type", exact: true }).click();
+    await held.arrived;
+    await expect(dialog).toHaveCount(0);
+    held.release();
+
+    await expect.poll(() => sent(api)).toEqual([
+      { method: "POST", path: PATH, body: { type: "Metapuzzle", kept_puzzle_id: TARGET } },
+    ]);
+    await expect(toasts(page).filter({ hasText: '"The Midway" is now a Metapuzzle. The Midway is its meta again.' })).toBeVisible();
+  });
+
+  test("a new puzzle can be picked instead", async ({ page, api }) => {
+    const dialog = await chooseType(page, "Capstone");
+    await dialog.getByRole("radio", { name: "Make a new capstone" }).check();
+    await dialog.getByRole("button", { name: "Change type", exact: true }).click();
+    await expect.poll(() => sent(api).map((r) => r.body)).toEqual([{ type: "Capstone", new_target: true }]);
+    await expect(toasts(page).filter({ hasText: "again" })).toHaveCount(0);
+  });
+
+  test("with no puzzle of that name nothing is asked", async ({ page, api }) => {
+    api.puzzle(TARGET).name = "Damson";
+    const dialog = await chooseType(page, "Metapuzzle");
+    await expect(dialog.getByText(/^Make The Midway a Metapuzzle\? This creates its target puzzle/)).toBeVisible();
+    await expect(dialog.getByRole("radio")).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Change type", exact: true }).click();
+    await expect.poll(() => sent(api).map((r) => r.body)).toEqual([{ type: "Metapuzzle" }]);
+  });
+
+  test("when the check fails the dialog explains the default and sends no choice", async ({ page, api }) => {
+    api.changeType.fails = true;
+    const dialog = await chooseType(page, "Metapuzzle");
+    await expect(dialog.getByText(/If a puzzle called The Midway is already in the group, it becomes the meta again/)).toBeVisible();
+    await dialog.getByRole("button", { name: "Change type", exact: true }).click();
+    await expect.poll(() => sent(api).map((r) => r.body)).toEqual([{ type: "Metapuzzle" }]);
+  });
+
+  test("a puzzle that changed meanwhile is refused, and nothing is claimed", async ({ page, api }) => {
+    const dialog = await chooseType(page, "Metapuzzle");
+    await expect(dialog.getByRole("radio", { name: KEPT })).toBeChecked();
+    api.failNext("change_type", 409, { error: "choice_changed" });
+    await dialog.getByRole("button", { name: "Change type", exact: true }).click();
+    await expect(toasts(page).filter({ hasText: "The Midway changed while this was open, so nothing was changed." })).toBeVisible();
+    await expect(toasts(page).filter({ hasText: "is now a" })).toHaveCount(0);
+  });
+});

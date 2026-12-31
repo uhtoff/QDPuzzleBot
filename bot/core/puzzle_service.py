@@ -3196,26 +3196,69 @@ class PuzzleService:
                 logger.warning(
                     "could not refresh host glyph for group %s", group_id, exc_info=True)
 
+    def kept_target_for(self, tag_group) -> "PuzzleData | None":
+        """The member of a group with no target that changing its type would
+        offer to make the target again, or None. The one place that decides it:
+        the change-type preview, its route and the bang commands all ask here.
+
+        A member called as the group, or as `!r` names a round's meta ("Plum -
+        meta"), by the duplicate-name rule's comparison; the exact name first.
+        Never a mini, nor another group's target (make_group_target refuses
+        both). None too when a member already holds the `target` edge: the
+        promote finishes with that one (_promote_group_to_target)."""
+        if tag_group.target_puzzle_id:
+            return None
+        if any(p.has_edge(tag_group.id, "target")
+               for p in PuzzleJsonDb.get_all_from_tag_group(tag_group.id)):
+            return None
+        name = tag_group.name
+        matches = PuzzleJsonDb.find_in_group_by_names(
+            tag_group.id, [name, name + CREATE_META_NAME_SUFFIX["Round"]])
+        offered = [p for p in matches
+                   if not p.mini_of
+                   and TagGroupJsonDb.get_by_attr(target_puzzle_id=p.id) is None]
+        return min(offered, key=lambda p: (p.name != name, p.id), default=None)
+
     @pushes_board(matching=True)
     async def convert_tag_group_type(self, guild, hunt, tag_group, new_type, *,
-                                     on_target: Literal["keep", "delete"] = "keep"):
+                                     on_target: Literal["keep", "delete"] = "keep",
+                                     kept_puzzle_id: "int | None" = None,
+                                     new_target: bool = False):
         """Change a TagGroup's type, keyed on the group (not its target puzzle).
 
         - Targeted group → any type: resolve the target and delegate to
           convert_to_type (which handles retype/re-edge and, for Group, keeping or
           deleting the target per *on_target*).
-        - Bare Group → targeted type: create a meta (promote).
+        - Bare Group → targeted type: the member kept_target_for offers becomes
+          the target again (make_group_target), else a new one is made.
+          *new_target* asks for a new one regardless; *kept_puzzle_id* is the
+          puzzle the user was shown and chose. With neither, the offered one.
+
+        A choice (either of the two) that no longer applies — that puzzle is no
+        longer the one offered, or the group has gained another target — raises
+        RuntimeError("choice_changed") before any change.
+
         Returns (tag_group, summary). Raises RuntimeError("<code>") on recoverable
         problems."""
-        if tag_group.target_puzzle_id:
-            target = PuzzleJsonDb.get_by_attr(id=tag_group.target_puzzle_id)
+        target_id = tag_group.target_puzzle_id
+        if target_id:
+            if new_target or kept_puzzle_id not in (None, target_id):
+                raise RuntimeError("choice_changed")
+            target = PuzzleJsonDb.get_by_attr(id=target_id)
             if target is None:
                 raise RuntimeError("target_missing")
             return await self.convert_to_type(guild, hunt, target, new_type,
                                               on_target=on_target)
         if new_type == "Group":
             return tag_group, "no change (already a group)"
-        return await self._promote_group_to_target(guild, hunt, tag_group, new_type)
+        kept = None if new_target else self.kept_target_for(tag_group)
+        if kept_puzzle_id is not None and (kept is None or kept.id != kept_puzzle_id):
+            raise RuntimeError("choice_changed")
+        if kept is None:
+            return await self._promote_group_to_target(guild, hunt, tag_group, new_type)
+        _group, summary, _deletion = await self.make_group_target(
+            guild, hunt, tag_group, kept, new_type=new_type)
+        return tag_group, summary
 
     async def _promote_group_to_target(self, guild, hunt, tag_group, new_type):
         """Bare Group → targeted type: create a target puzzle for the group, with a

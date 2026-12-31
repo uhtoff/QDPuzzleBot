@@ -53,6 +53,7 @@ def _cog(*, puzzle=None, tag_group=None):
     cog.service.convert_to_type = AsyncMock()
     cog.service.convert_tag_group_type = AsyncMock()
     cog.service.refresh_matching_tab_safe = AsyncMock()
+    cog.service.kept_target_for = MagicMock(return_value=None)   # no member to reuse
     return cog, hunt, env
 
 

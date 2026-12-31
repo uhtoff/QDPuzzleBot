@@ -18,6 +18,7 @@ import discord
 
 from bot.core import category_layout
 from bot.core.discord_channels import SOLVE_DIVIDER
+from bot.core.given import given_key
 from bot.core.puzzle_service import PuzzleService
 from bot.store.tag_group_category_data import (ROLE_SOLVED, ROLE_UNSOLVED,
                                                TagGroupCategoryData)
@@ -276,6 +277,10 @@ class PuzzleDao(MagicMock):
             puzzles[:] = [p for p in puzzles if p.id != puzzle_id]
         self.get_by_attr.side_effect = find
         self.get_all_from_tag_group.side_effect = lambda gid: [p for p in puzzles if gid in p.tags]
+        # The column collation ignores case and accents; given_key does the same here.
+        self.find_in_group_by_names.side_effect = lambda gid, names: [
+            p for p in puzzles if gid in p.tags
+            and given_key(p.name) in {given_key(n) for n in names}]
         self.get_all_from_hunt.side_effect = lambda hunt_id: list(puzzles)
         self.get_minis.return_value = []
         self.get_solved_by_channel_ids.side_effect = lambda ids: {
@@ -323,6 +328,15 @@ class World:
         group.category_id = category.id if own else target.channel_id
         if own:
             self.guild.channel(SOLVE_DIVIDER, category)
+        self.groups.append(group)
+        return group
+
+    def group_row(self, id, name, *, category, chat):
+        """A plain group: no target. *category* None: it has none of its own."""
+        group = make_round(id=id, name=name, target_puzzle_id=0)
+        group.type = "Group"
+        group.category_id = category.id if category is not None else 0
+        group.chat_channel_id = chat.id if chat is not None else 0
         self.groups.append(group)
         return group
 

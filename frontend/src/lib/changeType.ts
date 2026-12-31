@@ -1,10 +1,45 @@
+import { targetKind } from "./makeTarget";
+
 /** GET /api/tag_groups/<id>/change-type/preview: what may happen to the group's target
- *  when the group becomes a plain Group. */
+ *  when the group becomes a plain Group, and, for a plain group, which puzzle would
+ *  become the target again. */
 export interface ChangeTypePreview {
   target: { id: number; name: string } | null;
   /** False for a group with no Discord category of its own: the puzzle can only be kept. */
   can_delete: boolean;
   target_chat_used: boolean;
+  /** A plain group's member with its name, offered as the target; else null. */
+  kept: { id: number; name: string } | null;
+}
+
+/** Which puzzle a plain group's new target is: the kept one, a new one, or (nothing)
+ *  whatever the server would pick, which is the kept one when there is one. */
+export type TargetChoice = { kept?: { id: number; name: string }; newTarget?: boolean };
+
+export function chosenTarget(newPicked: boolean, preview: ChangeTypePreview | undefined): TargetChoice {
+  if (!preview?.kept) return {};
+  return newPicked ? { newTarget: true } : { kept: preview.kept };
+}
+
+const kindOf = (type: string): string => targetKind(type) ?? "target puzzle";
+
+export function keptMessage(name: string, type: string): string {
+  return `${name} is already in this group. Make it the ${kindOf(type)} again?`;
+}
+
+export function keptOption(name: string, type: string): string {
+  return `Make ${name} the ${kindOf(type)}`;
+}
+
+export function newOption(type: string): string {
+  return `Make a new ${kindOf(type)}`;
+}
+
+/** The question while it is not known whether such a puzzle is there. */
+export function keptUnknownMessage(groupName: string, type: string, ownCategory: boolean): string {
+  return `Make ${groupName} a ${type}? If a puzzle called ${groupName} is already in the group, it becomes the ${
+    kindOf(type)} again. Otherwise one is made, with a Google sheet and a channel of its own.${
+    ownCategory ? " Its general chat stays as it is." : ""}`;
 }
 
 export type OnTarget = "keep" | "delete";
@@ -66,10 +101,13 @@ export function typeInWords(type: string): string {
   return type === "Group" ? "plain group" : type;
 }
 
-/** The success toast. A deletion is claimed only when the server says it happened. */
+/** The success toast. A deletion is claimed only when the server says it happened;
+ *  *keptName* is the kept puzzle the dialog chose. */
 export function changeTypeToast(
   groupName: string, type: string, deletedName: string | null, data: { deleted?: boolean },
+  keptName: string | null = null,
 ): string {
   const gone = data.deleted === true && deletedName ? ` ${deletedName} was deleted.` : "";
-  return `"${groupName}" is now a ${typeInWords(type)}.${gone}`;
+  const again = keptName ? ` ${keptName} is its ${kindOf(type)} again.` : "";
+  return `"${groupName}" is now a ${typeInWords(type)}.${gone}${again}`;
 }

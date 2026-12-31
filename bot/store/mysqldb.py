@@ -1319,6 +1319,19 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
         row = self._fetch_one(query, tuple(params))
         return row is not None
 
+    def find_in_group_by_names(self, tag_group_id: int, names: list[str]) -> List[PuzzleData]:
+        """The group's members (minis left out) called any of *names*, oldest
+        first. The column collation does the case/accent folding, as for the
+        duplicate-name rule (check_duplicates_in_hunt)."""
+        marks = ",".join(["%s"] * len(names))
+        rows = self._fetch_all(
+            "SELECT puzzles.* FROM puzzles WHERE puzzles.id IN "
+            f"(SELECT puzzle_id FROM tags WHERE tag_group_id = %s AND {_VISIBLE_TAG}) "
+            f"AND puzzles.name IN ({marks}) AND NOT {is_mini_sql('puzzles')} ORDER BY puzzles.id",
+            (tag_group_id, *names),
+        )
+        return self.construct_puzzles(rows)
+
     def find_top_level_by_name(self, hunt_id: int, name: str):
         """The hunt's top-level (non-mini) puzzle called *name*, or None.
         The column collation does the case/accent folding."""

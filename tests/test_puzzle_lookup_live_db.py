@@ -1,7 +1,7 @@
 """find_puzzle_by_sheet against the real schema (LIVE puzzlebot_test)."""
 import asyncio
 
-from bot.store import mydb
+from bot.store import PuzzleJsonDb, mydb
 from bot.web import data
 
 GUILD_SNOW = 990000000000000061
@@ -113,6 +113,37 @@ def test_find_puzzle_by_sheet_against_the_real_schema():
         _exec("INSERT INTO sheet_files (hunt_id, spreadsheet_id, kind) VALUES (%s, 'T2OWNFILE', 'group')",
               (tabs,))
         assert _id(_find("T2OWNFILE", 12345)) == own_file
+    finally:
+        _exec("DELETE FROM tags WHERE tag_group_id IN (SELECT id FROM tag_group WHERE hunt_id IN "
+              "(SELECT id FROM hunts WHERE guild_id = %s))", (guild,))
+        _exec("DELETE FROM tag_group WHERE hunt_id IN (SELECT id FROM hunts WHERE guild_id = %s)", (guild,))
+        _exec("DELETE FROM puzzles WHERE hunt_id IN (SELECT id FROM hunts WHERE guild_id = %s)", (guild,))
+        _exec("DELETE FROM hunts WHERE guild_id = %s", (guild,))
+        _exec("DELETE FROM guilds WHERE id = %s", (guild,))
+
+
+def test_find_in_group_by_names_folds_case_and_accents_as_the_duplicate_rule_does():
+    """The comparison behind "Plum is already in this group" is the column's
+    collation; the in-memory tests only imitate it."""
+    guild = _exec("INSERT INTO guilds (guild_id, guild_name) VALUES (%s, %s)", (GUILD_SNOW + 1, "kept"))
+    try:
+        hunt = _exec("INSERT INTO hunts (name, guild_id, archived) VALUES (%s,%s,0)", ("kept", guild))
+        group = _exec("INSERT INTO tag_group (hunt_id, type) VALUES (%s, 'Group')", (hunt,))
+        other = _exec("INSERT INTO tag_group (hunt_id, type) VALUES (%s, 'Group')", (hunt,))
+
+        def member(name, edge="none", group_id=group):
+            puzzle = _puzzle(hunt, name, "0")
+            _exec("INSERT INTO tags (tag_group_id, puzzle_id, edge_type) VALUES (%s,%s,%s)",
+                  (group_id, puzzle, edge))
+            return puzzle
+
+        accented = member("PL\u00daM")
+        suffixed = member("plum - meta")
+        member("Plumage")
+        member("Plum", group_id=other)
+        member("Plum", "subpuzzle")          # a mini is never offered
+        found = PuzzleJsonDb.find_in_group_by_names(group, ["Plum", "Plum - meta"])
+        assert [p.id for p in found] == [accented, suffixed]
     finally:
         _exec("DELETE FROM tags WHERE tag_group_id IN (SELECT id FROM tag_group WHERE hunt_id IN "
               "(SELECT id FROM hunts WHERE guild_id = %s))", (guild,))

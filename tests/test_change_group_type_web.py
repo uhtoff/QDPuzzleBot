@@ -18,6 +18,7 @@ def web():
     cog = MagicMock()
     cog.service.convert_tag_group_type = AsyncMock(return_value=(make_round(id=5), "flipped 2 → none"))
     cog.service.refresh_matching_tab_safe = AsyncMock()
+    cog.service.kept_target_for = MagicMock(return_value=None)
     app = make_web_app("actions", cog=cog)
 
     ctx = make_hunt_ctx()
@@ -387,7 +388,7 @@ async def test_preview_names_the_target_and_what_may_be_done(web, can_delete, us
     web.cog.service.target_chat_used = AsyncMock(return_value=used)
     assert await _preview(web) == (200, {
         "target": {"id": 9, "name": "Plum"}, "can_delete": can_delete,
-        "target_chat_used": used})
+        "target_chat_used": used, "kept": None})
     # A chat that can't be deleted is not read through for nothing.
     assert web.cog.service.target_chat_used.await_count == looked
 
@@ -397,10 +398,108 @@ async def test_preview_of_a_group_with_no_target(web):
     web.rdb.get_by_attr.return_value = make_round(id=5, name="Orchard", target_puzzle_id=0)
     web.cog.service.can_delete_target = MagicMock(return_value=False)
     assert await _preview(web) == (200, {
-        "target": None, "can_delete": False, "target_chat_used": False})
+        "target": None, "can_delete": False, "target_chat_used": False, "kept": None})
 
 
 @pytest.mark.asyncio
 async def test_preview_of_a_missing_group_is_404(web):
     web.rdb.get_by_attr.return_value = None
     assert await _preview(web) == (404, {"error": "round_not_found"})
+
+
+# --------------------------------------------- going back: the puzzle that was kept
+
+def _plain_group():
+    group = make_round(id=5, name="Plum", target_puzzle_id=0)
+    group.type = "Group"
+    return group
+
+
+@pytest.mark.asyncio
+async def test_preview_of_a_plain_group_names_the_puzzle_it_would_reuse(web):
+    web.rdb.get_by_attr.return_value = _plain_group()
+    web.cog.service.kept_target_for = MagicMock(
+        return_value=SimpleNamespace(id=9, name="Plum"))
+    status, body = await _preview(web)
+    assert (status, body["kept"], body["target"]) == (200, {"id": 9, "name": "Plum"}, None)
+
+
+@pytest.mark.asyncio
+async def test_preview_offers_no_kept_puzzle_to_a_group_with_a_target(web):
+    web.rdb.get_by_attr.return_value = _targeted(9)
+    web.pdb.get_by_attr.return_value = SimpleNamespace(id=9, name="Plum", channel_id=555)
+    web.cog.service.can_delete_target = MagicMock(return_value=False)
+    web.cog.service.kept_target_for = MagicMock(return_value=None)
+    status, body = await _preview(web)
+    assert (status, body["kept"]) == (200, None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sent, passed", [
+    ({}, {}),
+    ({"new_target": False}, {}),
+    ({"new_target": True}, {"new_target": True}),
+    ({"kept_puzzle_id": 9}, {"kept_puzzle_id": 9}),
+])
+async def test_the_choice_reaches_the_service(web, sent, passed):
+    web.rdb.get_by_attr.return_value = _plain_group()
+    status, _body = await _change(web, type="Metapuzzle", **sent)
+    assert status == 200
+    assert web.cog.service.convert_tag_group_type.await_args.kwargs == {
+        "on_target": "keep", **passed}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sent, slug", [
+    ({"kept_puzzle_id": "9"}, "invalid_kept_puzzle_id"),
+    ({"kept_puzzle_id": True}, "invalid_kept_puzzle_id"),
+    ({"new_target": "yes"}, "invalid_new_target"),
+    ({"new_target": True, "kept_puzzle_id": 9}, "invalid_new_target"),
+])
+async def test_a_malformed_choice_is_refused(web, sent, slug):
+    web.rdb.get_by_attr.return_value = _plain_group()
+    status, body = await _change(web, type="Metapuzzle", **sent)
+    assert (status, body) == (400, {"error": slug})
+    web.cog.service.convert_tag_group_type.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_choice_the_service_finds_stale_is_a_409(web):
+    web.rdb.get_by_attr.return_value = _plain_group()
+    web.cog.service.convert_tag_group_type.side_effect = RuntimeError("choice_changed")
+    status, body = await _change(web, type="Metapuzzle", kept_puzzle_id=9)
+    assert (status, body) == (409, {"error": "choice_changed"})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("now, status", [(9, 200), (10, 409)])
+async def test_a_group_already_changed_must_have_the_chosen_puzzle(web, now, status):
+    """Someone else made it a Metapuzzle while the dialog was open: nothing to do
+    if the chosen puzzle is the target, else the choice is stale."""
+    fresh = _targeted(now)
+    reads = iter([_plain_group()])
+    web.rdb.get_by_attr.side_effect = lambda **_kw: next(reads, fresh)
+    got, body = await _change(web, type="Metapuzzle", kept_puzzle_id=9)
+    assert got == status
+    web.cog.service.convert_tag_group_type.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sent", [{}, {"kept_puzzle_id": 6}])
+async def test_the_kept_puzzle_is_locked_while_it_is_made_the_target(web, sent):
+    """The make-target route's set: the group's members and the chosen puzzle."""
+    from bot.core.locks import _PUZZLE_LOCKS, puzzles_lock
+
+    held = []
+
+    async def convert(*_args, **_kw):
+        held.extend(pid for pid in (6, 7) if _PUZZLE_LOCKS[pid].locked())
+        return (_plain_group(), "")
+
+    web.cog.service.convert_tag_group_type = convert
+    web.rdb.get_by_attr.return_value = _plain_group()
+    web.pdb.get_all_from_tag_group.return_value = [MagicMock(id=6), MagicMock(id=7)]
+    with patch("bot.web.actions.puzzles_lock", puzzles_lock), \
+            patch("bot.core.locks.puzzles_lock", puzzles_lock):
+        status, _body = await _change(web, type="Metapuzzle", **sent)
+    assert (status, held) == (200, [6, 7])

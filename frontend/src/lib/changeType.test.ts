@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
-  changeTypeToast, chosenOnTarget, deleteTargetOption, deleteTargetWarning, keepOnlyNote,
-  keepTargetOption, promoteMessage, toGroupMessage, type ChangeTypePreview,
+  changeTypeToast, chosenOnTarget, chosenTarget, deleteTargetOption, deleteTargetWarning, keepOnlyNote,
+  keepTargetOption, keptMessage, keptUnknownMessage, promoteMessage, toGroupMessage,
+  type ChangeTypePreview,
 } from "./changeType";
 
-const PLUM: ChangeTypePreview = { target: { id: 9, name: "Plum" }, can_delete: true, target_chat_used: false };
+const PLUM: ChangeTypePreview = {
+  target: { id: 9, name: "Plum" }, can_delete: true, target_chat_used: false, kept: null,
+};
 
 describe("chosenOnTarget", () => {
   it("keeps when nothing was picked", () => {
@@ -81,5 +84,31 @@ describe("changeTypeToast", () => {
     expect(changeTypeToast("Orchard", "Group", "Plum", { deleted: false }))
       .toBe('"Orchard" is now a plain group.');
     expect(changeTypeToast("Orchard", "Group", "Plum", {})).toBe('"Orchard" is now a plain group.');
+  });
+});
+
+describe("going back to a type with a target", () => {
+  const KEPT: ChangeTypePreview = {
+    target: null, can_delete: false, target_chat_used: false, kept: { id: 9, name: "Plum" },
+  };
+
+  it("sends the kept puzzle unless a new one was picked", () => {
+    expect(chosenTarget(false, KEPT)).toEqual({ kept: { id: 9, name: "Plum" } });
+    expect(chosenTarget(true, KEPT)).toEqual({ newTarget: true });
+  });
+  it("sends no choice when there is nothing to choose, or nothing is known", () => {
+    expect(chosenTarget(false, { ...KEPT, kept: null })).toEqual({});
+    expect(chosenTarget(false, undefined)).toEqual({});
+  });
+  it("asks in the words Discord uses", () => {
+    expect(keptMessage("Plum", "Capstone")).toBe("Plum is already in this group. Make it the capstone again?");
+  });
+  it("explains the default when the group could not be checked", () => {
+    expect(keptUnknownMessage("Plum", "Metapuzzle", false)).toBe(
+      "Make Plum a Metapuzzle? If a puzzle called Plum is already in the group, it becomes the meta again. Otherwise one is made, with a Google sheet and a channel of its own.");
+  });
+  it("says in the toast which puzzle is the target again", () => {
+    expect(changeTypeToast("Plum", "Metapuzzle", null, {}, "Plum")).toBe(
+      '"Plum" is now a Metapuzzle. Plum is its meta again.');
   });
 });
