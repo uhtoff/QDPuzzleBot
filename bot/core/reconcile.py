@@ -23,7 +23,9 @@ class ReconcileAction:
     kind: str          # e.g. "channel_create", "channel_relink", "channel_move",
                        # "channel_rename", "tab_create", "tab_rename",
                        # "round_category_broken", "category_order"; files mode: "file_create",
-                       # "file_move", "file_rename"
+                       # "file_move", "file_rename"; group chats:
+                       # "group_chat_create", "group_chat_rename",
+                       # "group_chat_move", "group_chat_unclear"
     target: str        # human label (puzzle/round name)
     detail: str = ""   # extra context for the report line
 

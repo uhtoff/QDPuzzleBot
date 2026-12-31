@@ -1751,6 +1751,9 @@ class Puzzles(commands.Cog):
         # The Meta Matching repair says what it did in full (old tab, notes).
         lines += [f":wrench: {a.detail}" for a in report.actions
                   if a.kind == "matching_tab_rebuilt"]
+        # Nothing was done for these: someone has to look, so name them.
+        lines += [f":grey_question: {a.target}: {a.detail}" for a in report.actions
+                  if a.kind == "group_chat_unclear"]
         if report.orphan_channels:
             lines.append(f":wastebasket: {len(report.orphan_channels)} orphan channel"
                          f"{'s' if len(report.orphan_channels) != 1 else ''} "
@@ -1806,7 +1809,8 @@ class Puzzles(commands.Cog):
         `!reconcile apply` fixes mismatches; `!reconcile apply orphans` also deletes
         orphaned channels/tabs (with confirmation). Add `discord` or `sheets`, anywhere,
         to do only that half: `!reconcile apply sheets` makes no Discord change, and
-        `!reconcile apply discord` makes no Google Sheets call. In a files hunt it also
+        `!reconcile apply discord` makes no Google Sheets call. The Discord half also
+        makes, renames or moves home each group's general chat. In a files hunt it also
         checks each puzzle's file (missing, wrong folder, wrong name) and lists stray
         files, which are never deleted. Run in a hunt channel. Organisers/admins only."""
         hunt = self.get_hunt(ctx)

@@ -38,7 +38,8 @@ from bot.store.puzzle_data import PuzzleData, AdditionalSheetData
 from bot.store.rollup_data import RollupData
 from bot.store.tag_group_data import MINIMETA_GROUP_TYPE, TagGroupData
 from bot.store.hunt_data import HuntData
-from bot.core.locks import group_file_lock, rollup_lock, puzzle_lock
+from bot.core.locks import (GROUP_BUSY, group_file_lock, rollup_lock, puzzle_lock,
+                            run_group_locked)
 from bot.core.team_name import clean_team_name
 from bot.core.errors import ChannelNameClash, OldTargetNotDeleted, SheetRefreshError
 from bot.core.sheet_tables import (
@@ -772,7 +773,8 @@ class PuzzleService:
         return category_layout._home_category(guild, home_group), home_group
 
     async def _reconcile_channel(self, guild, hunt, puzzle, report, *, apply, hunt_category_ids=(),
-                                 reserved_channel_ids=frozenset(), placements=None):
+                                 reserved_channel_ids=frozenset(), placements=None,
+                                 relinked=None):
         """Make the puzzle's Discord channel match the DB. Returns the list of
         actions taken/needed. Resolution order: keep+fix existing > relink named >
         create. Welcome is reposted ONLY when a brand-new channel is created.
@@ -789,7 +791,11 @@ class PuzzleService:
         line, is NOT moved here. It is recorded as {category id: (category,
         [(channel, solved)])} and the caller places each category's channels
         in one request (_apply_channel_placements). A loop of single moves
-        scatters them: see category_layout.apply_category_order."""
+        scatters them: see category_layout.apply_category_order.
+
+        ``relinked`` (a set) collects the channels step 2 gives to a puzzle,
+        report-only runs included: they are spoken for, so the group chat step
+        does not count them as belonging to nothing."""
         async def place(channel) -> bool:
             if category is None:
                 return False
@@ -845,6 +851,8 @@ class PuzzleService:
         if existing is not None:
             actions.append(ReconcileAction("channel_relink", puzzle.name,
                                            f"-> #{existing.id}"))
+            if relinked is not None:
+                relinked.add(existing.id)
             if apply:
                 if category is not None and (
                         getattr(existing, "category", None) is not category
@@ -1327,6 +1335,111 @@ class PuzzleService:
                                  row["spreadsheet_id"])
                 report.add_failure(f"group file ({name})", error)
 
+    async def _reconcile_group_chats(self, guild, hunt, rounds, report, *, apply,
+                                     found, relinked) -> set:
+        """Mend each group's general chat: adopt, move home, rename, make.
+        Returns the ids of the channels that are, or may be, a chat: none of
+        them is an orphan.
+
+        *found* is group_chat.adoptable's answer from before the puzzle step.
+        An apply takes each group under the locks a delete or a change of type
+        holds, and reads it again there, so one that has gone, been folded or
+        been renamed since is treated as it is now. A report takes no lock. An
+        archived hunt's chats are adopted and otherwise left alone."""
+        kept = {chat.id for chat in found.values()}
+        for tag_group in rounds:
+            taken = {chat.id for gid, chat in found.items() if gid != tag_group.id}
+
+            async def step(group, taken=taken):
+                await self._reconcile_group_chat(
+                    guild, hunt, group, report, apply=apply,
+                    taken=taken | relinked, kept=kept)
+
+            try:
+                if not apply:
+                    await step(tag_group)
+                elif await run_group_locked(tag_group.id, step, initial=tag_group) is GROUP_BUSY:
+                    raise RuntimeError("the group kept changing; run reconcile again")
+            except Exception as error:  # noqa: BLE001
+                logger.exception("reconcile: failed for the chat of group %s", tag_group.id)
+                report.add_failure(f"group chat ({tag_group.name})", error)
+        return kept
+
+    async def _reconcile_group_chat(self, guild, hunt, group, report, *, apply,
+                                    taken, kept) -> None:
+        """One group's chat, for a report and an apply alike: see
+        _reconcile_group_chats. Every group with its own category has one; a
+        folded group or a meta made in place keeps what it has and is given
+        none. *taken*: channels spoken for elsewhere. A failure to move or
+        place is recorded here and the rest is still done; others raise."""
+        label = f"group chat ({group.name})"
+        mend = not hunt.archived
+        made = False
+        async with category_layout.layout_lock:
+            home = category_layout.primary_category(guild, group)
+            chat = group_chat.channel(guild, group)
+            if chat is None and not group.chat_channel_id:
+                chat = group_chat.find_existing(guild, group, taken)
+                if chat is not None and apply:
+                    TagGroupJsonDb.set_chat_channel(group.id, chat.id)
+                    group.chat_channel_id = chat.id
+            if chat is None:
+                if home is None:
+                    return
+                if not group.has_target:
+                    # One of these is probably the chat: making another would
+                    # leave it an orphan, and orphans get deleted.
+                    spares = group_chat.spare_channels(guild, group, taken)
+                    if spares:
+                        kept.update(ch.id for ch in spares)
+                        if mend:
+                            report.add("group_chat_unclear", group.name,
+                                       "no chat made, as one of these may be it: "
+                                       + ", ".join(f"#{ch.name}" for ch in spares))
+                        return
+                if not mend:
+                    return
+                report.add("group_chat_create", group.name,
+                           f"#{group_chat.new_name(home, group.name)}")
+                if not apply:
+                    return
+                chat = await group_chat.make(guild, group, home, position=0)
+                made = True
+            kept.add(chat.id)
+            if not mend:
+                return
+            move = False
+            if not made and home is not None and chat.category_id not in (
+                    {group.category_id} | {row.category_id for row
+                                           in TagGroupCategoryDb.get_for_group(group.id)}):
+                move = True
+                report.add("group_chat_move", group.name, f"#{chat.name} -> {home.name}")
+            # Where the chat is, or is going to be: its name is judged there.
+            category = home if made or move else chat.category
+            if apply and home is not None and (made or move):
+                # On top, and in one request: see category_layout.apply_category_order.
+                others = sorted((ch for ch in home.text_channels if ch.id != chat.id),
+                                key=category_layout._sibling_order)
+                try:
+                    await category_layout.apply_category_order(
+                        guild, home, [chat] + others, reason="reconcile")
+                except Exception as error:  # noqa: BLE001
+                    logger.exception("reconcile: could not place the chat of group %s",
+                                     group.id)
+                    report.add_failure(label, error)
+                    if move:
+                        category = chat.category   # it stayed where it was
+        if made:
+            if self.notifier is not None:
+                await self.notifier.welcome(
+                    guild, hunt, tag_group=group, puzzle=None, channel=chat)
+            return
+        want = group_chat.name_for(chat, group.name, category)
+        if self.needs_rename(chat, want):
+            report.add("group_chat_rename", group.name, f"{chat.name} -> {want}")
+            if apply:
+                await self.safe_rename(chat, want)
+
     @syncs_sheet_files()
     async def reconcile(self, guild, hunt, *, apply, part=PART_ALL):
         """Make Discord + Sheets match the DB for an entire hunt. Returns a
@@ -1354,9 +1467,14 @@ class PuzzleService:
         rounds = TagGroupJsonDb.get_all(hunt.id)
         hunt_category_ids: frozenset = frozenset()
         reserved_channel_ids: frozenset = frozenset()
+        found_chats: dict = {}     # {group id: the chat adoption finds for it}
+        relinked: set = set()
         if do_discord:
             hunt_category_ids = self._hunt_category_ids(hunt, rounds)
-            reserved_channel_ids = self._reserved_channel_ids(guild, hunt, puzzles, rounds)
+            # Found before any puzzle looks for a channel, so none takes a chat.
+            found_chats = group_chat.adoptable(guild, rounds)
+            reserved_channel_ids = self._reserved_channel_ids(
+                guild, hunt, puzzles, rounds) | {ch.id for ch in found_chats.values()}
 
         # Each puzzle is checked by where its sheet is, not by the hunt's mode:
         # a file of its own against the hunt's Drive folders, a tab of the
@@ -1392,7 +1510,7 @@ class PuzzleService:
                             guild, hunt, puzzle, report, apply=apply,
                             hunt_category_ids=hunt_category_ids,
                             reserved_channel_ids=reserved_channel_ids,
-                            placements=placements):
+                            placements=placements, relinked=relinked):
                         report.actions.append(action)
                 if not do_sheets:
                     pass
@@ -1411,8 +1529,12 @@ class PuzzleService:
                 logger.exception("reconcile: failed for puzzle %s", puzzle.name)
                 report.add_failure(puzzle.name, error)
 
+        chat_ids: set = set()
         if do_discord:
             await self._apply_channel_placements(guild, placements, report)
+            chat_ids = await self._reconcile_group_chats(
+                guild, hunt, rounds, report, apply=apply,
+                found=found_chats, relinked=relinked)
             try:
                 if await category_order.settle(guild, hunt, apply=apply):
                     report.add("category_order", hunt.name, "finished categories go last")
@@ -1479,7 +1601,7 @@ class PuzzleService:
 
         if do_discord:
             self._collect_orphan_channels(
-                guild, hunt, puzzles, report, hunt_category_ids, rounds)
+                guild, hunt, puzzles, report, hunt_category_ids, rounds, chat_ids)
         if do_sheets:
             await self._collect_orphan_tabs(hunt, puzzles, report)
         return report
@@ -1518,13 +1640,16 @@ class PuzzleService:
         ids.update(row.category_id for row in HuntCategoryDb.get_for_group(hunt.id))
         return frozenset(cid for cid in ids if cid)
 
-    def _collect_orphan_channels(self, guild, hunt, puzzles, report, category_ids, rounds):
+    def _collect_orphan_channels(self, guild, hunt, puzzles, report, category_ids, rounds,
+                                 chat_ids: "set | frozenset" = frozenset()):
         # Orphans are what `!reconcile apply-orphans` deletes, so anything in
         # use is exempt: the SAME set relinking refuses to take (puzzles', the
         # hunt's general channel, group chat channels). Recomputed here, not
         # reused from the start of the run: an apply has just linked or created
-        # channels onto `puzzles`.
-        valid_ids = self._reserved_channel_ids(guild, hunt, puzzles, rounds)
+        # channels onto `puzzles`. *chat_ids* (_reconcile_group_chats): chats
+        # `rounds` does not record -- just adopted or made, or, in a report,
+        # still to be adopted -- and channels that may be one.
+        valid_ids = self._reserved_channel_ids(guild, hunt, puzzles, rounds) | chat_ids
         for category in guild.categories:
             if category.id not in category_ids:
                 continue

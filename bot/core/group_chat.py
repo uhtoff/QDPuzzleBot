@@ -6,6 +6,7 @@ the chats of groups made before the id was stored, and nothing else.
 """
 import logging
 import re
+from collections.abc import Set as AbstractSet
 
 import discord
 
@@ -40,12 +41,21 @@ def channel_id(guild, group) -> "int | None":
     return chat.id if chat is not None else None
 
 
-def name_for(chat, group_name: str) -> str:
-    """The name *chat* should have, in the category it sits in, as the chat of
-    a group called *group_name*: its current name if that is already right,
-    which a numbered one is while another channel holds the plain name."""
+def new_name(category, group_name: str) -> str:
+    """The name a chat made now in *category* takes."""
+    name = chat_name(group_name)
+    if text_channel_named(category, name) is not None:
+        name = free_suffixed_name(category, name)
+    return name
+
+
+def name_for(chat, group_name: str, category=None) -> str:
+    """The name *chat* should have, in the category it sits in (or *category*,
+    the one it is going to), as the chat of a group called *group_name*: its
+    current name if that is already right, which a numbered one is while
+    another channel holds the plain name."""
     want = chat_name(group_name)
-    category = getattr(chat, "category", None)
+    category = category or getattr(chat, "category", None)
     if text_channel_named(category, want, exclude_id=chat.id) is None:
         return want
     number = re.search(r"-\d+$", chat.name)
@@ -59,9 +69,7 @@ async def make(guild, group, category, *, position: "int | None" = None):
     """Create *group*'s chat in *category* and record it. Always a new channel:
     one already called the same may be a puzzle's. No overwrites are given, so
     it is gated as its category is."""
-    name = chat_name(group.name)
-    if text_channel_named(category, name) is not None:
-        name = free_suffixed_name(category, name)
+    name = new_name(category, group.name)
     options = {} if position is None else {"position": position}
     made = await guild.create_text_channel(name, category=category, **options)
     try:
@@ -109,15 +117,25 @@ def _unowned(channels, group) -> list:
             if ch.id not in puzzle_channels and not owned_elsewhere(ch.id)]
 
 
-def find_existing(guild, group) -> "discord.TextChannel | None":
+def spare_channels(guild, group, taken: "AbstractSet[int]" = frozenset()) -> list:
+    """The channels of *group*'s own category that belong to nothing else and
+    are not in *taken*. For a plain group with no chat, one of them may be it."""
+    primary = category_layout.primary_category(guild, group)
+    if primary is None:
+        return []
+    return [ch for ch in _unowned(primary.text_channels, group) if ch.id not in taken]
+
+
+def find_existing(guild, group, taken: "AbstractSet[int]" = frozenset()) -> "discord.TextChannel | None":
     """The chat of a group made before chats were stored, by the old name rules.
-    For adoption only."""
+    For adoption only. *taken*: channel ids already given to another group."""
     primary = category_layout.primary_category(guild, group)
     # A folded group's home is its target's channel: look in that category.
     category = category_layout._home_category(guild, group)
     if category is not None:
         name = clean_channel_name(group.name)
-        named = _unowned([ch for ch in category.text_channels if ch.name == name], group)
+        named = _unowned([ch for ch in category.text_channels
+                          if ch.name == name and ch.id not in taken], group)
         if named:
             return named[0]
     if group.has_target:
@@ -125,10 +143,25 @@ def find_existing(guild, group) -> "discord.TextChannel | None":
     if primary is None:
         # A plain group living in a single channel.
         home = guild.get_channel(group.category_id) if group.category_id else None
-        return home if home is not None and _unowned([home], group) else None
+        if home is None or home.id in taken or not _unowned([home], group):
+            return None
+        return home
     # A chat renamed by hand: the only channel that belongs to nothing else.
-    spare = _unowned(primary.text_channels, group)
+    spare = spare_channels(guild, group, taken)
     return spare[0] if len(spare) == 1 else None
+
+
+def adoptable(guild, groups) -> dict:
+    """``{group id: channel}``: the chats found for those of *groups* with none
+    stored, no channel given to two of them. Writes nothing."""
+    found = {}
+    for group in groups:
+        if group.chat_channel_id:
+            continue
+        chat = find_existing(guild, group, {ch.id for ch in found.values()})
+        if chat is not None:
+            found[group.id] = chat
+    return found
 
 
 def adopt(guild, hunt) -> list:
@@ -136,10 +169,12 @@ def adopt(guild, hunt) -> list:
     renaming and deleting nothing. Returns the plain groups with a category for
     which none was found."""
     missing = []
-    for group in TagGroupJsonDb.get_all(hunt.id):
+    groups = TagGroupJsonDb.get_all(hunt.id)
+    chats = adoptable(guild, groups)
+    for group in groups:
         if group.chat_channel_id:
             continue
-        found = find_existing(guild, group)
+        found = chats.get(group.id)
         if found is not None:
             TagGroupJsonDb.set_chat_channel(group.id, found.id)
             group.chat_channel_id = found.id

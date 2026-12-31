@@ -283,8 +283,10 @@ class PuzzleDao(MagicMock):
             and given_key(p.name) in {given_key(n) for n in names}]
         self.get_all_from_hunt.side_effect = lambda hunt_id: list(puzzles)
         self.get_minis.return_value = []
-        self.get_solved_by_channel_ids.side_effect = lambda ids: {
-            p.channel_id: p.solved for p in puzzles if p.channel_id in set(ids)}
+        def solved_by_channel(ids):
+            wanted = set(ids)     # read once: the caller may pass a generator
+            return {p.channel_id: p.solved for p in puzzles if p.channel_id in wanted}
+        self.get_solved_by_channel_ids.side_effect = solved_by_channel
         self.delete.side_effect = delete
         return self
 
