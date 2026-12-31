@@ -38,8 +38,8 @@ from bot.store.puzzle_data import PuzzleData, AdditionalSheetData
 from bot.store.rollup_data import RollupData
 from bot.store.tag_group_data import MINIMETA_GROUP_TYPE, TagGroupData
 from bot.store.hunt_data import HuntData
-from bot.core.locks import (GROUP_BUSY, group_file_lock, rollup_lock, puzzle_lock,
-                            run_group_locked)
+from bot.core.locks import (GROUP_BUSY, group_file_lock, hunt_create_lock, rollup_lock,
+                            puzzle_lock, run_group_locked)
 from bot.core.team_name import clean_team_name
 from bot.core.errors import ChannelNameClash, OldTargetNotDeleted, SheetRefreshError
 from bot.core.sheet_tables import (
@@ -893,7 +893,7 @@ class PuzzleService:
         return actions
 
     @staticmethod
-    async def _apply_channel_placements(guild, placements, report) -> None:
+    async def _apply_channel_placements(guild, placements, report, tops=None) -> None:
         """Put the channels a reconcile found out of place into their
         categories: ONE bulk update per category, computed once from the
         channels as they are before anything moves. Unsolved ones go just
@@ -906,11 +906,18 @@ class PuzzleService:
         which has not caught up with the move before, so with several channels
         to place they landed on either side of the line at random (user,
         2026-12-25; the same fault tidy_category had on 2026-11-23). One
-        category failing is recorded and the rest are still placed."""
+        category failing is recorded and the rest are still placed.
+
+        *tops* ({category id: [channel]}): the chats the run has just put on
+        top of their categories. The cache may not show that yet, so each is
+        named as the top of its own category and left out of every other."""
+        tops = tops or {}
+        placed_tops = {ch.id for chats in tops.values() for ch in chats}
         for category, items in (placements or {}).values():
             try:
                 await PuzzleService._place_channels_together(
-                    guild, category, items, reason="reconcile")
+                    guild, category, items, reason="reconcile",
+                    top=tops.get(category.id, []), away=placed_tops)
             except Exception as error:  # noqa: BLE001
                 logger.exception("reconcile: could not place the channels of category %s",
                                  getattr(category, "id", "?"))
@@ -918,17 +925,20 @@ class PuzzleService:
                     f"channels of {getattr(category, 'name', None) or 'a category'}", error)
 
     @staticmethod
-    async def _place_channels_together(guild, category, items, *, reason) -> None:
+    async def _place_channels_together(guild, category, items, *, reason, top=(),
+                                       away: "set | frozenset" = frozenset()) -> None:
         """Put *items* ([(channel, solved)]) into *category* in ONE bulk update
         (category_layout.apply_category_order): unsolved ones just above the
         solved line, solved ones at the end, all at the end when there is no
         line; every other channel of the category keeps its order. Computed
         once, from the channels as they are before anything moves. Raises when
-        a request fails; the channels of the requests before it have moved."""
+        a request fails; the channels of the requests before it have moved.
+        *top* goes above everything, wherever the cache shows it; *away* are
+        channels the cache may still show here that have gone to another."""
         if not items:
             return
         async with category_layout.layout_lock:
-            placed = {ch.id for ch, _ in items}
+            placed = {ch.id for ch, _ in items} | {ch.id for ch in top} | set(away)
             staying = sorted((ch for ch in category.text_channels if ch.id not in placed),
                              key=category_layout._sibling_order)
             unsolved = [ch for ch, solved in items if not solved]
@@ -938,7 +948,8 @@ class PuzzleService:
                 ordered = staying + unsolved + solved
             else:
                 ordered = staying[:line] + unsolved + staying[line:] + solved
-            await category_layout.apply_category_order(guild, category, ordered, reason=reason)
+            await category_layout.apply_category_order(
+                guild, category, list(top) + ordered, reason=reason)
 
     # How long to wait for channels just moved by a bulk update to show in the
     # guild cache under their new category (the CHANNEL_UPDATE events normally
@@ -1336,7 +1347,7 @@ class PuzzleService:
                 report.add_failure(f"group file ({name})", error)
 
     async def _reconcile_group_chats(self, guild, hunt, rounds, report, *, apply,
-                                     found, relinked) -> set:
+                                     found, relinked, tops) -> set:
         """Mend each group's general chat: adopt, move home, rename, make.
         Returns the ids of the channels that are, or may be, a chat: none of
         them is an orphan.
@@ -1344,8 +1355,13 @@ class PuzzleService:
         *found* is group_chat.adoptable's answer from before the puzzle step.
         An apply takes each group under the locks a delete or a change of type
         holds, and reads it again there, so one that has gone, been folded or
-        been renamed since is treated as it is now. A report takes no lock. An
-        archived hunt's chats are adopted and otherwise left alone."""
+        been renamed since is treated as it is now. It takes the hunt's create
+        lock too, which a group being made holds until its chat is recorded. A
+        report takes no lock. An archived hunt's chats are adopted and
+        otherwise left alone.
+
+        Runs before the channel placements, while the cache still shows every
+        category as it is; *tops* collects the chats put on top for them."""
         kept = {chat.id for chat in found.values()}
         for tag_group in rounds:
             taken = {chat.id for gid, chat in found.items() if gid != tag_group.id}
@@ -1353,12 +1369,27 @@ class PuzzleService:
             async def step(group, taken=taken):
                 await self._reconcile_group_chat(
                     guild, hunt, group, report, apply=apply,
-                    taken=taken | relinked, kept=kept)
+                    taken=taken | relinked, kept=kept, tops=tops)
+
+            async def locked_step(group, step=step):
+                async with hunt_create_lock(hunt.id):
+                    # Again: whoever held it may have just recorded the chat.
+                    fresh = TagGroupJsonDb.get_by_attr(id=group.id)
+                    if fresh is not None:
+                        await step(fresh)
+
+            # Before the step, so that one which fails cannot leave what may be
+            # a plain group's chat on the orphan list, which gets deleted.
+            if (not tag_group.chat_channel_id and not tag_group.has_target
+                    and tag_group.id not in found):
+                kept.update(ch.id for ch in group_chat.spare_channels(
+                    guild, tag_group, taken | relinked))
 
             try:
                 if not apply:
                     await step(tag_group)
-                elif await run_group_locked(tag_group.id, step, initial=tag_group) is GROUP_BUSY:
+                elif await run_group_locked(
+                        tag_group.id, locked_step, initial=tag_group) is GROUP_BUSY:
                     raise RuntimeError("the group kept changing; run reconcile again")
             except Exception as error:  # noqa: BLE001
                 logger.exception("reconcile: failed for the chat of group %s", tag_group.id)
@@ -1366,7 +1397,7 @@ class PuzzleService:
         return kept
 
     async def _reconcile_group_chat(self, guild, hunt, group, report, *, apply,
-                                    taken, kept) -> None:
+                                    taken, kept, tops) -> None:
         """One group's chat, for a report and an apply alike: see
         _reconcile_group_chats. Every group with its own category has one; a
         folded group or a meta made in place keeps what it has and is given
@@ -1378,7 +1409,11 @@ class PuzzleService:
         async with category_layout.layout_lock:
             home = category_layout.primary_category(guild, group)
             chat = group_chat.channel(guild, group)
-            if chat is None and not group.chat_channel_id:
+            stored = group.chat_channel_id
+            if chat is None and stored and await self._channel_exists(guild, stored):
+                kept.add(stored)    # only the cache is behind: leave it alone
+                return
+            if chat is None and not stored:
                 chat = group_chat.find_existing(guild, group, taken)
                 if chat is not None and apply:
                     TagGroupJsonDb.set_chat_channel(group.id, chat.id)
@@ -1386,8 +1421,8 @@ class PuzzleService:
             if chat is None:
                 if home is None:
                     return
-                if not group.has_target:
-                    # One of these is probably the chat: making another would
+                if not group.has_target and not stored:
+                    # Never recorded. One of these is probably the chat: making another would
                     # leave it an orphan, and orphans get deleted.
                     spares = group_chat.spare_channels(guild, group, taken)
                     if spares:
@@ -1395,7 +1430,9 @@ class PuzzleService:
                         if mend:
                             report.add("group_chat_unclear", group.name,
                                        "no chat made, as one of these may be it: "
-                                       + ", ".join(f"#{ch.name}" for ch in spares))
+                                       + ", ".join(f"#{ch.name}" for ch in spares[:5])
+                                       + (f" and {len(spares) - 5} more"
+                                          if len(spares) > 5 else ""))
                         return
                 if not mend:
                     return
@@ -1429,6 +1466,8 @@ class PuzzleService:
                     report.add_failure(label, error)
                     if move:
                         category = chat.category   # it stayed where it was
+                if made or category is home:
+                    tops.setdefault(home.id, []).append(chat)
         if made:
             if self.notifier is not None:
                 await self.notifier.welcome(
@@ -1439,6 +1478,16 @@ class PuzzleService:
             report.add("group_chat_rename", group.name, f"{chat.name} -> {want}")
             if apply:
                 await self.safe_rename(chat, want)
+
+    @staticmethod
+    async def _channel_exists(guild, channel_id) -> bool:
+        """Ask Discord, not the cache, which lags a channel just made. Only
+        "not found" is a no; any other failure raises."""
+        try:
+            await guild.fetch_channel(channel_id)
+        except discord.NotFound:
+            return False
+        return True
 
     @syncs_sheet_files()
     async def reconcile(self, guild, hunt, *, apply, part=PART_ALL):
@@ -1531,10 +1580,11 @@ class PuzzleService:
 
         chat_ids: set = set()
         if do_discord:
-            await self._apply_channel_placements(guild, placements, report)
+            tops: dict = {}
             chat_ids = await self._reconcile_group_chats(
                 guild, hunt, rounds, report, apply=apply,
-                found=found_chats, relinked=relinked)
+                found=found_chats, relinked=relinked, tops=tops)
+            await self._apply_channel_placements(guild, placements, report, tops)
             try:
                 if await category_order.settle(guild, hunt, apply=apply):
                     report.add("category_order", hunt.name, "finished categories go last")

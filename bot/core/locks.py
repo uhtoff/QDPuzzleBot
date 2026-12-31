@@ -214,7 +214,10 @@ async def hunt_create_lock(hunt_id):
     channel and with_puzzle_mutex already holds the group's target. That order is
     strictly one-way -- puzzle lock -> hunt_create_lock -> layout_lock/rollup_lock
     -- because nothing acquires a puzzle lock while holding this one, so it adds
-    no cycle. Keep it that way: acquiring a puzzle lock inside this would."""
+    no cycle. Keep it that way: acquiring a puzzle lock inside this would.
+
+    !reconcile's group chat step holds it too (after the group's locks, before
+    layout_lock), so it never sees a group whose chat is still being made."""
     async with _HUNT_CREATE_LOCKS[hunt_id]:
         yield
 

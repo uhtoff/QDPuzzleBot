@@ -33,6 +33,18 @@ export function reconcilePartNote(part: ReconcilePart | undefined): string | nul
   return null;
 }
 
+// Kinds of action that change nothing: they ask someone to look
+// (NEEDS_A_PERSON in bot/core/reconcile.py).
+const NEEDS_A_PERSON = ["group_chat_unclear", "round_category_broken"];
+
+/** What an apply says it did. */
+export function reconcileAppliedMessage(actions: { kind: string }[]): string {
+  const asking = actions.filter((a) => NEEDS_A_PERSON.includes(a.kind)).length;
+  const applied = `Reconcile applied ${actions.length - asking} fix(es).`;
+  if (!asking) return applied;
+  return `${applied} ${asking} ${asking === 1 ? "item needs" : "items need"} a person: see the list.`;
+}
+
 export function ReconcilePanel({ uid }: { uid: string }) {
   const reconcileMut = useReconcile(uid);
   const [report, setReport] = useState<ReconcileResult | null>(null);
@@ -60,7 +72,7 @@ export function ReconcilePanel({ uid }: { uid: string }) {
       onSuccess: (data) => {
         setReport(data);
         notifications.show({
-          message: `Reconcile applied ${data.actions.length} fix(es).`,
+          message: reconcileAppliedMessage(data.actions),
           color: "green",
         });
       },

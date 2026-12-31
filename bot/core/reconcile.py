@@ -17,6 +17,10 @@ PART_DISCORD = "discord"
 PART_SHEETS = "sheets"
 RECONCILE_PARTS = (PART_ALL, PART_DISCORD, PART_SHEETS)
 
+# Kinds of action that change nothing: they ask someone to look. The dashboard
+# keeps the same list (ReconcilePanel.tsx).
+NEEDS_A_PERSON = ("group_chat_unclear", "round_category_broken")
+
 
 @dataclass
 class ReconcileAction:

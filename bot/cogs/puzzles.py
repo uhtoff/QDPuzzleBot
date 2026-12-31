@@ -67,7 +67,7 @@ from bot.core.locks import (_PUZZLE_LOCKS, puzzle_lock, puzzles_lock, convert_lo
 from bot.core.errors import ChannelNameClash, SheetRefreshError
 from bot.core.refusals import ALREADY_SOLVED
 from bot.core.name_list import MAX_NAMES, NameList, split_names
-from bot.core.reconcile import PART_ALL, PART_DISCORD, PART_SHEETS
+from bot.core.reconcile import NEEDS_A_PERSON, PART_ALL, PART_DISCORD, PART_SHEETS
 from bot.core.puzzle_service import TYPE_DEFAULTS, GROUP_TYPES, TARGET_GROUP_TYPES, \
     full_delete_puzzles
 from bot.cogs.ui import ChoiceView, ConfirmView
@@ -1745,15 +1745,21 @@ class Puzzles(commands.Cog):
         lines = [f"**Reconcile{only} — {verb.lower()}:**"]
         counts = report.counts()
         if counts:
-            lines += [f"- {kind}: {n}" for kind, n in sorted(counts.items())]
+            lines += [f"- {kind}: {n}"
+                      + (" (nothing done, needs a person)" if kind in NEEDS_A_PERSON else "")
+                      for kind, n in sorted(counts.items())]
         else:
             lines.append(f"- no {checked} changes needed")
         # The Meta Matching repair says what it did in full (old tab, notes).
         lines += [f":wrench: {a.detail}" for a in report.actions
                   if a.kind == "matching_tab_rebuilt"]
         # Nothing was done for these: someone has to look, so name them.
-        lines += [f":grey_question: {a.target}: {a.detail}" for a in report.actions
-                  if a.kind == "group_chat_unclear"]
+        # Cut short: a reply over Discord's 2000 characters is not sent at all.
+        unclear = [f":grey_question: {a.target}: {a.detail}" for a in report.actions
+                   if a.kind == "group_chat_unclear"]
+        lines += [line if len(line) <= 200 else line[:199] + "…" for line in unclear[:5]]
+        if len(unclear) > 5:
+            lines.append(f"…and {len(unclear) - 5} more groups with no clear chat")
         if report.orphan_channels:
             lines.append(f":wastebasket: {len(report.orphan_channels)} orphan channel"
                          f"{'s' if len(report.orphan_channels) != 1 else ''} "

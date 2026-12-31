@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MantineProvider } from "@mantine/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { ReconcilePanel, reconcilePartNote } from "./ReconcilePanel";
+import { ReconcilePanel, reconcileAppliedMessage, reconcilePartNote } from "./ReconcilePanel";
 
 function html() {
   return renderToStaticMarkup(
@@ -43,5 +43,17 @@ describe("reconcilePartNote", () => {
     expect(reconcilePartNote(undefined)).toBeNull();
     expect(reconcilePartNote("discord")).toBe("Discord only — Google Sheets were not checked.");
     expect(reconcilePartNote("sheets")).toBe("Sheets only — Discord channels were not checked.");
+  });
+});
+
+describe("reconcileAppliedMessage", () => {
+  const of = (...kinds: string[]) => reconcileAppliedMessage(kinds.map((kind) => ({ kind })));
+
+  it("counts only what was changed, and says what needs a person", () => {
+    expect(of("channel_create", "group_chat_create")).toBe("Reconcile applied 2 fix(es).");
+    expect(of("group_chat_unclear")).toBe(
+      "Reconcile applied 0 fix(es). 1 item needs a person: see the list.");
+    expect(of("channel_create", "group_chat_unclear", "round_category_broken")).toBe(
+      "Reconcile applied 1 fix(es). 2 items need a person: see the list.");
   });
 });

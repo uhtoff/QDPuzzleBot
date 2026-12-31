@@ -9,7 +9,7 @@ import discord
 import pytest
 
 import bot.core.puzzle_service as ps
-from bot.core.locks import puzzles_lock
+from bot.core.locks import GROUP_BUSY, hunt_create_lock, puzzles_lock
 from bot.core.puzzle_service import PuzzleService
 from bot.core.reconcile import ReconcileReport
 from bot.cogs.puzzles import Puzzles
@@ -2401,19 +2401,17 @@ def test_group_chat_is_not_made_for_a_meta_made_in_place():
     assert plum.chat_channel_id == 100
 
 
-@pytest.mark.parametrize("stored", [0, 4242], ids=["nothing stored", "stored channel gone"])
 @pytest.mark.parametrize("apply", [False, True])
-def test_group_chat_unclear_for_a_plain_group_names_the_channels(apply, stored):
+def test_group_chat_unclear_for_a_plain_group_names_the_channels(apply):
     w = _world()
     fern, _, spares = _plain(w)
-    fern.chat_channel_id = stored
     with w.patched():
         report = _run_world(w, apply=apply)
     (kind, target, detail), = _chat_actions(report)
     assert (kind, target) == ("group_chat_unclear", "Fern")
     assert "#banter" in detail and "#notes" in detail
     assert report.orphan_channels == []
-    assert fern.chat_channel_id == stored
+    assert fern.chat_channel_id == 0
     assert w.names_in("Fern") == ["banter", "notes", ps.SOLVE_DIVIDER]
     text = Puzzles._format_reconcile_report(report, applied=apply)
     assert "Fern" in text and "#banter" in text and "#notes" in text
@@ -2562,9 +2560,12 @@ def test_group_chat_rename_refused_is_reported_and_the_run_goes_on():
 def _meanwhile(w, change):
     """Run *change* after the run has read the groups, before it gets to their
     chats."""
-    async def placements(guild, found, report):
+    chats = w.svc._reconcile_group_chats
+
+    async def changed_first(*args, **kwargs):
         change()
-    return patch.object(w.svc, "_apply_channel_placements", new=placements)
+        return await chats(*args, **kwargs)
+    return patch.object(w.svc, "_reconcile_group_chats", new=changed_first)
 
 
 @pytest.mark.parametrize("what", ["deleted", "folded", "renamed"])
@@ -2645,3 +2646,189 @@ def test_group_chat_still_to_be_adopted_is_not_relinked_to_a_puzzle(apply):
     assert _chat_actions(report) == [("group_chat_rename", "Plum", "plum -> plum-general")]
     assert puzzle.channel_id != old.id
     assert plum.chat_channel_id == (old.id if apply else 0)
+
+
+@pytest.mark.parametrize("apply", [False, True])
+def test_group_chat_recorded_and_gone_is_made_again_for_a_plain_group_too(apply):
+    """Unclear is only for a group that never had a chat recorded."""
+    w = _world()
+    fern, _, spares = _plain(w)
+    fern.chat_channel_id = 4242
+    with w.patched():
+        report = _run_world(w, apply=apply)
+    assert _chat_actions(report) == [("group_chat_create", "Fern", "#fern-general")]
+    assert sorted(report.orphan_channels) == sorted((c.id, c.name) for c in spares)
+    if apply:
+        assert w.guild.get_channel(fern.chat_channel_id).name == "fern-general"
+        assert w.names_in("Fern")[0] == "fern-general"
+    else:
+        assert fern.chat_channel_id == 4242
+        assert w.names_in("Fern") == ["banter", "notes", ps.SOLVE_DIVIDER]
+
+
+@pytest.mark.parametrize("answer", ["there", "cannot say"])
+@pytest.mark.parametrize("apply", [False, True])
+def test_group_chat_missing_from_the_cache_is_not_made_again(apply, answer):
+    w = _world()
+    plum = w.group(1, "Plum")
+    w.guild.channels.remove(w.guild.get_channel(100))   # the cache only
+    w.guild.fetch_channel = AsyncMock(
+        side_effect=RuntimeError("Discord is down") if answer == "cannot say" else None)
+    with w.patched():
+        report = _run_world(w, apply=apply)
+    w.guild.fetch_channel.assert_awaited_once_with(100)
+    assert _chat_actions(report) == []
+    assert plum.chat_channel_id == 100
+    assert [c.name for c in w.guild.channels if c.name == "plum-general"] == []
+    assert [t for t, _ in report.failures] == (
+        ["group chat (Plum)"] if answer == "cannot say" else [])
+
+
+def _strayed_puzzles(w, group, *names):
+    """Member puzzles of *group* whose channels sit in General."""
+    category = next(c for c in w.guild.categories if c.name == group.name)
+    for i, name in enumerate(names):
+        puzzle = w.puzzle(group.id * 10 + 1 + i, name, category, {group.id: "feeds"})
+        channel = w.guild.get_channel(puzzle.channel_id)
+        channel.category_id = channel.really_in = w.general.id
+
+
+def _on_the_server(w, name):
+    """The channel names of *name*, in the order Discord has them."""
+    category = next(c for c in w.guild.categories if c.name == name)
+    return [c.name for c in sorted((c for c in w.guild.channels if c.really_in == category.id),
+                                   key=lambda c: (c.position, c.id))]
+
+
+def _cache_late_on_create(w):
+    """A channel just made is not in the cache until its event arrives."""
+    create = w.guild.create_text_channel
+
+    async def made_unseen(name, **kw):
+        made = await create(name, **kw)
+        made.category_id = None
+
+        def show():
+            made.category_id = made.really_in
+        w.guild.event(show)
+        return made
+    w.guild.create_text_channel = made_unseen
+
+
+def _assert_plum_in_order(w):
+    names = _on_the_server(w, "Plum")
+    assert names[0] == "plum-general"
+    assert "plum" in names[1]                      # the meta, glyphs and all
+    assert names[2:] == ["aa", "bb", "cc", ps.SOLVE_DIVIDER]
+
+
+@pytest.mark.parametrize("lag", [0, 0.05])
+@pytest.mark.parametrize("what", ["made", "moved"])
+def test_group_chat_and_strayed_puzzles_land_in_order_on_a_slow_cache(what, lag):
+    w = _world()
+    plum = w.group(1, "Plum", chat=what == "moved")
+    _strayed_puzzles(w, plum, "Aa", "Bb", "Cc")
+    if what == "moved":
+        chat = w.guild.get_channel(100)
+        chat.category_id = chat.really_in = w.general.id
+    w.guild.lag = lag
+    if lag:
+        _cache_late_on_create(w)
+    with w.patched():
+        report = _run_world(w, apply=True)
+        again = _run_world(w, apply=True)
+    assert report.failures == []
+    _assert_plum_in_order(w)
+    assert again.actions == [] and again.failures == []
+
+
+def test_group_chat_leaving_a_category_being_placed_keeps_its_place_in_its_own():
+    """The cache still shows the chat in Olive's category while Olive's strayed
+    puzzle is placed there."""
+    w = _world()
+    plum = w.group(1, "Plum")
+    olive = w.group(2, "Olive")
+    _strayed_puzzles(w, plum, "Aa", "Bb", "Cc")
+    _strayed_puzzles(w, olive, "Dd")
+    chat = w.guild.get_channel(100)
+    category = next(c for c in w.guild.categories if c.name == "Olive")
+    chat.category_id = chat.really_in = category.id
+    # Newer than Olive's own channels, so it sorts after them on a tie.
+    chat.id = plum.chat_channel_id = 9999
+    w.guild.lag = 0.05
+    with w.patched():
+        report = _run_world(w, apply=True)
+        again = _run_world(w, apply=True)
+    assert report.failures == []
+    _assert_plum_in_order(w)
+    assert again.actions == []
+
+
+@pytest.mark.parametrize("apply", [False, True])
+def test_group_chat_moved_home_is_named_for_the_category_it_goes_to(apply):
+    w = _world()
+    plum = w.group(1, "Plum")
+    chat = w.guild.get_channel(100)
+    chat.category_id = chat.really_in = w.general.id
+    category = next(c for c in w.guild.categories if c.name == "Plum")
+    other = w.puzzle(11, "Plum General", category, {plum.id: "feeds"})
+    w.guild.get_channel(other.channel_id).name = "plum-general"
+    with w.patched():
+        report = _run_world(w, apply=apply)
+    assert _chat_actions(report) == [
+        ("group_chat_move", "Plum", "#plum-general -> Plum"),
+        ("group_chat_rename", "Plum", "plum-general -> plum-general-1")]
+    assert chat.name == ("plum-general-1" if apply else "plum-general")
+
+
+@pytest.mark.parametrize("failure", ["busy", "error"])
+def test_group_chat_step_that_fails_leaves_no_likely_chat_an_orphan(failure):
+    w = _world()
+    _, _, spares = _plain(w)
+    stub = (AsyncMock(return_value=GROUP_BUSY) if failure == "busy"
+            else AsyncMock(side_effect=RuntimeError("database gone")))
+    with w.patched(), patch.object(ps, "run_group_locked", new=stub):
+        report = _run_world(w, apply=True)
+    assert [t for t, _ in report.failures] == ["group chat (Fern)"]
+    assert report.orphan_channels == []
+
+
+def test_group_chat_step_waits_for_a_group_still_being_made():
+    """create_tag_group commits the row, then makes the chat, all under the
+    hunt's create lock."""
+    w = _world()
+    plum = w.group(1, "Plum", chat=False)
+    rows = w.group_db.get_by_attr.side_effect
+    w.group_db.get_by_attr.side_effect = lambda **kw: copy.copy(rows(**kw))
+    category = next(c for c in w.guild.categories if c.name == "Plum")
+
+    async def run():
+        async with hunt_create_lock(w.hunt.id):
+            task = asyncio.create_task(
+                w.svc.reconcile(w.guild, w.hunt, apply=True, part="discord"))
+            await asyncio.sleep(0.05)
+            made = w.guild.channel("plum-general", category, id=100)
+            w.group_db.set_chat_channel(plum.id, made.id)
+        return await task
+    with w.patched():
+        report = asyncio.run(run())
+    assert [c.name for c in w.guild.channels if c.name.startswith("plum-general")] == [
+        "plum-general"]
+    assert "group_chat_create" not in [a.kind for a in report.actions]
+    assert plum.chat_channel_id == 100
+
+
+@pytest.mark.parametrize("apply", [False, True])
+def test_group_chat_reply_says_what_needs_a_person_and_fits_discord(apply):
+    w = _world()
+    for i in range(12):
+        _plain(w, id=20 + i, name=f"Group{i}",
+               spares=[f"{i}-{n}-" + "x" * 80 for n in range(8)])
+    with w.patched():
+        report = _run_world(w, apply=apply)
+    assert len(_chat_actions(report)) == 12
+    assert all(d.endswith("and 3 more") for _, _, d in _chat_actions(report))
+    text = Puzzles._format_reconcile_report(report, applied=apply)
+    assert len(text) < 2000
+    assert "group_chat_unclear: 12 (nothing done, needs a person)" in text
+    assert "7 more groups" in text
