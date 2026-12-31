@@ -4,6 +4,9 @@
 so a step that misbehaves may be an error in the script. On **test** (puzzbot.com) only, never live, and only in the
 throwaway hunts named here.
 
+Run it from the tick-list page, <https://claude.ai/artifact/HWeG1z2XEGcifSWdmexB5Z>: run id `2026-12-31`, built from
+this file.
+
 Run the parts in this order. **GA must be done before the branch is pushed to test**: it makes the old hunts that
 `!reconcile` is checked against, on the code from before. GB to GK need the branch deployed.
 
