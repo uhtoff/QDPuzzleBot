@@ -14,6 +14,7 @@ import { useAddHuntSheet, useTakeSheet } from "../api";
 import { DeleteSheetModal, SheetActions } from "./SheetActions";
 import { notifyError } from "../util";
 import { formatRemaining, huntClock } from "../lib/huntClock";
+import type { SheetMode } from "../lib/sheetMode";
 import { shortDateTime, shortDayTime } from "../lib/when";
 
 interface HuntInfoPanelProps {
@@ -23,6 +24,9 @@ interface HuntInfoPanelProps {
   end_timestamp: number | null;
   sheet_url: string | null;
   solved_sheet_url: string | null;
+  /** The Meta Matching tab; null until the bot has made it. */
+  matching_sheet_url: string | null;
+  sheet_mode: SheetMode;
   /** Files-mode hunts: the folder holding every puzzle's spreadsheet. */
   drive_folder_url: string | null;
   hunt_sheets: HuntSheet[];
@@ -167,6 +171,8 @@ export function HuntInfoPanel({
   end_timestamp,
   sheet_url,
   solved_sheet_url,
+  matching_sheet_url,
+  sheet_mode,
   drive_folder_url,
   hunt_sheets,
   editable,
@@ -297,7 +303,14 @@ export function HuntInfoPanel({
   return (
     <Group gap="lg" wrap="wrap" align="center" style={{ rowGap: 4 }}>
       {url && <InfoLink href={url} label="Hunt website" tip={url} />}
-      {sheet_url && <InfoLink href={sheet_url} label="Google Sheet" />}
+      {sheet_url && (sheet_mode === "tabs" ? (
+        <InfoLink href={sheet_url} label="Google Sheet" />
+      ) : (
+        <InfoLink href={sheet_url} label="Reference sheet" tip="Formula help and useful links" />
+      ))}
+      {matching_sheet_url && (
+        <InfoLink href={matching_sheet_url} label="Meta Matching" tip="Match answers to metas" />
+      )}
       {solved_sheet_url && <InfoLink href={solved_sheet_url} label="Solved puzzles sheet" />}
       {drive_folder_url && (
         <InfoLink href={drive_folder_url} label="Drive folder" tip="Every puzzle's sheet" />

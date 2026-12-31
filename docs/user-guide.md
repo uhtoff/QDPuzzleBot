@@ -178,8 +178,10 @@ live as people work.
 - A headphones badge beside the name shows how many people are in the hunt's voice
   channel; click it to join them.
 - The **hunt info line** under the name has, in order:
-  - **Hunt website**, and a link to the hunt's spreadsheet or, when each puzzle has its
-    own spreadsheet, the **Drive folder** that holds them all.
+  - **Hunt website**, and a link to the hunt's own spreadsheet: **Google Sheet** when every
+    puzzle is a tab in it, **Reference sheet** when puzzles or groups have spreadsheets of
+    their own. Then there is also the **Drive folder** that holds them all.
+  - **Meta Matching**, once the hunt has that tab: straight to it, in the same spreadsheet.
   - **Hunt working sheets**, with a count. Click it for the scratch sheets that belong to
     no puzzle; to add one, type a name (optional) and click **Add**.
   - **Login**: the hunt site's shared username and password. The two-squares button beside

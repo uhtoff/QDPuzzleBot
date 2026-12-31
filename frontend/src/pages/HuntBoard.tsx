@@ -564,6 +564,8 @@ export default function HuntBoard() {
         end_timestamp={data.hunt.end_timestamp}
         sheet_url={data.hunt.sheet_url}
         solved_sheet_url={data.hunt.solved_sheet_url}
+        matching_sheet_url={data.hunt.matching_sheet_url}
+        sheet_mode={data.hunt.sheet_mode}
         drive_folder_url={data.hunt.drive_folder_url}
         hunt_sheets={data.hunt_sheets}
         username={data.hunt.username}
