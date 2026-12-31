@@ -425,8 +425,8 @@ async def test_archive_in_a_folded_chat_names_the_owner_and_where_to_run_it(comm
     name = _COMMANDS[command]
     assert await _refused(w, command, _channel(w, "fern-general")) == (
         f":x: This chat is in Plum's category, not one of Fern's own, so `!{name}` here "
-        f"would archive everything in it. Nothing was changed. To archive all of that, run "
-        f"`!{name}` in {_channel(w, 'plum-general').mention}; for this chat alone, run "
+        f"would archive everything in it. Nothing was changed. To archive Plum, run "
+        f"`!archive_group` in {_channel(w, 'plum-general').mention}; for this chat alone, run "
         "`!archive_channel`.")
 
 
@@ -440,8 +440,8 @@ async def test_archive_where_the_owner_has_no_chat_points_at_a_puzzle_channel():
 async def test_sync_in_a_folded_chat_says_how_to_give_the_group_a_category():
     w, _plum, _fern = _folded()
     assert await _refused(w, "sync", _channel(w, "fern-general")) == (
-        ":x: This chat is in Plum's category, not one of Fern's own, so `!sync` here would "
-        "tag everything in it. Nothing was changed. `!extract_target_to_category` in "
+        ":x: This chat is in Plum's category, not one of Fern's own, so `!sync` can't tell "
+        "which puzzles there are Fern's. Nothing was changed. `!extract_target_to_category` in "
         f"{_channel(w, 'fern').mention} gives Fern its own category, with this chat; then "
         "run `!sync` here.")
 
@@ -482,15 +482,30 @@ async def test_sync_in_a_plain_groups_chat_in_the_general_category():
 
 
 @pytest.mark.parametrize("command", list(_COMMANDS))
-async def test_a_chat_dragged_from_its_groups_category_is_sent_back_by_reconcile(command):
+async def test_a_chat_dragged_from_its_groups_category_is_to_be_dragged_back(command):
     w, plum, _fern = _folded()
     chat = _channel(w, "plum-general")
     _to_general(w, chat)
     name = _COMMANDS[command]
     reply = await _refused(w, command, chat)
     assert reply.endswith(
-        "Nothing was changed. `!reconcile apply` moves this chat back to Plum's category; "
-        f"then run `!{name}` again.")
+        "Nothing was changed. Drag this chat back into Plum's category, then run "
+        f"`!{name}` again.")
+
+
+@pytest.mark.parametrize("command", list(_COMMANDS))
+async def test_a_chat_in_a_category_that_is_no_ones(command):
+    w, _plum, _fern = _folded()
+    chat = _channel(w, "fern-general")
+    chat.category_id = chat.really_in = w.guild.category("Lounge").id
+    name = _COMMANDS[command]
+    reply = await _refused(w, command, chat)
+    assert reply.startswith(
+        f":x: This chat isn't in a category of Fern's own, so `!{name}` can't be run from "
+        "it. Nothing was changed. ")
+    assert reply.endswith(
+        "then run `!sync` here." if command == "sync"
+        else "To archive just this chat, run `!archive_channel` here.")
 
 
 async def test_the_extract_the_sync_refusal_names_lets_sync_run_in_the_chat():

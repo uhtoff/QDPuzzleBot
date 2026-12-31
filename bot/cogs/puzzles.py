@@ -857,28 +857,27 @@ class Puzzles(commands.Cog):
         """Whose category the chat is in, and what *command* would do there."""
         name, category = group.name, ctx.channel.category
         owner = self._category_group(ctx.channel)
-        if owner is not None:
-            act = "tag" if command == "sync" else "archive"
-            return (f"This chat is in {owner.name}'s category, not one of {name}'s own, so "
-                    f"`!{command}` here would {act} everything in it.")
         hunt = self.get_hunt(ctx)
         assert hunt is not None  # a group's chat always resolves its hunt
-        if category is not None and (category.id == hunt.category_id
-                                     or self._owner_for_channel(ctx.channel)[0] is not None):
-            # !sync finds no group here; the archive commands take the lot.
-            then = (f"can't tell which puzzles there are {name}'s" if command == "sync"
-                    else "here would archive everything in it")
-            return (f"This chat is in the hunt's general category, not one of {name}'s own, "
-                    f"so `!{command}` {then}.")
-        return (f"This chat isn't in a category of {name}'s own, so `!{command}` can't be "
-                "run from it.")
+        if owner is not None:
+            where = f"{owner.name}'s category"
+        elif category is not None and (category.id == hunt.category_id
+                                       or self._owner_for_channel(ctx.channel)[0] is not None):
+            where = "the hunt's general category"
+        else:
+            return (f"This chat isn't in a category of {name}'s own, so `!{command}` can't "
+                    "be run from it.")
+        # !sync cannot say what there is the group's; the archive commands take the lot.
+        then = (f"can't tell which puzzles there are {name}'s" if command == "sync"
+                else "here would archive everything in it")
+        return f"This chat is in {where}, not one of {name}'s own, so `!{command}` {then}."
 
     def _displaced_chat_next(self, ctx, group, command) -> str:
         """What does work instead of *command* from a displaced chat."""
         name = group.name
         if category_layout.primary_category(ctx.guild, group) is not None:
-            return (f"`!reconcile apply` moves this chat back to {name}'s category; then "
-                    f"run `!{command}` again.")
+            return (f"Drag this chat back into {name}'s category, then run `!{command}` "
+                    "again.")
         if command == "sync":
             target = (PuzzleJsonDb.get_by_attr(id=group.target_puzzle_id)
                       if group.target_puzzle_id else None)
@@ -894,10 +893,11 @@ class Puzzles(commands.Cog):
         if owner is None:
             return "To archive just this chat, run `!archive_channel` here."
         chat = group_chat.channel(ctx.guild, owner)
-        where = (chat.mention if chat is not None and chat.category == ctx.channel.category
+        where = (chat.mention
+                 if chat is not None and not self._is_displaced_chat(owner, chat)
                  else "a puzzle's channel here")
-        return (f"To archive all of that, run `!{command}` in {where}; for this chat alone, "
-                "run `!archive_channel`.")
+        return (f"To archive {owner.name}, run `!archive_group` in {where}; for this chat "
+                "alone, run `!archive_channel`.")
 
     def get_guild(self, ctx):
         if ctx is None:
