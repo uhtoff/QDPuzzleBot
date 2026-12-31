@@ -359,8 +359,8 @@ BOT = 1
 
 def _history(*author_ids, error=None):
     async def history(limit=None):
-        for author_id in author_ids:
-            yield SimpleNamespace(author=SimpleNamespace(id=author_id))
+        for i, author_id in enumerate(author_ids):
+            yield SimpleNamespace(id=900 + i, author=SimpleNamespace(id=author_id))
         if error is not None:
             raise error
     return SimpleNamespace(id=300, history=history)
@@ -372,6 +372,11 @@ async def test_has_posts_only_this_bot_is_false():
 
 async def test_has_posts_one_person():
     assert await group_chat.has_posts(_history(BOT, 42, BOT), BOT) is True
+
+
+async def test_has_posts_can_leave_out_the_message_that_asks():
+    assert await group_chat.has_posts(_history(BOT, 42), BOT, ignore_message_id=901) is False
+    assert await group_chat.has_posts(_history(42, 42), BOT, ignore_message_id=901) is True
 
 
 async def test_has_posts_a_relay_webhook_counts():

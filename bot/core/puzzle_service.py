@@ -15,7 +15,7 @@ import inspect
 import logging
 import re
 import time
-from typing import AbstractSet, Any, Callable, NamedTuple
+from typing import AbstractSet, Any, Callable, Literal, NamedTuple
 
 import discord
 import pytz
@@ -40,7 +40,7 @@ from bot.store.tag_group_data import MINIMETA_GROUP_TYPE, TagGroupData
 from bot.store.hunt_data import HuntData
 from bot.core.locks import group_file_lock, rollup_lock, puzzle_lock
 from bot.core.team_name import clean_team_name
-from bot.core.errors import ChannelNameClash, SheetRefreshError
+from bot.core.errors import ChannelNameClash, OldTargetNotDeleted, SheetRefreshError
 from bot.core.sheet_tables import (
     EVIDENCE_TABLE_NAME, MATCHING_FEEDERS_TABLE_NAME, MATCHING_METAS_TABLE_NAME,
     AmbiguousTables, contribution_table_name, given_answers_table_name, given_minis_table_name, select_table,
@@ -380,7 +380,8 @@ TARGET_GROUP_TYPES = tuple(t for t in GROUP_TYPES if t != "Group")
 
 
 class OldTargetDeletion(NamedTuple):
-    """What make_group_target's old_target="delete" did to the old target.
+    """What deleting a group's old target, as the user chose, did to it
+    (make_group_target's old_target="delete", convert_to_type's on_target="delete").
     *note* is the user-facing sentence both edges show."""
     deleted: bool
     note: str
@@ -440,14 +441,6 @@ def meta_puzzle_name_for(input_label, name):
     if stored == "Group":
         return False
     return name + CREATE_META_NAME_SUFFIX.get(input_label, "")
-
-
-def bot_made_meta_names(group_name):
-    """Every name the create command could have given the meta of a group
-    called *group_name* (one per create type that makes a meta, via
-    meta_puzzle_name_for), e.g. "Alpha" (`!mp`) and "Alpha - meta" (`!r`)."""
-    labels = (*TYPE_DEFAULTS, *GROUP_TYPE_INPUT_ALIASES)
-    return {n for label in labels if (n := meta_puzzle_name_for(label, group_name))}
 
 
 def default_source_mode_for(round_type):
@@ -719,13 +712,6 @@ class PuzzleService:
         owning = group if group is not None else TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id)
         is_primary = owning is not None and category_layout.primary_category(guild, owning) is not None
         return _with_suffix(marked_name(kind, clean, is_primary), suffix)
-
-    def _desired_target_channel_name(self, guild, hunt, group):
-        """Glyphed channel name a group's target puzzle should carry (no puzzle
-        object needed — the kind is derived from the group)."""
-        kind = self._target_kind(hunt, None, group=group)
-        is_primary = category_layout.primary_category(guild, group) is not None
-        return marked_name(kind, clean_channel_name(group.name), is_primary)
 
     async def _refresh_channel_glyph(self, guild, hunt, puzzle):
         """Rename *puzzle*'s channel to its desired glyphed name if it differs."""
@@ -2986,7 +2972,8 @@ class PuzzleService:
 
     @pushes_board(matching=True)
     @syncs_sheet_files()      # converting a target away can delete its own file
-    async def convert_to_type(self, guild, hunt, puzzle, new_type):
+    async def convert_to_type(self, guild, hunt, puzzle, new_type, *,
+                              on_target: Literal["keep", "delete"] = "keep"):
         """Convert *puzzle* into a group of *new_type*.
 
         If the puzzle is already backed by a group, updates type + source_mode
@@ -2994,8 +2981,22 @@ class PuzzleService:
         grouped, promotes in-place: creates a TagGroupData row, tags the puzzle,
         sets ``is_target=True``, and commits.
 
-        Returns ``(tag_group, summary_string)``.
+        *on_target* says what happens to *puzzle* when its group becomes a plain
+        "Group" (ignored for any other type; the user's choice, never guessed):
+        "keep" leaves it in the group as an ordinary puzzle; "delete" deletes it
+        through delete_puzzle, with its record, sheet, channel and minis. The
+        group's general chat stays either way. Raises
+        RuntimeError("no_category_keep_only") before any change for "delete" on a
+        group with no category of its own (can_delete_target).
+
+        Returns ``(tag_group, summary_string)``. "delete" adds to the summary that
+        the puzzle was deleted. An error raised after it was tried is a
+        SheetRefreshError (the change is saved) carrying ``old_target_deletion``
+        and ``channel_deleted``; an OldTargetNotDeleted when the puzzle or its
+        channel is still there.
         """
+        if on_target not in ("keep", "delete"):
+            raise ValueError(f"on_target must be 'keep' or 'delete', not {on_target!r}")
         if getattr(puzzle, "mini_of", None):
             raise RuntimeError("is_mini")
         # Captured BEFORE the promote branch tags the puzzle into its own new
@@ -3010,6 +3011,10 @@ class PuzzleService:
             # with a target, which the model forbids (G4: a second
             # !convert_to_group after the first demoted the target).
             raise RuntimeError("not_a_metapuzzle")
+        to_plain = already_grouped and new_type == "Group"
+        deleting = to_plain and on_target == "delete"
+        if deleting and not self.can_delete_target(guild, tag_group):
+            raise RuntimeError("no_category_keep_only")
         if tag_group is None:
             # Bare puzzle — promote in-place (no Discord channel creation).
             # A puzzle with minis already owns a hidden Minimeta group holding
@@ -3056,33 +3061,33 @@ class PuzzleService:
         else:
             summary = "no edge change (runaround)"
 
-        # Group has no metapuzzle: tear down the former target now that the edge
-        # flip (which excludes the target's self-edge) has run. Only for a
-        # PRE-EXISTING group — never the promote-in-place branch above, which just
-        # created the group around this puzzle (that would delete it immediately).
-        # True only when the teardown DELETED `puzzle`; a kept-chat group demotes
-        # it to a member instead, and the puzzle lives on.
-        target_deleted = False
-        if already_grouped and new_type == "Group" and tag_group.target_puzzle_id == puzzle.id:
-            target_deleted = await self._teardown_group_target(
-                guild, hunt, tag_group, puzzle)
+        # A Group has no target: demote it now that the edge flip (which excludes
+        # the target's self-edge) has run. Only for a PRE-EXISTING group, never
+        # the promote-in-place branch above, which just made the group.
+        sheet_error = None
+        if to_plain:
+            try:
+                await self._demote_group_target(
+                    guild, hunt, tag_group, puzzle, None if deleting else "none",
+                    deleting=deleting)
+            except SheetRefreshError as exc:
+                if not deleting:
+                    raise
+                sheet_error = exc
 
-        # Set source_mode from defaults. Done last (after edges/teardown are
+        # Set source_mode from defaults. Done late (after edges/demote are
         # committed) because it ends in a sheet refresh that can raise
-        # (SheetRefreshError): if that happens the type/edge/teardown state is
+        # (SheetRefreshError): if that happens the type/edge/demote state is
         # already durable and only the sheet render is stale, matching the
         # web caller's "saved, sheet warning" handling. Doing this earlier used
-        # to let a refresh failure skip the edge flip and teardown entirely,
+        # to let a refresh failure skip the edge flip and demote entirely,
         # and rendered the sheet against the pre-flip membership regardless.
         default_sm = TYPE_DEFAULTS[new_type]["default_source_mode"]
         await self.set_source_mode(hunt, tag_group, default_sm)
 
-        # Skip the glyph refresh when the target was just deleted: `puzzle` no
-        # longer exists (its DB row was deleted) and its channel was repurposed
-        # into the group's general chat, not renamed to a glyphed puzzle name.
-        # A demoted target still exists, so it is refreshed (the demote already
-        # did once; a duplicate refresh is harmless).
-        if not target_deleted:
+        # Not for a target about to be deleted. A kept one is refreshed (the
+        # demote already did once; a duplicate refresh is harmless).
+        if not deleting:
             await self._refresh_channel_glyph(guild, hunt, puzzle)
             # The channel is a different KIND now, so its pinned welcome is stale:
             # wrong wording, and missing the group code + meta/capstone tagging
@@ -3095,7 +3100,59 @@ class PuzzleService:
         await self._refresh_host_target_glyphs(
             guild, hunt, [gid for gid in host_group_ids if gid != tag_group.id])
 
+        # Last, with everything else saved: the one step that can't be undone.
+        if deleting:
+            deletion, all_gone, delete_error = await self._delete_old_target(
+                guild, hunt, puzzle)
+            sheet_error = self._merge_sheet_errors(sheet_error, delete_error)
+            if not all_gone:
+                raise OldTargetNotDeleted(deletion, sheet_error)
+            if sheet_error is not None:
+                sheet_error.old_target_deletion = deletion
+                sheet_error.channel_deleted = True
+                raise sheet_error
+            summary = f"{summary}. {deletion.note}"
+
         return tag_group, summary
+
+    @staticmethod
+    def can_delete_target(guild, tag_group) -> bool:
+        """Whether a change to a plain Group may delete *tag_group*'s target: only
+        when the group has a Discord category of its own. Otherwise the target's
+        channel is the group's only home, so the puzzle is kept."""
+        return (guild is not None and bool(tag_group.target_puzzle_id)
+                and category_layout.primary_category(guild, tag_group) is not None)
+
+    async def target_chat_used(self, guild, puzzle, *, ignore_message_id=None) -> bool:
+        """Whether people have posted in *puzzle*'s channel, for the warning before
+        it is deleted (group_chat.has_posts)."""
+        channel = guild.get_channel(puzzle.channel_id) if puzzle.channel_id else None
+        return channel is not None and await group_chat.has_posts(
+            channel, self.bot.user.id, ignore_message_id=ignore_message_id)
+
+    async def _delete_old_target(self, guild, hunt, old):
+        """Delete *old*, already demoted from its group's target, through
+        delete_puzzle. Returns ``(OldTargetDeletion, all_gone, sheet_error)``:
+        *all_gone* is whether its record, sheet and channel all went;
+        *sheet_error* (a SheetRefreshError or None) means the delete itself
+        committed and another group's sheet is stale. Never raises: the caller's change is committed by now, so any
+        other failure is logged and told by the OldTargetDeletion."""
+        outcome, sheet_error = "deleted", None
+        try:
+            if await self.delete_puzzle(guild, hunt, old) is False:
+                outcome = "channel_failed"
+        except SheetRefreshError as exc:
+            sheet_error = exc
+            if exc.channel_deleted is False:
+                outcome = "channel_failed"
+        except HttpError:
+            # Its sheet delete failed before the record went.
+            logger.warning("could not delete old target %s's sheet", old.id, exc_info=True)
+            outcome = "sheet_failed"
+        except Exception:  # noqa: BLE001
+            logger.warning("could not delete old target %s", old.id, exc_info=True)
+            outcome = "failed"
+        return _old_target_deletion(old.name, outcome), outcome == "deleted", sheet_error
 
     async def _refresh_host_target_glyphs(self, guild, hunt, group_ids):
         """Re-glyph the target puzzle of each group in *group_ids*.
@@ -3122,11 +3179,13 @@ class PuzzleService:
                     "could not refresh host glyph for group %s", group_id, exc_info=True)
 
     @pushes_board(matching=True)
-    async def convert_tag_group_type(self, guild, hunt, tag_group, new_type):
+    async def convert_tag_group_type(self, guild, hunt, tag_group, new_type, *,
+                                     on_target: Literal["keep", "delete"] = "keep"):
         """Change a TagGroup's type, keyed on the group (not its target puzzle).
 
         - Targeted group → any type: resolve the target and delegate to
-          convert_to_type (which handles retype/re-edge and, for Group, teardown).
+          convert_to_type (which handles retype/re-edge and, for Group, keeping or
+          deleting the target per *on_target*).
         - Bare Group → targeted type: create a meta (promote).
         Returns (tag_group, summary). Raises RuntimeError("<code>") on recoverable
         problems."""
@@ -3134,86 +3193,46 @@ class PuzzleService:
             target = PuzzleJsonDb.get_by_attr(id=tag_group.target_puzzle_id)
             if target is None:
                 raise RuntimeError("target_missing")
-            return await self.convert_to_type(guild, hunt, target, new_type)
+            return await self.convert_to_type(guild, hunt, target, new_type,
+                                              on_target=on_target)
         if new_type == "Group":
             return tag_group, "no change (already a group)"
         return await self._promote_group_to_target(guild, hunt, tag_group, new_type)
 
     async def _promote_group_to_target(self, guild, hunt, tag_group, new_type):
-        """Bare Group → targeted type: create a meta puzzle for the group and
-        repurpose the group's existing general chat channel as the meta channel.
+        """Bare Group → targeted type: create a target puzzle for the group, with a
+        channel of its own below the group's general chat, which is left alone. A
+        group with no chat stored gets none here (!reconcile makes it).
 
-        The chat is first renamed to the meta channel's name, so create_puzzle's
-        get_or_create_channel finds it and returns created=False, leaving the
-        puzzle unlinked. We adopt that channel onto the meta, swap its pin to
-        the meta welcome and stop recording it as the chat. (If create_puzzle
-        made a fresh channel instead, we retire the leftover general channel.)
-
-        We deliberately do NOT delete-then-recreate: channel.delete() only evicts
-        the channel from discord.py's cache on the later CHANNEL_DELETE gateway
-        event, so a subsequent create could still find the stale channel and skip
-        linking. Repurposing in place sidesteps that race and preserves history.
+        If making the target fails, the group is still what it was. Nothing is
+        written for the group until there is a target to record with its type.
 
         Members are re-tagged to the type's default edge (and the source_mode
         reset) only when the type really changes: a group already typed
         *new_type* but left targetless by a failed swap keeps its members'
         tags, as make_group_target does.
         """
-        re_edge = tag_group.type != new_type
+        old_type = tag_group.type
+        re_edge = old_type != new_type
+        # Not committed yet: the new channel's name shows the type.
         tag_group.type = new_type
-        TagGroupJsonDb.commit(tag_group)
 
         # A promote (or a make_group_target) that failed after giving a member
         # the `target` edge but before recording it as the target left that
         # member behind: finish with that one, or asking again would make a
-        # second meta (and a second sheet). A reused member may be an ordinary
-        # puzzle with its OWN channel, so the general chat is neither
-        # pre-renamed nor retired for it (only a fresh create_puzzle can have
-        # made the duplicate channel that the retire below is for).
+        # second meta (and a second sheet).
         puzzle: Any = next(
             (p for p in PuzzleJsonDb.get_all_from_tag_group(tag_group.id)
              if p.has_edge(tag_group.id, "target")), None)
         created = puzzle is None
-
-        chat = None
-        if guild is not None:
-            # Pre-rename the chat to the glyphed target name so create_puzzle
-            # matches it as created=False and we adopt it in place — otherwise
-            # create_puzzle spawns a fresh channel and we'd wrongly retire
-            # (delete) this channel and its history.
-            chat = group_chat.channel(guild, tag_group)
-            if chat is not None and created:
-                want = self._desired_target_channel_name(guild, hunt, tag_group)
-                if self.needs_rename(chat, want):
-                    await self.safe_rename(chat, want)
-
         if puzzle is None:
-            puzzle = await self.create_puzzle(
-                guild, hunt, tag_group, tag_group.name, is_meta=True, notifier=self.notifier,
-                on_channel_clash="adopt",
-            )
-
-        adopted = retired = False
-        if chat is not None:
-            if puzzle.channel_id and puzzle.channel_id != chat.id:
-                # create_puzzle made a fresh meta channel: retire the
-                # now-duplicate general channel. A reused member with its own
-                # channel keeps the chat as the group's general chat, and so
-                # does a group with no category (its chat is its only home).
-                if created and category_layout.primary_category(guild, tag_group) is not None:
-                    retired = await self._safe_delete_channel(guild, chat.id)
-            elif not puzzle.channel_id:
-                # create_puzzle reused the general channel by name but left it
-                # unlinked (created=False): adopt it as the meta channel.
-                puzzle.channel_id = chat.id
-                puzzle.channel_name = getattr(chat, "name", None)
-                puzzle.channel_mention = getattr(chat, "mention", None)
-                PuzzleJsonDb.commit(puzzle)
-                adopted = True
-            if retired or puzzle.channel_id == chat.id:
-                # A channel is never both a puzzle's and a group's chat.
-                TagGroupJsonDb.set_chat_channel(tag_group.id, None)
-                tag_group.chat_channel_id = 0
+            try:
+                puzzle = await self.create_puzzle(
+                    guild, hunt, tag_group, tag_group.name, is_meta=True,
+                    notifier=self.notifier)
+            except Exception:
+                tag_group.type = old_type
+                raise
 
         tag_group.target_puzzle_id = puzzle.id
         TagGroupJsonDb.commit(tag_group)
@@ -3226,12 +3245,10 @@ class PuzzleService:
             self._rehome_minis(hunt, puzzle)
             self._drop_empty_minimeta_group(puzzle.id)
 
-        # The adopted channel still carries the group welcome pin — swap it to the
-        # meta welcome now that the target is set (refresh_info resolves the group
-        # via target_puzzle_id). A fresh channel already got its meta welcome from
-        # create_puzzle, so only refresh when we adopted.
-        if adopted and self.notifier is not None:
-            await self.notifier.refresh_info(guild, hunt, puzzle)
+        if guild is not None:
+            await self._tidy_group_category(guild, tag_group, puzzle)
+            # The welcome pinned in the chat names the target. (Logs, never raises.)
+            await self.notifier.refresh_group_info(guild, hunt, tag_group)
 
         summary = await self._attach_target(hunt, tag_group, puzzle, new_type,
                                             re_edge=re_edge, gained_target=True)
@@ -3445,24 +3462,9 @@ class PuzzleService:
         # returned OldTargetDeletion.
         deletion = None
         if old is not None and old_target == "delete":
-            outcome = "deleted"
-            try:
-                if await self.delete_puzzle(guild, hunt, old) is False:
-                    outcome = "channel_failed"
-            except SheetRefreshError as exc:
-                sheet_error = self._merge_sheet_errors(sheet_error, exc)
-                if exc.channel_deleted is False:
-                    outcome = "channel_failed"
-            except HttpError:
-                # Its sheet delete failed before the record went.
-                logger.warning("make_group_target: could not delete old target %s's sheet",
-                               old.id, exc_info=True)
-                outcome = "sheet_failed"
-            except Exception:  # noqa: BLE001
-                logger.warning("make_group_target: could not delete old target %s",
-                               old.id, exc_info=True)
-                outcome = "failed"
-            deletion = _old_target_deletion(old.name, outcome)
+            deletion, _all_gone, delete_error = await self._delete_old_target(
+                guild, hunt, old)
+            sheet_error = self._merge_sheet_errors(sheet_error, delete_error)
 
         # 9. Channel placement, best-effort (every DB step has run). "remove":
         # the old target left the group, so its channel leaves the group's
@@ -3481,18 +3483,7 @@ class PuzzleService:
         # the group's chat) and the old one drops among the puzzles. Best-effort; a split round's
         # categories have no divider and are left alone by tidy_category.
         if guild is not None:
-            try:
-                category = category_layout.primary_category(guild, tag_group)
-                if category is not None:
-                    solved_by_channel = PuzzleJsonDb.get_solved_by_channel_ids(
-                        ch.id for ch in category.text_channels)
-                    await category_layout.tidy_category(
-                        guild, category, set(solved_by_channel),
-                        {cid for cid, solved in solved_by_channel.items() if solved},
-                        puzzle.channel_id, group_chat.channel_id(guild, tag_group))
-            except Exception:  # noqa: BLE001
-                logger.warning("make_group_target: could not tidy group %s's category",
-                               tag_group.id, exc_info=True)
+            await self._tidy_group_category(guild, tag_group, puzzle)
 
         # 11. Everything durable is saved; now surface the Sheets failure. A raw
         # Sheets error becomes a SheetRefreshError ("saved, stale sheet"), so
@@ -3518,6 +3509,23 @@ class PuzzleService:
             sheet_error.old_target_deletion = deletion
             raise sheet_error
         return tag_group, summary, deletion
+
+    async def _tidy_group_category(self, guild, tag_group, target):
+        """Put *tag_group*'s primary category in order: its chat, its new *target*,
+        the rest. Best-effort (logged, never raised); a split group's categories
+        have no divider and are left alone by tidy_category."""
+        try:
+            category = category_layout.primary_category(guild, tag_group)
+            if category is None:
+                return
+            solved_by_channel = PuzzleJsonDb.get_solved_by_channel_ids(
+                ch.id for ch in category.text_channels)
+            await category_layout.tidy_category(
+                guild, category, set(solved_by_channel),
+                {cid for cid, solved in solved_by_channel.items() if solved},
+                target.channel_id, group_chat.channel_id(guild, tag_group))
+        except Exception:  # noqa: BLE001
+            logger.warning("could not tidy group %s's category", tag_group.id, exc_info=True)
 
     async def _place_make_target_channels(self, guild, hunt, tag_group, puzzle, removed):
         """make_group_target's channel moves (step 9): *removed* (the old
@@ -3594,147 +3602,6 @@ class PuzzleService:
         await self.set_source_mode(hunt, tag_group, defaults["default_source_mode"])
         return summary
 
-    async def _teardown_group_target(self, guild, hunt, tag_group, target):
-        """Convert a targeted group into a bare Group. Returns True when it
-        DELETED *target*, False when it demoted it.
-
-        Deletes ONLY on positive evidence that the target is the bot-made meta
-        of a `!r`-style round (see _target_is_bot_made): its minis, sheet + DB record
-        go, the group's target is cleared, and its channel is repurposed into
-        the group's general chat (rename + group welcome pin). In every other
-        case the target may be a real puzzle with solver history (adopted from
-        a member by make_group_target, or a hand-named meta), so it is demoted
-        to a plain 'none' member and keeps its channel, sheet and history (see
-        _demote_group_target). The DB mutation is the durable part;
-        Discord/Sheets steps are best-effort.
-        """
-        if not self._target_is_bot_made(guild, hunt, tag_group, target):
-            await self._demote_group_target(guild, hunt, tag_group, target)
-            return False
-
-        # Minis first, through delete_puzzle, as delete_puzzle sweeps its own:
-        # a mini's subpuzzle tag points into the target's group, and nothing
-        # deletes a mini's row when its parent's goes, so deleting the target
-        # alone left them as parentless rows the Meta Matching tab and board
-        # pick up.
-        # Isolated per mini, like delete_minis; the tables their clues were on
-        # are collected and redrawn once below, not once per mini.
-        clue_targets: set = set()
-        for mini in PuzzleJsonDb.get_minis(target.id):
-            try:
-                await self.delete_puzzle(guild, hunt, mini, refresh_parent=False,
-                                         clue_targets=clue_targets)
-            except Exception:
-                logger.exception("_teardown_group_target: failed to delete mini %s", mini.id)
-                # Its parent is deleted below whatever happened here, so the
-                # mini's row goes too (user, 2026-12-13): a stray tab is the
-                # cheaper thing to leave than a mini with no parent, tagged
-                # into a group with no target (as delete_round already does).
-                await self._drop_mini_row(guild, hunt, mini, clue_targets)
-        # The target is deleted directly below: its own clues go with it too.
-        clue_targets |= self._clue_target_ids(hunt, target)
-
-        gsheet_cog = self._gsheet_cog(hunt)
-        if gsheet_cog is not None:
-            try:
-                await gsheet_cog.delete_puzzle_spreadsheet(target)
-            except Exception:
-                logger.exception("_teardown_group_target: sheet delete failed for puzzle %s", target.id)
-
-        channel_id = getattr(target, "channel_id", 0)
-        # Snapshot before the delete: deleting the target cascades its tags rows,
-        # so any group it also fed (the metameta case) loses its edge with no
-        # further notice and keeps a contribution row for a puzzle that no longer
-        # exists. delete_round and delete_puzzle both refresh those groups.
-        other_fed_group_ids = [t for t in getattr(target, "tags", []) if t != tag_group.id]
-        PuzzleJsonDb.delete(target.id)
-        tag_group.target_puzzle_id = 0
-        TagGroupJsonDb.commit(tag_group)
-        category_order.schedule(guild, hunt)
-        if other_fed_group_ids:
-            await self.refresh_targets(
-                hunt, [TagGroupJsonDb.get_by_attr(id=gid) for gid in other_fed_group_ids])
-        # Never raises; a failed redraw is logged like the refresh above is left.
-        clue_failed = await self._settle_clue_targets(
-            hunt, clue_targets - {target.id}, set(other_fed_group_ids) | {tag_group.id})
-        if clue_failed:
-            logger.error("_teardown_group_target: failed to redraw clue targets %s after "
-                         "deleting the target of group %s", clue_failed, tag_group.id)
-
-        if guild is not None and channel_id:
-            channel = guild.get_channel(channel_id)
-            if channel is not None:
-                await self.safe_rename(channel, clean_channel_name(tag_group.name))
-                TagGroupJsonDb.set_chat_channel(tag_group.id, channel.id)
-                tag_group.chat_channel_id = channel.id
-                await self.notifier.refresh_group_info(guild, hunt, tag_group)
-        return True
-
-    async def _drop_mini_row(self, guild, hunt, mini, clue_targets: set) -> None:
-        """Delete *mini*'s row and thread after delete_puzzle failed on it (its
-        tab could not be deleted, say), when its parent is being deleted
-        regardless. No-op when the row already went (delete_puzzle raises its
-        sheet-refresh error after the delete). Best-effort; never raises."""
-        try:
-            if PuzzleJsonDb.get_by_attr(id=mini.id) is None:
-                # Its row went in delete_puzzle, which may have failed before
-                # dropping the mini's own hidden group.
-                self._drop_given_group(mini.id)
-                return
-            clue_targets |= self._clue_target_ids(hunt, mini)
-            PuzzleJsonDb.delete(mini.id)
-            self._drop_given_group(mini.id)
-            if guild is not None and mini.channel_id:
-                await self._safe_delete_channel(guild, mini.channel_id)
-        except Exception:
-            logger.exception("_teardown_group_target: could not drop the row of mini %s",
-                             mini.id)
-
-    def group_convert_deletes_target(self, guild, hunt, puzzle) -> bool:
-        """Whether convert_to_type(guild, hunt, *puzzle*, "Group") would DELETE
-        *puzzle* (its sheet and record) rather than demote it: it is a group's
-        target and _target_is_bot_made says so. Reads only; the bang
-        !convert_to_group asks it before prompting, and again under the lock."""
-        tag_group = TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id)
-        if tag_group is None or tag_group.target_puzzle_id != puzzle.id:
-            return False
-        return self._target_is_bot_made(guild, hunt, tag_group, puzzle)
-
-    @staticmethod
-    def _target_is_bot_made(guild, hunt, tag_group, target):
-        """True only on positive evidence that *target* is the meta the bot made
-        with its group, so a Group convert may delete it: the guild is in hand,
-        the group has NO kept general chat (the meta's channel is the group's
-        only chat), and the target has a name the create command could have
-        given it (bot_made_meta_names: "Alpha" from `!mp Alpha`, "Alpha - meta"
-        from `!r Alpha`) under the same case/accent-insensitive comparison as
-        the duplicate-name check (the `puzzles.name` collation, via
-        check_duplicates_in_hunt: a puzzle with that name exists, and no puzzle
-        but the target has it). Anything less
-        (no guild; a kept chat; a member adopted by make_group_target, or a
-        renamed meta, named unlike the group) answers False, and the caller
-        demotes instead.
-
-        A group whose home is its target's own channel
-        (``tag_group.category_id == target.channel_id``) was made by promoting
-        that puzzle in place (!convert_to_meta, the dashboard's convert, or a
-        consolidate_to into it): positive evidence that the target is a puzzle
-        solvers may have worked in, so it answers False whatever its name (G5).
-        Delete-and-repurpose stays for a meta made WITH its round, whose group
-        owns a category of its own."""
-        if guild is None:
-            return False
-        target_channel_id = getattr(target, "channel_id", 0) or 0
-        if target_channel_id and tag_group.category_id == target_channel_id:
-            return False
-        if group_chat.channel(guild, tag_group) is not None:
-            return False
-        return any(
-            PuzzleJsonDb.check_duplicates_in_hunt(name, hunt.id)
-            and not PuzzleJsonDb.check_duplicates_in_hunt(
-                name, hunt.id, exclude_puzzle_id=target.id)
-            for name in bot_made_meta_names(tag_group.name or ""))
-
     @staticmethod
     def _merge_sheet_errors(first, second):
         """One SheetRefreshError carrying both errors' failed ids (either may
@@ -3753,16 +3620,16 @@ class PuzzleService:
     async def _demote_group_target(self, guild, hunt, tag_group, target,
                                    edge: "str | None" = "none", *, deleting: bool = False):
         """Demote *target* from *tag_group*'s target to an ordinary puzzle: it
-        becomes a member with *edge* (default 'none', a Group's default edge, for
-        the kept-chat branch of _teardown_group_target), or, with ``edge=None``,
-        leaves the group altogether (make_group_target's 'remove'). Never
+        becomes a member with *edge* (default 'none', a Group's default edge), or,
+        with ``edge=None``, leaves the group altogether (make_group_target's
+        'remove', and any target about to be deleted). Never
         deletes or renames anything — this path rescues game state, so a real
         puzzle must survive it. DB first, then Sheets/Discord.
 
         Raises SheetRefreshError (from the untag's host re-render) only after
         every step has run; the tab demote raises whatever it raises.
         ``deleting=True``, for a caller about to delete *target*
-        (make_group_target's "delete"), skips the target's own channel glyph,
+        ("delete" in make_group_target and convert_to_type), skips the target's own channel glyph,
         pin and tab demote (all about to go); its is_target is still cleared
         and committed, and its minis are still moved to its hidden group (so
         delete_puzzle finds and deletes them)."""
@@ -3801,7 +3668,7 @@ class PuzzleService:
         await self._clear_target_status(guild, hunt, target, host_group_ids,
                                         refresh_own=not deleting)
         # The group pin before the tab demote, the only Sheets step: a Sheets
-        # failure there must not leave the kept chat's welcome stale.
+        # failure there must not leave the group chat's welcome stale.
         await self.notifier.refresh_group_info(guild, hunt, tag_group)
         if not deleting:
             await self._demote_tab_if_promoted(hunt, target)
@@ -8465,9 +8332,7 @@ class PuzzleService:
                    change; only a create that must split/allocate first is
                    checked after that (the new layout is needed to know
                    which category it lands in);
-          "suffix" use the next free ``-N`` name;
-          "adopt"  reuse the existing channel by name, leaving the puzzle
-                   unlinked for the caller to link (_promote_group_to_target).
+          "suffix" use the next free ``-N`` name.
         A clash that only appears after the "ask" check (a race) is suffixed.
         """
         if on_channel_clash == "ask":
@@ -8596,6 +8461,7 @@ class PuzzleService:
             PuzzleJsonDb.tag_puzzle_with_edge(new_puzzle.id, round_data.id, edge)
             new_puzzle.add_edge(round_data.id, edge)
 
+        made_channel = None
         try:
             channel_name = self.desired_channel_name(
                 guild, hunt, new_puzzle, group=round_data if is_meta else None)
@@ -8611,14 +8477,14 @@ class PuzzleService:
                 else (hunt, HuntCategoryDb))
             category = await category_layout.pick_unsolved_category(
                 guild, owner, owner_dao)
-            if on_channel_clash != "adopt" \
-                    and text_channel_named(category, channel_name) is not None:
+            if text_channel_named(category, channel_name) is not None:
                 channel_name = free_suffixed_name(category, channel_name)
             text_channel, created = await get_or_create_channel(
                 guild=guild, category=category, channel_name=channel_name,
                 channel_type="text",
             )
             if created:
+                made_channel = text_channel
                 if category is not None:
                     divider = solve_divider_position(category)
                     if divider is not False:
@@ -8637,8 +8503,10 @@ class PuzzleService:
                     )
         except Exception:
             # Channel create (or post-create work) failed after the sheet + DB row
-            # were committed — clean up both so we don't strand an orphan.
+            # were committed — clean up all three so we don't strand an orphan.
             await self._cleanup_orphan_puzzle(hunt, new_puzzle)
+            if made_channel is not None:
+                await self._safe_delete_channel(guild, made_channel.id)
             raise
 
         # Per-puzzle voice channel (best-effort; metas included). The flag reads

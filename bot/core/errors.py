@@ -33,8 +33,9 @@ class SheetRefreshError(RuntimeError):
         self.failed_group_ids = list(failed_group_ids)
         self.failed_puzzle_ids = list(failed_puzzle_ids)
         self.stale_target_tab_ids = list(stale_target_tab_ids)
-        # make_group_target's old_target="delete" outcome (an OldTargetDeletion),
-        # carried on the raised error so the edges can report it; None otherwise.
+        # The outcome (an OldTargetDeletion) of a delete the user chose for a
+        # group's old target (make_group_target, convert_to_type), carried on the
+        # raised error so the edges can report it; None otherwise.
         self.old_target_deletion: "OldTargetDeletion | None" = None
         # delete_puzzle's raise: whether the puzzle's Discord channel went (the
         # delete itself committed); None from every other raiser.
@@ -43,7 +44,7 @@ class SheetRefreshError(RuntimeError):
         self.deleted: "int | None" = None
         super().__init__(self._describe())
 
-    def _describe(self):
+    def _describe(self) -> str:
         parts = []
         if self.failed_group_ids:
             n = len(self.failed_group_ids)
@@ -69,6 +70,26 @@ class SheetRefreshError(RuntimeError):
         if not parts:
             return "A sheet update failed; the change is saved."
         return " ".join(parts)
+
+
+class OldTargetNotDeleted(SheetRefreshError):
+    """convert_to_type's type change is saved, but the target the user chose to
+    delete was not, or not fully. The text is the deletion's own sentence, then
+    whatever *sheet_error* (the same action's stale sheets, or None) says."""
+
+    def __init__(self, deletion: "OldTargetDeletion",
+                 sheet_error: "SheetRefreshError | None" = None):
+        self._deletion_note = deletion.note
+        super().__init__(
+            sheet_error.failed_group_ids if sheet_error else (),
+            sheet_error.failed_puzzle_ids if sheet_error else (),
+            sheet_error.stale_target_tab_ids if sheet_error else ())
+        self.old_target_deletion = deletion
+        self.channel_deleted = False
+
+    def _describe(self) -> str:
+        stale = self.failed_group_ids or self.failed_puzzle_ids or self.stale_target_tab_ids
+        return f"{self._deletion_note} {super()._describe()}" if stale else self._deletion_note
 
 
 class ChannelNameClash(Exception):

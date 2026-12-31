@@ -171,6 +171,7 @@ def _notifier():
     n.board_changed = AsyncMock()
     n.welcome = AsyncMock()
     n.refresh_info = AsyncMock()
+    n.refresh_group_info = AsyncMock()
     return n
 
 

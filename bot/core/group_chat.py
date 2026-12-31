@@ -137,13 +137,14 @@ def adopt(guild, hunt) -> list:
     return missing
 
 
-async def has_posts(channel, bot_user_id: int) -> bool:
+async def has_posts(channel, bot_user_id: int, *, ignore_message_id=None) -> bool:
     """Whether anyone but this bot has posted in *channel* (a relay webhook
     counts). History that cannot be read counts as posted: the cost of deleting
-    a used chat is far higher than that of keeping an empty one."""
+    a used chat is far higher than that of keeping an empty one.
+    *ignore_message_id*: a message not to count (the command that asks)."""
     try:
         async for message in channel.history(limit=None):
-            if message.author.id != bot_user_id:
+            if message.author.id != bot_user_id and message.id != ignore_message_id:
                 return True
     except Exception:   # not just HTTP: a dropped connection, RateLimited
         logger.warning("could not read the history of channel %s", channel.id, exc_info=True)

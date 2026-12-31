@@ -59,6 +59,7 @@ EXPECTED = {
     ("POST", "/hunts/<uid>/metas"): "organiser",
     ("PATCH", "/hunts/<uid>/canvas"): "organiser",
     ("POST", "/tag_groups/<int:tag_group_id>/change-type"): "organiser",
+    ("GET", "/tag_groups/<int:tag_group_id>/change-type/preview"): "organiser",
     ("POST", "/tag_groups/<int:tag_group_id>/make-target"): "organiser",
     ("POST", "/tag_groups/<int:tag_group_id>/rename"): "organiser",
     ("DELETE", "/tag_groups/<int:tag_group_id>"): "organiser",

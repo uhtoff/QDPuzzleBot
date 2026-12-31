@@ -2704,10 +2704,10 @@ async def convert_to_runaround_puzzle(puzzle_id):
 @actions_bp.route("/puzzles/<int:puzzle_id>/convert-to-group", methods=["POST"])
 @login_required
 async def convert_to_group(puzzle_id):
-    """Convert a metapuzzle to a group (none edges).
+    """Convert a metapuzzle to a group (none edges), keeping it there as an
+    ordinary puzzle; the group's change-type route is the one that can delete it.
 
-    Changes the group type and flips all feeder edges to none.
-    Mirrors the !convert_to_group bang command."""
+    Changes the group type and flips all feeder edges to none."""
     handler = _convert_to_type_handler(puzzle_id, "Group", error_if_not_meta=True)
     return await handler()
 
@@ -3002,8 +3002,15 @@ async def set_expected_feeding_answers(tag_group_id):
 @login_required
 async def change_group_type(tag_group_id):
     """Change a tag group's type (Metapuzzle/Capstone/Runaround/Group), keyed on
-    the group. Organiser-gated (matches delete/rename). Body {"type": "<label>"}.
-    Group-menu equivalent of the puzzle-keyed convert bang commands."""
+    the group. Organiser-gated (matches delete/rename). Group-menu equivalent of
+    the puzzle-keyed convert bang commands.
+
+    Body {"type": "<label>", "on_target"?: "keep"|"delete",
+    "expected_target_id"?: int}. "on_target" is what happens to the group's target
+    when it becomes a plain Group: kept as an ordinary puzzle (the default), or
+    deleted. "delete" must name the puzzle the dialog showed: when that is no
+    longer the target, 409 target_changed and nothing changes. The reply has
+    "deleted" (whether the puzzle went) only when a delete was tried."""
     from bot.core.puzzle_service import GROUP_TYPES, GROUP_TYPE_INPUT_ALIASES
     ctx, hunt_obj, cog, guild, err = await _route_ctx(
         _visible_hunt_for_tag_group(tag_group_id), tier="organiser")
@@ -3016,6 +3023,14 @@ async def change_group_type(tag_group_id):
     new_type = GROUP_TYPE_INPUT_ALIASES.get(raw_type, raw_type)
     if new_type not in GROUP_TYPES:
         return jsonify({"error": "invalid_type"}), 400
+    on_target = body.get("on_target", "keep")
+    if on_target not in ("keep", "delete"):
+        return jsonify({"error": "invalid_on_target"}), 400
+    deleting = new_type == "Group" and on_target == "delete"
+    expected_target_id = body.get("expected_target_id")
+    if deleting and (not isinstance(expected_target_id, int)
+                     or isinstance(expected_target_id, bool)):
+        return jsonify({"error": "invalid_expected_target_id"}), 400
 
     from bot.store import TagGroupJsonDb
     tag_group = TagGroupJsonDb.get_by_attr(id=tag_group_id)
@@ -3023,14 +3038,17 @@ async def change_group_type(tag_group_id):
         return jsonify({"error": "round_not_found"}), 404
 
     warning = None
+    deleted = deleting   # a clean return means it went
     summary = None  # stays None if convert_tag_group_type raises SheetRefreshError
 
     async def _convert(fresh):
         # Runs under the group's locks on the re-read group: a second click on
         # "Metapuzzle" must see what the first left, not promote from a stale copy.
         nonlocal summary
+        if deleting and fresh.target_puzzle_id != expected_target_id:
+            return "target_changed"
         _group, summary = await cog.service.convert_tag_group_type(
-            guild, hunt_obj, fresh, new_type)
+            guild, hunt_obj, fresh, new_type, on_target=on_target)
 
     try:
         # Target + every member, in ONE sorted acquisition (H5), matching the
@@ -3044,17 +3062,22 @@ async def change_group_type(tag_group_id):
             return jsonify({"error": "round_not_found"}), 404
         if outcome is GROUP_BUSY:
             return jsonify({"error": "group_busy"}), 409
+        # A group already plain has no target left to delete.
+        if outcome == "target_changed" or (outcome is GROUP_DONE and deleting):
+            return jsonify({"error": "target_changed"}), 409
         if outcome is GROUP_DONE:
             return jsonify({"ok": True, "summary": f"no change (already {new_type})"})
     # SheetRefreshError subclasses RuntimeError, so it must be caught first —
     # otherwise a stale-sheet warning would be misreported as a 400 error.
     except SheetRefreshError as exc:
         warning = str(exc)
+        deleted = exc.old_target_deletion is not None and exc.old_target_deletion.deleted
     except RuntimeError as exc:
         return jsonify({"error": _error_slug(exc)}), 400
     except (discord.RateLimited, discord.HTTPException) as exc:
         return _discord_error_response(exc)
     except HttpError:
+        deleted = False   # raised before the delete, which is the last step
         # refresh_target re-raises the RAW Sheets error, so this route needs the
         # same catch its puzzle-keyed twin has: by the time a render fails the
         # retype is already committed, and a 500 here would both misreport a
@@ -3064,11 +3087,41 @@ async def change_group_type(tag_group_id):
         warning = "A sheet update failed; the change is saved. Use Rebuild to retry."
 
     await _audit("change_group_type", hunt_uid=ctx["hunt"]["uid"],
-                 detail=f"tag_group_id={tag_group_id} type={new_type}")
+                 detail=f"tag_group_id={tag_group_id} type={new_type}"
+                        + (f" on_target=delete puzzle_id={expected_target_id}"
+                           if deleting else ""))
     resp: dict[str, Any] = {"ok": True, "summary": summary}
     if warning:
         resp["sheet_warning"] = warning
+    if deleting:
+        resp["deleted"] = deleted
     return jsonify(resp)
+
+
+@actions_bp.route("/tag_groups/<int:tag_group_id>/change-type/preview", methods=["GET"])
+@login_required
+async def change_group_type_preview(tag_group_id):
+    """Read-only facts for the dialog that makes this a plain Group: its target,
+    whether that may be deleted, and whether people have posted in its chat
+    (looked up only when it may be deleted)."""
+    _ctx, _hunt, cog, guild, err = await _route_ctx(
+        _visible_hunt_for_tag_group(tag_group_id), tier="organiser")
+    if err:
+        return err
+    assert cog is not None
+
+    from bot.store import PuzzleJsonDb, TagGroupJsonDb
+    tag_group = TagGroupJsonDb.get_by_attr(id=tag_group_id)
+    if tag_group is None:
+        return jsonify({"error": "round_not_found"}), 404
+    target = (PuzzleJsonDb.get_by_attr(id=tag_group.target_puzzle_id)
+              if tag_group.target_puzzle_id else None)
+    can_delete = target is not None and cog.service.can_delete_target(guild, tag_group)
+    return jsonify({
+        "target": {"id": target.id, "name": target.name} if target is not None else None,
+        "can_delete": can_delete,
+        "target_chat_used": can_delete and await cog.service.target_chat_used(guild, target),
+    })
 
 
 @actions_bp.route("/tag_groups/<int:tag_group_id>/make-target", methods=["POST"])

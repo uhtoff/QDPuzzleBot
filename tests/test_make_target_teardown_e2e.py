@@ -1,20 +1,19 @@
-"""make_group_target then !convert_to_group, end to end through the REAL
-category_layout and group_chat (neither group_chat.channel nor
-primary_category is mocked).
+"""Change type to a plain Group, end to end through the REAL category_layout and
+group_chat, on its own and after make_group_target.
 
-The feature rescues game state, so the Group teardown may delete the target
-ONLY on positive evidence that it is the bot-made meta of a `!r` round: a
-guild in hand, no kept general chat, and the target named like the group. A
-`!r` round has no separate chat (its meta's channel is the round's chat), so
-the old "a channel named like the group exists" test could not tell a member
-adopted by make_group_target from the bot-made meta, and deleted the former.
+The meta is the user's to keep or delete (user, 2026-12-31): "keep" is the
+default and the bot never guesses from a name. The group's general chat stays
+either way. A group with no category can only keep: its puzzle's channel is its
+only home.
 """
 from contextlib import nullcontext
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from googleapiclient.errors import HttpError
 
 from bot.core.discord_channels import SOLVE_DIVIDER, clean_channel_name
+from bot.core.errors import SheetRefreshError
 from tests.conftest import make_hunt, make_puzzle, make_round
 from tests.test_make_group_target import _service
 
@@ -29,12 +28,15 @@ def _chan(id, name):
     return ch
 
 
+CHAT_ID = 321
+
+
 def _r_round(meta_name):
-    """A `!r Alpha` round: category 900, its meta (id 7, channel 555) and one
-    member (id 5, channel 444). No general chat channel: a `!r` round has
-    none."""
+    """A `!r Alpha` round: category 900, its general chat (channel 321), its
+    meta (id 7, channel 555) and one member (id 5, channel 444)."""
     group = make_round(id=GROUP_ID, name="Alpha", target_puzzle_id=7,
                        category_id=CATEGORY_ID)
+    group.chat_channel_id = CHAT_ID
     group.type = "Metapuzzle"
     meta = make_puzzle(id=7, name=meta_name, is_target=True, channel_id=555,
                        tags=[GROUP_ID])
@@ -49,6 +51,7 @@ def _guild(*channels):
     category.text_channels = list(channels)
     guild = MagicMock()
     guild.categories = [category]
+    guild.get_channel_or_thread.side_effect = lambda cid: guild.get_channel(cid)
     guild.get_channel.side_effect = lambda cid: next(
         (c for c in channels if c.id == cid), None)
     return guild
@@ -97,6 +100,9 @@ async def _drive(group, puzzles, guild, steps, *, real_tidy=False):
          patch("bot.store.PuzzleJsonDb", mpdb), \
          patch("bot.core.puzzle_service.TagGroupJsonDb") as mrdb, \
          patch("bot.core.puzzle_service.HuntJsonDb") as mhdb, \
+         patch("bot.core.puzzle_service.EvidenceJsonDb"), \
+         patch("bot.core.puzzle_service.voice.delete_puzzle_voice_now", AsyncMock()), \
+         patch("bot.core.category_layout.maybe_consolidate_category"), \
          tidy:
         mrdb.commit.side_effect = lambda r: None
         mrdb.get_by_attr.side_effect = tag_group_by_attr
@@ -153,57 +159,135 @@ async def test_swap_on_a_round_named_like_its_meta_then_convert_demotes():
     assert meta.edges_for(GROUP_ID) == {"feeds"}   # kept, re-edged by the swap
 
 
+# --- the choice: keep (the default) or delete --------------------------------
+
+def _alpha_guild():
+    """Alpha's category: its chat, its meta's channel and the member's."""
+    chat = _chan(CHAT_ID, "alpha-general")
+    for method in ("edit", "delete"):
+        setattr(chat, method, AsyncMock())
+    return _guild(chat, _chan(555, "⭐🧩-alpha"), _chan(444, "late-meta")), chat
+
+
+def _assert_chat_untouched(svc, group, chat):
+    assert group.chat_channel_id == CHAT_ID
+    chat.edit.assert_not_awaited()
+    chat.delete.assert_not_awaited()
+    svc.safe_rename.assert_not_awaited()
+    assert CHAT_ID not in [c.args[1] for c in svc._safe_delete_channel.await_args_list]
+
+
 @pytest.mark.asyncio
-async def test_no_guild_demotes():
-    """Without a guild the teardown cannot see whether a chat exists, so it
-    has no positive evidence and demotes — even the bot-made meta."""
-    group, meta, member = _r_round("Alpha")
-    puzzles = {7: meta, 5: member}
+@pytest.mark.parametrize("choice", [{}, {"on_target": "keep"}])
+@pytest.mark.parametrize("meta_name", ["Alpha", "ALPHA", "Alpha - meta", "Final Answer"])
+async def test_the_meta_is_kept_unless_asked_whatever_its_name(meta_name, choice):
+    """"Alpha" and "Alpha - meta" are the names the create command gives: those
+    metas used to be deleted unasked."""
+    group, meta, member = _r_round(meta_name)
+    guild, chat = _alpha_guild()
 
     async def to_group(svc, guild, hunt):
-        await svc.convert_to_type(None, hunt, meta, "Group")
+        await svc.convert_to_type(guild, hunt, meta, "Group", **choice)
 
-    _svc, gsheet, deleted = await _drive(group, puzzles, None, [to_group])
+    svc, gsheet, deleted = await _drive(group, {7: meta, 5: member}, guild, [to_group])
     assert deleted == []
     gsheet.delete_puzzle_spreadsheet.assert_not_awaited()
+    svc._safe_delete_channel.assert_not_awaited()
+    assert (group.type, group.target_puzzle_id) == ("Group", 0)
+    assert meta.is_target is False and meta.channel_id == 555
     assert meta.edges_for(GROUP_ID) == {"none"}
+    _assert_chat_untouched(svc, group, chat)
 
 
 @pytest.mark.asyncio
-async def test_bot_made_meta_with_no_chat_is_deleted_and_its_channel_repurposed():
-    """Today's behaviour kept: the bot-made `!r Alpha` meta, named like the
-    round, with no kept chat, is deleted and its channel becomes the chat."""
+async def test_a_meta_named_like_its_group_is_kept_where_no_chat_is_stored():
+    """Exactly what used to be deleted: the group's name, its own category and no
+    chat to be found (deleted by hand, or not adopted yet). No chat is made here,
+    and the meta's channel does not become one."""
     group, meta, member = _r_round("Alpha")
-    puzzles = {7: meta, 5: member}
-    meta_ch = _chan(555, "⭐🧩-alpha")
-    guild = _guild(meta_ch, _chan(444, "late-meta"))
-
-    async def to_group(svc, guild, hunt):
-        await svc.convert_to_type(guild, hunt, meta, "Group")
-
-    svc, gsheet, deleted = await _drive(group, puzzles, guild, [to_group])
-    assert deleted == [7]
-    gsheet.delete_puzzle_spreadsheet.assert_awaited_once_with(meta)
-    assert group.target_puzzle_id == 0
-    svc.safe_rename.assert_awaited_once_with(meta_ch, clean_channel_name("Alpha"))
-    assert group.chat_channel_id == 555   # found by its id from here on
-
-
-@pytest.mark.asyncio
-async def test_bot_made_name_match_is_case_insensitive():
-    """The name test is the duplicate-name check's (case-insensitive)."""
-    group, meta, member = _r_round("ALPHA")
-    puzzles = {7: meta, 5: member}
+    group.chat_channel_id = 0
     guild = _guild(_chan(555, "⭐🧩-alpha"), _chan(444, "late-meta"))
 
     async def to_group(svc, guild, hunt):
         await svc.convert_to_type(guild, hunt, meta, "Group")
 
-    _svc, _gsheet, deleted = await _drive(group, puzzles, guild, [to_group])
+    svc, gsheet, deleted = await _drive(group, {7: meta, 5: member}, guild, [to_group])
+    assert deleted == []
+    gsheet.delete_puzzle_spreadsheet.assert_not_awaited()
+    svc._safe_delete_channel.assert_not_awaited()
+    svc.safe_rename.assert_not_awaited()
+    assert meta.edges_for(GROUP_ID) == {"none"} and meta.channel_id == 555
+    assert group.chat_channel_id == 0
+    guild.create_text_channel.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("meta_name", ["Alpha", "Final Answer"])
+async def test_delete_takes_the_record_sheet_and_channel_and_leaves_the_chat(meta_name):
+    group, meta, member = _r_round(meta_name)
+    guild, chat = _alpha_guild()
+    said = []
+
+    async def to_group(svc, guild, hunt):
+        said.append((await svc.convert_to_type(
+            guild, hunt, meta, "Group", on_target="delete"))[1])
+
+    svc, gsheet, deleted = await _drive(group, {7: meta, 5: member}, guild, [to_group])
     assert deleted == [7]
+    gsheet.delete_puzzle_spreadsheet.assert_awaited_once_with(meta)
+    svc._safe_delete_channel.assert_awaited_once_with(guild, 555)
+    assert (group.type, group.target_puzzle_id) == ("Group", 0)
+    assert said[0].endswith(f"{meta_name} was deleted.")
+    _assert_chat_untouched(svc, group, chat)
+    svc.notifier.refresh_group_info.assert_awaited()    # the welcome no longer names it
 
 
-# --- G5: an in-place promote is never deleted; the delete sweeps minis ------
+@pytest.mark.asyncio
+async def test_delete_sweeps_the_targets_minis():
+    group, meta, member = _r_round("Alpha")
+    mini = make_puzzle(id=71, name="Alpha mini 1", channel_id=5551, tags=[])
+    mini.mini_of = 7
+    guild, _chat = _alpha_guild()
+
+    async def to_group(svc, guild, hunt):
+        svc._rehome_minis = MagicMock()
+        svc._drop_empty_minimeta_group = MagicMock()
+        svc._shift_hand_set_expected = MagicMock()
+        with patch("bot.core.puzzle_service.PuzzleJsonDb.get_minis",
+                   side_effect=lambda pid: [mini] if pid == 7 else []):
+            await svc.convert_to_type(guild, hunt, meta, "Group", on_target="delete")
+
+    svc, gsheet, deleted = await _drive(
+        group, {7: meta, 5: member, 71: mini}, guild, [to_group])
+    assert deleted == [71, 7]
+    gsheet.delete_puzzle_spreadsheet.assert_any_await(mini)
+    gsheet.delete_puzzle_spreadsheet.assert_any_await(meta)
+    assert [c.args[1] for c in svc._safe_delete_channel.await_args_list] == [5551, 555]
+
+
+@pytest.mark.asyncio
+async def test_deleting_a_meta_that_feeds_a_metameta_refreshes_the_metameta():
+    group, meta, member = _r_round("Alpha")
+    meta.add_edge(20, "feeds")
+    meta.tags.append(20)
+    outer = make_round(id=20, name="Outer", target_puzzle_id=99)
+    guild, _chat = _alpha_guild()
+
+    async def to_group(svc, guild, hunt):
+        from bot.core import puzzle_service
+        real = puzzle_service.TagGroupJsonDb.get_by_attr.side_effect
+        puzzle_service.TagGroupJsonDb.get_by_attr.side_effect = (
+            lambda **kw: outer if kw.get("id") == 20 else real(**kw))
+        await svc.convert_to_type(guild, hunt, meta, "Group", on_target="delete")
+
+    svc, _gsheet, deleted = await _drive(group, {7: meta, 5: member}, guild, [to_group])
+    assert deleted == [7]
+    refreshed = [g.id for c in svc.refresh_targets.await_args_list
+                 for g in c.args[1] if g is not None]
+    assert refreshed[-1] == 20          # the delete's own refresh, after the tags went
+    assert set(refreshed) <= {20, GROUP_ID}
+    assert set(svc._refresh_host_target_glyphs.await_args.args[2]) == {20}
+
 
 def _promoted_in_place(name="Foo"):
     """A hand-made puzzle "Foo" (id 7, channel 555) promoted in place by
@@ -220,112 +304,124 @@ def _promoted_in_place(name="Foo"):
 
 
 @pytest.mark.asyncio
-async def test_in_place_promote_then_convert_to_group_demotes_and_keeps_the_sheet():
-    """G5: category_id == the target's channel is positive evidence of an
-    in-place promote, so the name match must not delete solver work."""
+async def test_a_group_with_no_category_keeps_its_puzzle_and_gains_no_chat():
     group, meta, member = _promoted_in_place()
-    puzzles = {7: meta, 5: member}
     guild = _guild(_chan(555, "⭐🧩-foo"), _chan(444, "feeder"))
 
     async def to_group(svc, guild, hunt):
-        assert svc.group_convert_deletes_target(guild, hunt, meta) is False
+        assert svc.can_delete_target(guild, group) is False
         await svc.convert_to_type(guild, hunt, meta, "Group")
 
-    svc, gsheet, deleted = await _drive(group, puzzles, guild, [to_group])
+    svc, gsheet, deleted = await _drive(group, {7: meta, 5: member}, guild, [to_group])
     assert deleted == []
     gsheet.delete_puzzle_spreadsheet.assert_not_awaited()
     assert group.target_puzzle_id == 0
     assert meta.is_target is False
     assert meta.edges_for(GROUP_ID) == {"none"}
+    assert not group.chat_channel_id
+    guild.create_text_channel.assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_group_convert_deletes_target_predicts_the_bot_made_delete():
-    """The predicate the confirm prompt asks answers True for the `!r` meta
-    the teardown deletes, and False for a puzzle that is not a target."""
-    group, meta, member = _r_round("Alpha")
-    puzzles = {7: meta, 5: member}
-    guild = _guild(_chan(555, "⭐🧩-alpha"), _chan(444, "late-meta"))
-    seen = {}
-
-    async def ask(svc, guild, hunt):
-        seen["meta"] = svc.group_convert_deletes_target(guild, hunt, meta)
-        seen["member"] = svc.group_convert_deletes_target(guild, hunt, member)
-
-    await _drive(group, puzzles, guild, [ask])
-    assert seen == {"meta": True, "member": False}
-
-
-@pytest.mark.asyncio
-async def test_bot_made_delete_sweeps_the_targets_minis():
-    """The delete branch removes the target's minis through delete_puzzle,
-    as delete_puzzle and delete_round do, instead of leaving them orphaned
-    (nothing deletes a mini's row when its parent's goes)."""
-    group, meta, member = _r_round("Alpha")
-    mini = make_puzzle(id=71, name="Alpha mini 1", channel_id=5551, tags=[])
-    mini.mini_of = 7
-    puzzles = {7: meta, 5: member, 71: mini}
-    guild = _guild(_chan(555, "⭐🧩-alpha"), _chan(444, "late-meta"))
+@pytest.mark.parametrize("no_guild", [False, True])
+async def test_delete_is_refused_before_any_change_without_a_category(no_guild):
+    """Also with no guild in hand: nothing shows the group has a category, and
+    the puzzle's channel could not be deleted."""
+    group, meta, member = _r_round("Foo") if no_guild else _promoted_in_place()
+    guild = None if no_guild else _guild(_chan(555, "⭐🧩-foo"), _chan(444, "feeder"))
+    writes = {}
 
     async def to_group(svc, guild, hunt):
-        svc.bot.get_cog.return_value.delete_puzzle_spreadsheet.reset_mock()
-        with patch("bot.core.puzzle_service.PuzzleJsonDb.get_minis",
-                   side_effect=lambda pid: [mini] if pid == 7 else []), \
-             patch("bot.core.puzzle_service.voice.delete_puzzle_voice_now", AsyncMock()):
-            await svc.convert_to_type(guild, hunt, meta, "Group")
+        from bot.core import puzzle_service
+        with pytest.raises(RuntimeError, match="^no_category_keep_only$"):
+            await svc.convert_to_type(guild, hunt, meta, "Group", on_target="delete")
+        writes["puzzle"] = puzzle_service.PuzzleJsonDb.commit.call_count
+        writes["group"] = puzzle_service.TagGroupJsonDb.commit.call_count
+        svc.bulk_re_edge.assert_not_awaited()
+        svc.set_source_mode.assert_not_awaited()
 
-    _svc, gsheet, deleted = await _drive(group, puzzles, guild, [to_group])
-    assert deleted == [71, 7]
-    gsheet.delete_puzzle_spreadsheet.assert_any_await(mini)
-    gsheet.delete_puzzle_spreadsheet.assert_any_await(meta)
-
-
-# --- !r names its meta "X - meta": that is bot-made too ---------------------
-
-async def _deletes_target(group, meta, *others):
-    """What group_convert_deletes_target (the confirm prompt's predicate)
-    answers for *meta*, through the real category_layout, with *meta* and
-    *others* as the hunt's puzzles."""
-    puzzles = {p.id: p for p in (meta, *others)}
-    guild = _guild(*(_chan(p.channel_id, clean_channel_name(p.name)) for p in puzzles.values()))
-    seen = {}
-
-    async def ask(svc, guild, hunt):
-        seen["meta"] = svc.group_convert_deletes_target(guild, hunt, meta)
-
-    await _drive(group, puzzles, guild, [ask])
-    return seen["meta"]
+    svc, gsheet, deleted = await _drive(group, {7: meta, 5: member}, guild, [to_group])
+    assert deleted == [] and writes == {"puzzle": 0, "group": 0}
+    gsheet.delete_puzzle_spreadsheet.assert_not_awaited()
+    svc._safe_delete_channel.assert_not_awaited()
+    assert (group.type, group.target_puzzle_id) == ("Metapuzzle", 7)
+    assert meta.is_target and meta.edges_for(GROUP_ID) == {"target"}
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("meta_name, bot_made", [
-    ("Alpha - meta", True),    # what `!r Alpha` names it (meta_puzzle_name_for "Round")
-    ("alpha - META", True),    # same case-insensitive comparison as today
-    ("Alpha", True),           # what `!mp Alpha` names it
-    ("Final Answer", False),   # a hand-renamed meta
-    ("Alpha - meta 2", False), # near miss: not a name the create command gives
-    ("Alpha meta", False),
+async def test_an_unknown_choice_is_refused_before_any_change():
+    group, meta, member = _r_round("Alpha")
+    guild, _chat = _alpha_guild()
+
+    async def to_group(svc, guild, hunt):
+        with pytest.raises(ValueError):
+            await svc.convert_to_type(guild, hunt, meta, "Group", on_target="remove")
+
+    _svc, _gsheet, deleted = await _drive(group, {7: meta, 5: member}, guild, [to_group])
+    assert deleted == [] and (group.type, group.target_puzzle_id) == ("Metapuzzle", 7)
+
+
+@pytest.mark.asyncio
+async def test_the_choice_reaches_the_target_through_the_group_keyed_call():
+    group, meta, member = _r_round("Alpha")
+    guild, _chat = _alpha_guild()
+
+    async def to_group(svc, guild, hunt):
+        await svc.convert_tag_group_type(guild, hunt, group, "Group", on_target="delete")
+
+    _svc, _gsheet, deleted = await _drive(group, {7: meta, 5: member}, guild, [to_group])
+    assert deleted == [7]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("broken, deleted_rows, says", [
+    ("channel", [7], "its Discord channel could not be"),
+    ("sheet", [], "could not be deleted (its sheet delete failed)"),
 ])
-async def test_bot_made_accepts_either_name_the_create_command_gives(meta_name, bot_made):
-    group, meta, member = _r_round(meta_name)
-    assert await _deletes_target(group, meta, member) is bot_made
+async def test_a_delete_that_only_half_works_is_saved_and_says_so(broken, deleted_rows, says):
+    """The type change stands (the board is pushed: SheetRefreshError means
+    "saved"), and the error's text is the sentence to show."""
+    group, meta, member = _r_round("Alpha")
+    guild, chat = _alpha_guild()
+    raised = []
+
+    async def to_group(svc, guild, hunt):
+        if broken == "channel":
+            svc._safe_delete_channel.return_value = False
+        else:
+            svc.bot.get_cog.return_value.delete_puzzle_spreadsheet.side_effect = HttpError(
+                MagicMock(status=500), b"boom")
+        with pytest.raises(SheetRefreshError) as exc:
+            await svc.convert_to_type(guild, hunt, meta, "Group", on_target="delete")
+        raised.append(exc.value)
+
+    svc, _gsheet, deleted = await _drive(group, {7: meta, 5: member}, guild, [to_group])
+    assert deleted == deleted_rows
+    assert says in str(raised[0])
+    assert raised[0].old_target_deletion.deleted is bool(deleted_rows)
+    assert raised[0].channel_deleted is False
+    assert (group.type, group.target_puzzle_id) == ("Group", 0)
+    svc.notifier.board_changed.assert_awaited()
+    _assert_chat_untouched(svc, group, chat)
 
 
 @pytest.mark.asyncio
-async def test_an_r_meta_name_shared_with_another_puzzle_is_not_bot_made():
-    """The uniqueness check applies to the "X - meta" name too: if another
-    puzzle has that name, the target is not positively the bot's meta."""
-    group, meta, member = _r_round("Alpha - meta")
-    twin = make_puzzle(id=9, name="Alpha - Meta", channel_id=666, tags=[])
-    assert await _deletes_target(group, meta, member, twin) is False
+async def test_a_stale_metameta_sheet_does_not_hide_that_the_delete_worked():
+    group, meta, member = _r_round("Alpha")
+    guild, _chat = _alpha_guild()
+    raised = []
 
+    async def to_group(svc, guild, hunt):
+        svc.refresh_targets.return_value = [20]
+        with pytest.raises(SheetRefreshError) as exc:
+            await svc.convert_to_type(guild, hunt, meta, "Group", on_target="delete")
+        raised.append(exc.value)
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("meta_name", ["Foo", "Foo - meta"])
-async def test_an_in_place_promote_is_never_bot_made_whatever_its_name(meta_name):
-    group, meta, member = _promoted_in_place("Foo")
-    meta.name = meta_name
-    assert await _deletes_target(group, meta, member) is False
+    _svc, _gsheet, deleted = await _drive(group, {7: meta, 5: member}, guild, [to_group])
+    assert deleted == [7]
+    assert raised[0].failed_group_ids == [20]
+    assert raised[0].old_target_deletion.deleted is True
+    assert raised[0].channel_deleted is True
 
 
 # --- the tidy after make_group_target keeps the chat first (user, 2026-12-31) ---
@@ -335,8 +431,7 @@ async def test_make_group_target_leaves_the_chat_above_the_new_target():
     """A group with a general chat: after the swap the category reads chat, new
     target, the rest, divider. The real tidy_category does the ordering."""
     group, meta, member = _r_round("Old Meta")
-    group.chat_channel_id = 321
-    channels = [_chan(321, "alpha-general"), _chan(555, "old-meta"),
+    channels = [_chan(CHAT_ID, "alpha-general"), _chan(555, "old-meta"),
                 _chan(444, "late-meta"), _chan(99, SOLVE_DIVIDER)]
     for position, channel in enumerate(channels):
         channel.position, channel.category_id = position, CATEGORY_ID
@@ -350,4 +445,4 @@ async def test_make_group_target_leaves_the_chat_above_the_new_target():
 
     guild._state.http.bulk_channel_update.assert_awaited_once()
     args, _ = guild._state.http.bulk_channel_update.await_args
-    assert [entry["id"] for entry in args[1]] == [321, 444, 555, 99]
+    assert [entry["id"] for entry in args[1]] == [CHAT_ID, 444, 555, 99]

@@ -215,13 +215,6 @@ async def test_create_ask_without_clash_creates_normally():
     assert goc.await_args.kwargs["channel_name"] == "general"
 
 
-async def test_create_adopt_keeps_the_name_for_group_promotion():
-    cat = _cat(900, ("general", 111))
-    svc, gsheet, guild, goc = _create_env(cat)
-    await _create(svc, guild, goc, cat, "adopt")
-    assert goc.await_args.kwargs["channel_name"] == "general"
-
-
 def _rename_env(*names_ids, own_id=50):
     cat = _cat(900, *names_ids)
     own = next(ch for ch in cat.text_channels if ch.id == own_id)

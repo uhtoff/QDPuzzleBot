@@ -194,7 +194,7 @@ async def test_group_keyed_convert_route_holds_target_and_members():
     tag_group = make_round(id=5009, name="Old", target_puzzle_id=5050)
     seen = {}
 
-    async def fake_convert(_guild, _hunt, tg, _new_type):
+    async def fake_convert(_guild, _hunt, tg, _new_type, **_kw):
         seen["held"] = _held(5048, 5050)
         return (tg, "ok")
 
