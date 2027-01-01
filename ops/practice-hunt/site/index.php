@@ -163,7 +163,7 @@ function page(string $title, string $crumb, string $body, int $status = 200): vo
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Karla:wght@400;700&amp;family=Ultra&amp;display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/style.css?v=' . filemtime(__DIR__ . '/style.css') . '">
 </head>
 <body>
 <header class="top">

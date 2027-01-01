@@ -20,11 +20,13 @@ BASE = sys.argv[1].rstrip("/")
 HUNT = json.loads((pathlib.Path(__file__).parent / "hunt.json").read_text(encoding="utf-8"))
 PUZZLES, ROUNDS = HUNT["puzzles"], HUNT["rounds"]
 problems: list[str] = []
+# Named, because Cloudflare turns away Python's own default name (its error 1010).
+AGENT = {"User-Agent": "carnival-check/1.0"}
 
 
 def get(path: str) -> tuple[int, str, str]:
     try:
-        with urllib.request.urlopen(BASE + path) as r:
+        with urllib.request.urlopen(urllib.request.Request(BASE + path, headers=AGENT)) as r:
             return r.status, r.read().decode(), r.url
     except urllib.error.HTTPError as err:
         return err.code, err.read().decode(), err.url
@@ -34,7 +36,7 @@ def post(path: str, **fields: str) -> str:
     """Send a form and return the address the site sends the browser on to."""
     data = urllib.parse.urlencode(fields).encode()
     try:
-        with urllib.request.urlopen(urllib.request.Request(BASE + path, data=data)) as r:
+        with urllib.request.urlopen(urllib.request.Request(BASE + path, data=data, headers=AGENT)) as r:
             return r.url
     except urllib.error.HTTPError as err:   # sent on to a page that is locked or missing
         return err.url

@@ -53,10 +53,10 @@ To check it end to end, against a copy nobody is using (it starts the hunt again
 Last run 2027-01-01 on redhat (PHP 8.4): "played 70 puzzles ... no problems". Removing the
 locked-puzzle guard on purpose made it report 250 problems, so the check does bite.
 
-## Hosting (planned: carnival.puzzbot.com, on the Plesk box)
+## Hosting: carnival.puzzbot.com, on the Plesk box
 
-**Not set up yet, and the steps below have not been run.** The site has only been run with
-PHP's own test server on redhat.
+Set up 2027-01-01. It is a subdomain of the puzzbot.com subscription in Plesk, and its
+document root is `ops/practice-hunt/site` inside the test site's checkout.
 
 It must be a different address from the dashboard's, or Puzzle Chat never asks "Show chat
 on every *site* page?". The extension's permission for the dashboard covers that exact
@@ -65,13 +65,38 @@ address only, so a subdomain of the dashboard's domain counts as a different sit
 The site updates with the bot: it is served straight from the test site's checkout, so a
 push to `staging` is the deploy and there is no second method.
 
-1. In Plesk, under the puzzbot.com subscription, add the subdomain `carnival.puzzbot.com`.
-2. Set its document root to `ops/practice-hunt/site` inside the test site's checkout.
-3. Leave PHP on for it, and issue it a certificate (Let's Encrypt).
-4. Open `https://carnival.puzzbot.com/`. Enter an answer: the site makes
-   `ops/practice-hunt/data/` the first time.
+What it took, in case it has to be done again:
 
-If it goes wrong:
+1. **The name is at Cloudflare, not in Plesk.** puzzbot.com's DNS is Cloudflare's, so the
+   record for `carnival` is added there, proxied like the main site. Plesk's own DNS
+   settings do nothing for it.
+2. In Plesk, under the puzzbot.com subscription, add the subdomain and point its document
+   root at `ops/practice-hunt/site`.
+3. **Switch PHP on for the subdomain.** It was off at first, and the site handed out
+   `index.php` as a file to download. It runs on PHP 8.4 there.
+4. Nothing else: the `.htaccess` is read, and the site made `ops/practice-hunt/data/`
+   itself on the first answer.
+
+Plesk could not issue its own Let's Encrypt certificate for the subdomain. The site works
+without it, because visitors get Cloudflare's certificate. Not looked into further.
+
+**A new name takes up to half an hour to work for anyone who tried it too early.** A
+"no such name" answer is remembered for 30 minutes (the zone's setting), by the computer
+and by the home router. On Windows, `ipconfig /flushdns` clears the computer's copy.
+
+**Cloudflare keeps `style.css` and `logo.png` for four hours.** The page links the
+stylesheet with the file's time on the end, so a changed stylesheet shows at once. A
+changed logo does not: give it a new file name, or clear it in Cloudflare.
+
+To check the real site (this starts the hunt again, so not while people are playing):
+
+    python3 ops/practice-hunt/check.py https://carnival.puzzbot.com
+
+Last run 2027-01-01, after it was set up: "played 70 puzzles ... no problems". The check
+gives its own name as its user agent, because Cloudflare turns away Python's default one
+(error 1010), and every request then fails in a way that looks like a broken site.
+
+If it goes wrong on another host:
 
 - **Every page but the front one is a 404:** the `.htaccess` is not being read (nginx is
   serving PHP directly). Add this under the subdomain's additional nginx directives:
