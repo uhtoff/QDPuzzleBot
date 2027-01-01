@@ -288,7 +288,7 @@ function fakeFetch() {
       return answer;
     }
     if (u.pathname === "/api/extension/ws-ticket" && wsTicket) return json(200, { ticket: "t" });
-    if (u.pathname === "/api/hunts/h1/unread" && huntChannels) return json(200, { channels: huntChannels });
+    if (u.pathname === "/api/hunts/h1/unread" && huntChannels) return json(200, { channels: huntChannels, hunt_sheet_url: sheet(HUNT_SS, 5) });
     if (u.pathname === "/api/hunts/h0/unread" && huntChannelsH0) return json(200, { channels: huntChannelsH0 });
     // Hunt h1's general chat (a hunt board, or a page set to "General").
     if (u.pathname === "/api/hunts/h1/chat") return json(200, { puzzle: { id: null, name: "Hunt (general)", solved: false, channel_id: "9", hunt_uid: "h1", hunt_archived: false, hunt_chat: true }, bridge_enabled: true });
@@ -2937,5 +2937,40 @@ describe("background: linking a page (1.9)", () => {
       await settle();
       expect(fake.tabs.has(tab)).toBe(kept);
     });
+  });
+});
+
+describe("background: the Reference sheet and group chats in the panel (1.9)", () => {
+  const post = async (sent, msg) => {
+    const port = { name: "panel", onMessage: event(), onDisconnect: event(), postMessage: (m) => sent.push(m) };
+    fake.chrome.runtime.onConnect.fire(port);
+    for (const m of [{ type: "get" }, msg]) {
+      port.onMessage.fire({ windowId: 1, ...m });
+      await settle();
+    }
+  };
+  it("the header's Reference icon switches to the tab already on it", async () => {
+    const ref = fake.existing(rewritten(HUNT_SS, 5));
+    fake.existing(rewritten(FILES_SS, 0), { active: true });
+    await start();
+    await post([], { type: "openLink", kind: "hunt_sheet", url: sheet(HUNT_SS, 5), sheetUrl: null });
+    expect(fake.tabs.get(ref).active).toBe(true);
+    expect(fake.log.filter(([op]) => op === "create")).toEqual([]);
+  });
+  it("and opens it beside the tab when none is", async () => {
+    fake.existing(rewritten(FILES_SS, 0), { active: true });
+    await start();
+    await post([], { type: "openLink", kind: "hunt_sheet", url: sheet(HUNT_SS, 5), sheetUrl: null });
+    expect([...fake.tabs.values()].filter((t) => t.url === sheet(HUNT_SS, 5) && t.active)).toHaveLength(1);
+  });
+  it("looking at a group's chat from the list shows it, with its name for mentions and the Reference sheet", async () => {
+    huntChannels = [{ channel_id: "70", kind: "group", group_id: 10, puzzle_id: null, name: "Garden (general)", rounds: [], solved: false, unread: 1, last: null }];
+    fake.existing(`${ORIGIN}/hunts/h1`, { active: true });
+    await start();
+    const sent = [];
+    await post(sent, { type: "peek", huntUid: "h1", channelId: "70" });
+    const snap = lastPuzzle(sent);
+    expect(snap.puzzle).toMatchObject({ channel_id: "70", group_chat: true, hunt_sheet_url: sheet(HUNT_SS, 5) });
+    expect(snap.channelNames["70"]).toBe("Garden (general)");
   });
 });

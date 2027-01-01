@@ -313,8 +313,16 @@ describe("peekPuzzle", () => {
       hunt_archived: false,
       sheet_mode: null,
       hunt_chat: false,
+      group_chat: false,
+      hunt_sheet_url: null,
       bridge_enabled: true,
     });
+  });
+  it("a group's chat is no puzzle's, and every chat has the hunt's Reference sheet", () => {
+    const ref = "https://docs.google.com/spreadsheets/d/H/edit#gid=9";
+    const p = peekPuzzle(ch({ kind: "group", puzzle_id: null, group_id: 10, channel_id: "70", name: "Garden (general)", sheet_url: null }), "H1", ref);
+    expect(p).toMatchObject({ id: null, group_chat: true, hunt_chat: false, channel_id: "70", hunt_sheet_url: ref });
+    expect(peekPuzzle(ch(), "H1", ref)).toMatchObject({ id: 1, group_chat: false, hunt_sheet_url: ref });
   });
   it("the general chat is a hunt chat with no puzzle id", () => {
     const p = peekPuzzle(ch({ kind: "general", puzzle_id: null, channel_id: "800", sheet_url: null }), "H1");

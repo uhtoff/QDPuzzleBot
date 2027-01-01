@@ -64,6 +64,7 @@ let markersSaveTimer = null;
 const huntCache = new Map(); // huntUid -> channels[]
 const portHunt = new Map(); // port -> the (unarchived) hunt its panel last showed
 const huntTitles = new Map(); // huntUid -> the hunt's name, from its unread fetch
+const huntSheetUrls = new Map(); // huntUid -> its Reference sheet's link (or null), from the same fetch
 const peeks = new Map(); // port -> {huntUid, channelId}: a chat shown instead of the tab's
 const tabAsks = new Map(); // port -> count of "show me my tab" requests, to spot a stale peek
 // Channel ids no cached hunt lists (a mini-puzzle's thread, a hunt nobody has open). Each
@@ -304,6 +305,7 @@ async function fetchAndStoreUnread(uid) {
   huntFailed.delete(uid);
   if (typeof res.self_id === "string") selfId = res.self_id;
   if (typeof res.hunt_name === "string") huntTitles.set(uid, res.hunt_name);
+  huntSheetUrls.set(uid, res.hunt_sheet_url ?? null);
   if (skew !== null) clockSkewMs = skew;
   // A first-run baseline came from this machine's clock: move it to the server's,
   // then ask again, as this answer was judged against the uncorrected one.
@@ -439,7 +441,7 @@ async function peekChat(port, huntUid, channelId) {
   safePost(port, {
     type: "puzzle",
     tabId: null,
-    puzzle: { ...peekPuzzle(ch, huntUid), bridge_enabled: bridgeOn },
+    puzzle: { ...peekPuzzle(ch, huntUid, huntSheetUrls.get(huntUid)), bridge_enabled: bridgeOn },
     channelNames: namesFor(huntUid, names.cached(huntUid)),
     state: bridgeOn ? "chat" : "unavailable",
     peek: peekInfo(port, view, huntCache.get(huntUid)),
@@ -543,7 +545,8 @@ const names = createNameCache({
     return Object.fromEntries(res.puzzles.filter((p) => p.channel_id).map((p) => [String(p.channel_id), p.name]));
   },
 });
-const registryName = (id) => registry.entries().find(([, p]) => p.channel_id === id)?.[1]?.name;
+// Names the puzzle list does not have: a chat a tab shows, or one of a hunt's unread list (a group's chat).
+const registryName = (id) => registry.entries().find(([, p]) => p.channel_id === id)?.[1]?.name ?? [...huntCache.values()].flat().find((c) => c.channel_id === id)?.name;
 // Bounded wait so a slow dashboard never stalls a notification or snapshot.
 const withTimeout = (promise, ms, fallback) => Promise.race([promise, new Promise((r) => setTimeout(() => r(fallback), ms))]);
 const huntNames = (huntUid, wantId) => withTimeout(names.ensure(huntUid, wantId), 3000, {});
@@ -885,6 +888,7 @@ function wantedChannel(message) {
 }
 
 const namesFor = (huntUid, huntMap) => ({
+  ...Object.fromEntries((huntCache.get(huntUid) ?? []).map((c) => [c.channel_id, c.name])),
   ...Object.fromEntries(registry.entries().filter(([, p]) => p.channel_id).map(([, p]) => [p.channel_id, p.name])),
   ...huntMap,
 });
@@ -1577,10 +1581,10 @@ async function openPage(sheetUrl, puzzleUrl, senderTab) {
   refreshTab(created).catch(() => {});
 }
 
-// A panel header link (sheet, Discord, puzzle page): reuse a tab already on it, as the
+// A panel header link (sheet, Discord, puzzle page, Reference sheet): reuse a tab already on it, as the
 // dashboard's page link does, else open it next to the panel window's tab.
 async function openLink({ windowId, kind, url, sheetUrl }) {
-  if (typeof url !== "string" || !/^https?:\/\//i.test(url) || !["sheet", "discord", "page"].includes(kind)) return;
+  if (typeof url !== "string" || !/^https?:\/\//i.test(url) || !["sheet", "discord", "page", "hunt_sheet"].includes(kind)) return;
   const [active] = await chrome.tabs.query({ active: true, windowId });
   if (!active) return;
   if (kind === "page") {
@@ -2166,6 +2170,7 @@ async function resetDashboardState() {
   markersVersion++;
   huntCache.clear();
   huntTitles.clear();
+  huntSheetUrls.clear();
   huntFailed.clear();
   selfId = null; // the old origin's user
   clockSkewMs = 0; // the old origin's clock

@@ -18,7 +18,7 @@ function discordPath(url) {
 }
 
 /**
- * What to do for a `kind` ("sheet" | "discord") link to `url`, given the open `tabs`
+ * What to do for a `kind` ("sheet" | "hunt_sheet" | "discord") link to `url`, given the open `tabs`
  * (`{id, windowId, url}`; a url the extension may not read is undefined) and the
  * panel's `active` tab:
  * - `{action: "stay"}` the active tab already shows it
@@ -26,7 +26,7 @@ function discordPath(url) {
  * - `{action: "navigate", tab}` a Discord tab on another channel: send it there
  * - `{action: "create"}` nothing to reuse
  * A sheet is the same when its spreadsheet and gid match (no gid: the spreadsheet alone, as
- * in files mode); a sheet tab on another gid is another puzzle's and is left alone. Tabs in
+ * in files mode; the hunt's Reference link always has one); a sheet tab on another gid is another puzzle's and is left alone. Tabs in
  * the panel's window are preferred.
  */
 export function pickLinkTab(kind, url, tabs, active) {
@@ -34,7 +34,7 @@ export function pickLinkTab(kind, url, tabs, active) {
   const ordered = sameWindowFirst(tabs.filter((t) => typeof t.url === "string"), windowId);
   let same;
   let other = () => null;
-  if (kind === "sheet") {
+  if (kind === "sheet" || kind === "hunt_sheet") {
     const want = parseSheetUrl(url);
     if (!want) return { action: "create" };
     same = (t) => {

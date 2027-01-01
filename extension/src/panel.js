@@ -254,9 +254,9 @@ async function setState({ state, puzzle, channelNames: names }) {
   messages = [];
   log.replaceChildren();
   if (state === "loading") showNotice("Loading\u2026");
-  else if (state === "not_puzzle") showNotice("This page isn't linked to a puzzle. Press the toolbar button to link it.");
+  else if (state === "not_puzzle") showNotice("This page isn't linked to a puzzle or a group. Press the toolbar button to link it.");
   else if (state === "dashboard") showNotice("Open a hunt's board to see its chat here.");
-  else if (state === "no_channel") showNotice("This puzzle has no Discord channel.");
+  else if (state === "no_channel") showNotice(puzzle?.group_chat ? "This group has no chat yet." : "This puzzle has no Discord channel.");
   else if (state === "error") {
     const origin = await getOrigin();
     const ok = await chrome.permissions.contains({ origins: [origin + "/*"] }).catch(() => true);
@@ -440,7 +440,7 @@ function renderUnread(fresh) {
   });
   toggle.setAttribute("aria-expanded", String(listOpen));
   const label = el("span");
-  label.append("New in ", el("b", null, String(t.puzzles)), t.puzzles === 1 ? " puzzle · " : " puzzles · ", el("b", null, String(t.messages)), " unread");
+  label.append("New in ", el("b", null, String(t.puzzles)), t.puzzles === 1 ? " chat · " : " chats · ", el("b", null, String(t.messages)), " unread");
   if (huntName) toggle.append(el("span", "u-hunt", huntName));
   toggle.append(el("span", "chev", "▸"), label);
   if (t.solved) toggle.append(el("span", "chip-ok", "✓ " + t.solved + " solved"));
@@ -479,7 +479,7 @@ function renderPeek(peek) {
   if (peek.unread > 0) back.append(el("span", "badge", peek.unread > 99 ? "99+" : String(peek.unread)));
   peekBar.append(
     el("span", "why", "Looking at a different chat from your tab"),
-    button("primary", "Go to puzzle ↗", () => currentPuzzle && goTo(currentPuzzle.hunt_uid, currentPuzzle.channel_id)),
+    button("primary", currentPuzzle?.id ? "Go to puzzle ↗" : "Go to its tab ↗", () => currentPuzzle && goTo(currentPuzzle.hunt_uid, currentPuzzle.channel_id)),
     back,
   );
 }
@@ -880,11 +880,11 @@ function connectPort() {
   port.onMessage.addListener((msg) => {
     if (msg.type === "puzzle") {
       peeking = msg.peek && msg.puzzle ? { huntUid: msg.puzzle.hunt_uid, channelId: msg.puzzle.channel_id } : null;
-      renderPeek(msg.peek ?? null);
       lastSnap = msg;
       renderCorrect();
       renderGrant(msg.grantSite ?? null); // the background decides, for opened and pressed pages alike
       setState(msg);
+      renderPeek(msg.peek ?? null); // after setState: its button names the chat now shown
     } else if (msg.type === "link") {
       onLink(msg);
     } else if (msg.type === "unread") {

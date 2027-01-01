@@ -7,6 +7,8 @@ const P = {
   page_url: "https://hunt.example/puzzle/cube",
 };
 
+const REF = "https://docs.google.com/spreadsheets/d/H/edit#gid=9";
+
 describe("headLinks", () => {
   it("all three, sheet then Discord then page, each with its own url", () => {
     expect(headLinks(P).map((l) => [l.kind, l.url])).toEqual([
@@ -24,7 +26,16 @@ describe("headLinks", () => {
     expect(headLinks(null)).toEqual([]);
   });
   it("each kind has its own icon", () => {
-    const paths = headLinks(P).map((l) => l.paths.join());
-    expect(new Set(paths).size).toBe(3);
+    const paths = headLinks({ ...P, hunt_sheet_url: REF }).map((l) => l.paths.join());
+    expect(new Set(paths).size).toBe(4);
+  });
+  it("the hunt's Reference sheet comes last, on every chat of a hunt that has one", () => {
+    expect(headLinks({ ...P, hunt_sheet_url: REF }).map((l) => l.kind)).toEqual(["sheet", "discord", "page", "hunt_sheet"]);
+    expect(headLinks({ hunt_chat: true, hunt_sheet_url: REF })).toMatchObject([{ kind: "hunt_sheet", url: REF, label: "Reference sheet" }]);
+    expect(headLinks({ ...P, hunt_sheet_url: null }).map((l) => l.kind)).not.toContain("hunt_sheet");
+  });
+  it("a group's own chat links to the group's page", () => {
+    expect(headLinks({ page_url: P.page_url, group_chat: true })[0].label).toBe("Group page");
+    expect(headLinks({ page_url: P.page_url, group_id: 4 })[0].label).toBe("Puzzle page"); // its target's chat
   });
 });

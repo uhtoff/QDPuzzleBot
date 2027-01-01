@@ -157,7 +157,8 @@ export function rowTime(ch) {
 }
 
 // A peeked chat in the by-sheet lookup's shape, so the panel renders it like any other.
-export function peekPuzzle(ch, huntUid) {
+// `huntSheetUrl`: the hunt's Reference sheet, which the unread answer gives once for all its chats.
+export function peekPuzzle(ch, huntUid, huntSheetUrl = null) {
   return {
     id: ch.puzzle_id ?? null,
     name: ch.name,
@@ -171,6 +172,8 @@ export function peekPuzzle(ch, huntUid) {
     hunt_archived: false,
     sheet_mode: null,
     hunt_chat: ch.kind === "general",
+    group_chat: ch.kind === "group",
+    hunt_sheet_url: huntSheetUrl,
     bridge_enabled: true,
   };
 }
