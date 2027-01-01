@@ -57,7 +57,7 @@ async def test_on_message_gate_drops_non_puzzle_channel():
     look.assert_called_once_with(777)
     hunt_look.assert_called_once_with(777)
     group_look.assert_called_once_with(777)
-    assert 777 in cog._non_puzzle_channels
+    assert 777 in cog._unmirrored_channels
 
 
 async def test_on_message_lazily_tracks_new_puzzle_channel():
@@ -371,13 +371,13 @@ async def test_a_failed_lookup_loses_only_the_message_that_made_it():
         puzzle.side_effect = [RuntimeError("db"), RuntimeError("db"), False, False]
         with pytest.raises(RuntimeError):
             await cog.on_message(_msg(mid=1, cid=500, author_id=1, is_bot=False, content="x"))
-        assert 500 not in cog._non_puzzle_channels
+        assert 500 not in cog._unmirrored_channels
         results = await asyncio.gather(*(
             cog.on_message(_msg(mid=i, cid=500, author_id=1, is_bot=False, content="x"))
             for i in (2, 3, 4)), return_exceptions=True)
     assert [type(r) for r in results] == [RuntimeError, type(None), type(None)]
     assert sorted(_queued(cog)) == [3, 4]
-    assert 500 not in cog._non_puzzle_channels
+    assert 500 not in cog._unmirrored_channels
 
 
 async def test_an_unrelated_channel_costs_one_group_lookup_per_refresh():

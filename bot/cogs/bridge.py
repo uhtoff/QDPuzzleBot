@@ -41,7 +41,7 @@ class MessageBridge(commands.Cog):
         self._refresher: asyncio.Task | None = None
         self._session: aiohttp.ClientSession | None = None
         self._puzzle_channels: set[int] = set()
-        self._non_puzzle_channels: set[int] = set()  # negative cache for the lazy gate
+        self._unmirrored_channels: set[int] = set()  # negative cache for the lazy gate
         # Hunt general channels (hunts.channel_id), mirrored for the chat
         # extension's dashboard view. Kept apart from _puzzle_channels: they are
         # not puzzles, and the first-welcome skip must never apply to them.
@@ -132,7 +132,7 @@ class MessageBridge(commands.Cog):
                 self._puzzle_channels = await asyncio.to_thread(self._load_puzzle_channels)
                 self._hunt_channels = await asyncio.to_thread(self._load_hunt_channels)
                 self._group_channels = await asyncio.to_thread(self._load_group_channels)
-                self._non_puzzle_channels.clear()  # drop stale negatives so conversions re-check
+                self._unmirrored_channels.clear()  # drop stale negatives so conversions re-check
             except Exception:
                 logger.exception("Failed to refresh bridge puzzle-channel set")
 
@@ -187,7 +187,7 @@ class MessageBridge(commands.Cog):
         database error costs only the message that hit it."""
         if self._is_listed(channel_id):
             return True
-        if channel_id in self._non_puzzle_channels:
+        if channel_id in self._unmirrored_channels:
             return False
         lookup = self._lookups.get(channel_id)
         if lookup is None:
@@ -211,7 +211,7 @@ class MessageBridge(commands.Cog):
         elif await asyncio.to_thread(self._lookup_group_channel, channel_id):
             self._group_channels.add(channel_id)
         else:
-            self._non_puzzle_channels.add(channel_id)
+            self._unmirrored_channels.add(channel_id)
 
     def _kind_for(self, message: discord.Message) -> int:
         if message.author.id == self.bot.application_id:
