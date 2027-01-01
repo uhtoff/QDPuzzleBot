@@ -1,6 +1,7 @@
 # Template named functions: tidy-up notes (2026-12-31, updated 2027-01-01)
 
-**Status: on hold.** Nothing here is live. The master and the shared edit copy are unchanged.
+**Status:** the full merge is on hold. The small fixes were agreed 2027-01-01 and go into a new shared edit
+copy; its REFERENCE examples are done, the function edits are by hand. Nothing here is live.
 A new team member wants to add many formulas, so do one more reconciliation pass (below) before
 settling names. The repo is public: sheet links and ids are kept out of this folder on purpose.
 
@@ -17,15 +18,15 @@ settling names. The repo is public: sheet links and ids are kept out of this fol
 - `COMMON_LETTERS` is a better name than `LETTER_AND`. `EIGENLETTER` is a puzzle term: keep it.
 - One `BRAILLE` that works either way, like `MORSE`.
 
-## Small fixes before MIT (proposed; not yet agreed or applied)
+## Small fixes before MIT (agreed; formulas in small-fixes.txt)
 Keep each name and its help text; replace the formula.
 
 | Function | Problem (seen in a sheet) | Fix |
 |---|---|---|
 | `BFG_MORSE` | `?` and `*` encode as A (VLOOKUP wildcards) | as `MORSE` in proposed-functions.txt; tested |
-| `MORSE_TO` | `*` encodes as A (`?` is fine) | escape `*` and `~` too; not written |
-| `MISSING_LETTERS` | error on hyphens and empty cells, wrong on `]` | use the `BFG_LETTER_NOT` formula; tested |
-| `SCRABBLE`, `BFG_SCRABBLE_TILE` | `?` scores 1, not 0 (same wildcard cause) | escape wildcards; not written. Still wrong in the test copy |
+| `MORSE_TO` | `*` encodes as A (`?` is fine) | escape `*` and `~` too; tested |
+| `MISSING_LETTERS` | error on hyphens and empty cells, wrong on `]` | calls `BFG_LETTER_NOT`; tested |
+| `SCRABBLE`, `BFG_SCRABBLE_TILE` | `?` scores 1, not 0 (same wildcard cause) | escape wildcards; tested. Still wrong in the test copy |
 | `BRAILLE` | one way only | as `BRAILLE` in proposed-functions.txt; tested |
 
 Also: REFERENCE row 41's Braille formula has lost spaces and is wrong from U on; use `=BRAILLE(G41)`.
@@ -66,7 +67,7 @@ ignored case, spaces and punctuation), `BASE_10` (allows negative bases; Google'
 4. Agree names with everyone once, then make all the edits by hand in one go, and swap the master.
 
 ## Files
-`proposed-functions.txt` is the full proposed set. The scripts built and checked the test copy; they are
+`proposed-functions.txt` is the full proposed set; `small-fixes.txt` is what goes in before MIT. The scripts built and checked the test copy; they are
 one-offs tied to the 2026-12-31 export (row numbers are hard-coded), so adapt them, do not just re-run.
 WORK is a folder holding `master/` (an export) and `new/`; `id` in it holds the test copy's id.
 `build.py WORK` writes `new/`; `../restore_master.py --from WORK/new` makes the sheet; `post.py WORK` fixes
