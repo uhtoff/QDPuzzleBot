@@ -72,6 +72,8 @@ keeps a self-contained transcript after its Discord channels are gone.
 - `bot/web/api.py` — read routes `/api/channels/<id>/messages` (transcript, behind the same
   hunt-visibility gate) and `/api/attachments/<id>` (serves stored bytes — images inline,
   other files as downloads). Live events fan out over the existing `/api/ws/activity` socket.
+  `/api/puzzles/<id>/chat`, `/api/hunts/<uid>/chat` and `/api/groups/<id>/chat` tell the chat
+  extension which channel a puzzle, a hunt or a group talks in.
 - `frontend/src/components/ChatViewer.tsx` — a Discord-style modal (avatars, replies, images,
   embeds, `:shortcode:` emoji) opened from each puzzle row's Discord icon
   (`PuzzleLinks.tsx`): a live tail for active hunts, a static transcript for archived ones.

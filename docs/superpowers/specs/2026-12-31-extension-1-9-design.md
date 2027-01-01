@@ -98,7 +98,7 @@ Puzzle Boat 13 - Queen's Dreadnoughts · Change hunt
 | `GET /api/page-keys` | `groups` gains plain groups, and each group gains `url`. 1.8.0 skips a group whose target it cannot find, so this is safe for it. |
 | `POST /api/page-match` | A new `groups` list beside `puzzles`: `id, name, url, solved, score`. `puzzles` rows gain `score`, so the two can be merged. |
 | `GET /api/groups/<id>/chat` | New. The puzzle-chat shape with `id: null`, `group_id` and `group_chat: true`. Falls back to the target's chat. |
-| `POST /api/groups/<id>/link` | New. Same body and refusals as the puzzle link route, with `clear_group_ids` for a move. |
+| `POST /api/groups/<id>/link` | New. Same body and refusals as the puzzle link route, with `clear_group_ids` for a move. One more refusal: 409 `page_taken` with `group_ids`, when other groups of the hunt have the page and the move did not name them. |
 | Puzzle, hunt and group chat replies, and `POST /api/hunts/<uid>/unread` | Gain `hunt_sheet_url`. Unread rows for group chats have `kind: "group"`. |
 
 With an older server, a missing `groups` list means no group rows, and a missing `hunt_sheet_url`
@@ -114,7 +114,7 @@ The server part needs these from the "general chat for every group" work:
   group chat nor post to it. Messages sent before mirroring starts will not be in the panel.
 - **Group chats in the unread list**, named after the group.
 
-The group's link is a new column on `tag_group`; the next free migration is 095.
+The group's link is a new column on `tag_group`; migration 096 (`docs/superpowers/plans/2027-01-01-group-links.md`).
 
 ## Approaches
 

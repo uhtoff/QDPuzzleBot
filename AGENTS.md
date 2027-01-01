@@ -689,6 +689,28 @@ channel costs almost nothing.
 - The bridge mirrors stored chats from their first message (`bot/cogs/bridge.py`), and the unread
   route lists them as `kind: "group"`.
 
+## Group links and the Reference tab
+
+A group can have its own page on the hunt site (`tag_group.url`, migration 096), apart from its
+target's link. Puzzle Chat 1.9 shows the group's general chat there, even when the page is also a
+puzzle's link (user, 2026-12-31; spec `docs/superpowers/specs/2026-12-31-extension-1-9-design.md`).
+
+- **Every rule is in `bot/core/group_link.py`**; go through it, never `TagGroupJsonDb.set_url`
+  (`commit()` skips the column). A group and a puzzle may share a page; two groups of one hunt may
+  not, so that is a confirmed move (`page_taken`, `move_changed`).
+- **Nothing in that module is async, and that is its lock.** An `await` between the check and the
+  write would let two people give one page to two groups.
+- Teams of a shared hunt: a link is copied to the group of the same name that has none, when it is
+  set (`share`) and when a group is made (`fill_from_teams`). Any new way of making a visible group
+  calls `fill_from_teams` after its first commit. Clearing is never shared.
+- `/api/page-keys` lists every group, plain and empty ones too. 1.8.0 skips a group whose target it
+  cannot find; `extension/test/pageKeys.test.js` pins that.
+- `GET /api/groups/<id>/chat` gives the group's chat, or its target's own reply when it has none.
+- **`hunts.reference_sheet_page_id` (migration 097) is the REFERENCE tab's id, and 0 is a real one:**
+  test for None. The bot finds it once by title (`ensure_reference_page`: when a hunt is made, at
+  start-up, and when `google_sheet_id` is set by hand). `hunt_sheet_url` is null without it, because
+  a link to the spreadsheet alone could open a puzzle's tab.
+
 ## Dashboard look: what a colour means
 
 Settled with the user from before/after pictures (2026-12-24). The board is read for hours, so a
