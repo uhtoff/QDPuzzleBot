@@ -262,11 +262,13 @@ export function groupPageOf(table, url, hunt = null) {
   return hit && { huntUid: hit.huntUid, groupId: hit.row.id, name: hit.row.name };
 }
 
-// What the page is linked to ({name}): the group whose page it is, else the puzzle whose stored link it
-// is. A match by words or an id is not a link.
+// What the page is linked to: the group whose page it is, else the puzzle whose stored link it is, with its
+// name and hunt. A match by words or an id is not a link.
 export function linkedTo(table, url, hunt = null) {
-  const hit = storedWith(table, url, hunt, (h) => h.groups || []) ?? storedWith(table, url, hunt, (h) => h.puzzles || []);
-  return hit && { name: hit.row.name };
+  const group = groupPageOf(table, url, hunt);
+  if (group) return group;
+  const hit = storedWith(table, url, hunt, (h) => h.puzzles || []);
+  return hit && { name: hit.row.name, huntUid: hit.huntUid, puzzleId: hit.row.id, sheetUrl: hit.row.sheet_url ?? null };
 }
 
 // The table with a link the solver just saved written in (`url` "" : just removed), so the page shows it

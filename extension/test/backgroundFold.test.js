@@ -2790,6 +2790,39 @@ describe("background: linking a page (1.9)", () => {
     });
   });
 
+  describe("a press on a site not allowed", () => {
+    const AT = "https://elsewhere.example/round";
+    const NONE = { permit: [ORIGIN + "/*"] };
+    it("on a puzzle's stored link shows its chat, and keeps saying what it is linked to", async () => {
+      const tab = await openOn(AT, { ...NONE, table: tableWith({ puzzles: { 2: { url: AT } } }) });
+      expect(showing().state).toBe("not_puzzle");
+      expect(await press()).toMatchObject({ kind: "relink", linkedTo: "P2" });
+      expect(showing()).toMatchObject({ state: "chat", puzzle: { id: 2 } });
+      expect(fake.chrome.storage.session.data.pageTabEntries.map(([id, e]) => [id, e.spreadsheetId, e.url])).toEqual([[tab, "P2SS", AT]]);
+    });
+    it("on a group's page shows the group's chat", async () => {
+      groupChats = { 10: groupChat(10, "Garden", "70") };
+      await openOn(AT, { ...NONE, table: tableWith({ groups: { 10: { url: AT } } }) });
+      await press();
+      expect(showing()).toMatchObject({ state: "chat", puzzle: { channel_id: "70" } });
+    });
+    it("in a tab last remembered for another page shows this page's", async () => {
+      const tab = fake.existing("https://elsewhere.example/a", { active: true });
+      fake.chrome.storage.session.data.pageTabEntries = [[tab, { spreadsheetId: "P1SS", gid: "0", url: "https://elsewhere.example/a" }]];
+      await openOn(null, { ...NONE, tab, table: tableWith({ puzzles: { 2: { url: AT } } }) });
+      fake.navigate(tab, AT);
+      await settle();
+      await press();
+      expect(showing().puzzle.id).toBe(2);
+    });
+    it("on a page with no link remembers nothing", async () => {
+      await openOn(AT, NONE);
+      expect((await press()).kind).toBe("picker");
+      expect(showing().state).toBe("not_puzzle");
+      expect(fake.chrome.storage.session.data.pageTabEntries ?? []).toEqual([]);
+    });
+  });
+
   describe("a saved link", () => {
     it("shows at once, before the links are read again, and a table loaded since decides", async () => {
       const tab = await openOn(P1);

@@ -1659,6 +1659,14 @@ async function handleLinkPress(tab, info) {
       delivered = true;
     }
     if (!delivered) linkRequests.put(tab.windowId, req);
+    // On a site not allowed the page shows nothing by itself: remember the tab for what it is linked to, as
+    // the dashboard's Puzzle page link does, so the chat shows.
+    if (kind === "relink" && stored && !remHere && !grantedHuntSite(keyTable, url, grantedOrigins)) {
+      const sheet = stored.sheetUrl ? parseSheetUrl(stored.sheetUrl) : null;
+      pageTabs.add(tab.id, sheet, url, linkTarget(stored, sheet));
+      persist();
+      refreshTab(tab).catch(() => {});
+    }
   } catch (e) {
     console.warn("link press failed", e);
   }

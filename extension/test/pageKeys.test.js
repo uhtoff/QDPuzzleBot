@@ -801,8 +801,8 @@ describe("a group's own page", () => {
     expect(groupPageOf({ hunts: [hunt("h1", [garden]), hunt("h3", [], [])] }, PAGE, "h3")).toBeNull();
   });
   it("linkedTo names what a page is linked to: the group, else the puzzle, never a key match", () => {
-    expect(linkedTo(one, PAGE)).toEqual({ name: "Garden" });
-    expect(linkedTo(one, "https://hunt.example/p/two")).toEqual({ name: "P2" });
+    expect(linkedTo(one, PAGE)).toEqual({ name: "Garden", huntUid: "h1", groupId: 10 });
+    expect(linkedTo(one, "https://hunt.example/p/two")).toEqual({ name: "P2", huntUid: "h1", puzzleId: 2, sheetUrl: null });
     const keyed = { hunts: [hunt("h1", [], [puzzle(3, "https://hunt.example/p/three", { keys: ["three"] })])] };
     expect(linkedTo(keyed, "https://hunt.example/other/three")).toBeNull();
     expect(linkedTo({ hunts: [hunt("h1", [], [puzzle(1, PAGE), puzzle(2, PAGE)])] }, PAGE)).toBeNull();
