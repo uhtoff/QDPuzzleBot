@@ -367,7 +367,9 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   and do not assume every tab in a file belongs to the same group. A shared file is named after all its groups
   (user, 2026-12-24): two in full ("Sideshow Alley and Big Top's file"); with more, the narrow places (the
   puzzle drawer) show the first two and a count ("Sideshow Alley, Big Top and 3 more's file") and the file's own
-  panel lists them all.
+  panel lists them all. **The spreadsheet itself is named the same way** (user, 2027-01-01): "Plum's Group Sheet",
+  "Plum and Big Top's Group Sheet", after the groups and never the target puzzle (`sheet_location.group_file_title`).
+  Anything that changes which groups name a file, or a group's name, calls `_name_group_file`; reconcile mends the rest.
 - **Moving a tab** (sheet engine stage 3, migrations 088 and 089). `PuzzleService.move_block(hunt, puzzle, to_kind,
   to_sheet_id)` moves a puzzle's tab with its block (extras, subpuzzles' tabs, and every other tab when leaving
   a file of its own) to the hunt's spreadsheet, a file of its own, or (stage 4) a group's file. The order is the
@@ -404,7 +406,8 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   greens its tab in place (`_solve_in_group_file`); an unsolved block sits before the solved puzzles' tabs
   (`_group_file_open_index`); the file goes to the Solved folder once EVERY group naming it has a solved target
   (`_settle_group_file_folder`); a new puzzle made in a group that has a file is a tab there, in every mode;
-  reconcile checks the puzzle's tab and never renames, moves or recreates the file for it; the Drive edit poll
+  reconcile checks the puzzle's tab and never renames, moves or recreates the file for it (the file is checked once,
+  by its groups: `_reconcile_group_file_folders`); the Drive edit poll
   marks the file (`SheetFilesDb.mark_edited`), not its puzzles, and does not adopt its tabs as extra sheets.
   Becoming a group's file re-kinds its recorded old addresses (`SheetMovesDb.rekind_from`), so they are matched
   on spreadsheet and tab and no stub row can delete the file.

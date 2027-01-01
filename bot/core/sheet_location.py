@@ -138,6 +138,23 @@ def has_own_file(puzzle) -> bool:
             and getattr(puzzle, "shared_file", False) is not True)
 
 
+def group_file_title(names) -> "str | None":
+    """What a group's spreadsheet is called in Drive, and so in its browser tab:
+    after the groups whose file it is (*names*, oldest first), never the target
+    puzzle (user, 2027-01-01). None when no group names it. The dashboard words
+    a shared file the same way (groupFile.ts, narrow)."""
+    names = list(names)
+    if not names:
+        return None
+    if len(names) == 1:
+        who = names[0]
+    elif len(names) == 2:
+        who = f"{names[0]} and {names[1]}"
+    else:
+        who = f"{names[0]}, {names[1]} and {len(names) - 2} more"
+    return f"{who}'s Group Sheet"
+
+
 def in_group_file(puzzle) -> bool:
     """Is *puzzle*'s tab in a group's file (its own tab, or its parent's block
     there)? The file then behaves as a shared one: solving moves a tab, not the

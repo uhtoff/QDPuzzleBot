@@ -1317,8 +1317,8 @@ class PuzzleService:
             logger.exception("reconcile: could not read overdue sheet moves")
 
     async def _reconcile_group_file_folders(self, hunt, files_check, report, *, apply) -> None:
-        """Each group's file is in the Solved folder once every group in it has
-        a solved target, else in the hunt's. Decided from the targets as they
+        """Each group's file is named after its groups, and is in the Solved
+        folder once every group in it has a solved target, else in the hunt's. Decided from the targets as they
         are, not from sheet_files' record, which is wrong when a solve's own
         move (_settle_group_file_folder) half failed; apply puts the record
         right too. A file no group names is judged by the record. Only a file
@@ -1345,6 +1345,12 @@ class PuzzleService:
                 if solved is None:
                     solved = recorded
                 want = hunt.solved_folder_id if solved else hunt.drive_folder_id
+                title = self._group_file_title(hunt, row["spreadsheet_id"])
+                if title and name != title:
+                    report.actions.append(ReconcileAction(
+                        "file_rename", title, f'file is named "{name}"'))
+                    if apply:
+                        await gsheet_cog.rename_file(row["spreadsheet_id"], title)
                 if folder != want:
                     report.actions.append(ReconcileAction(
                         "file_move", name or row["spreadsheet_id"],
@@ -1354,7 +1360,7 @@ class PuzzleService:
                 if apply and solved != recorded:
                     SheetFilesDb.set_in_solved_folder(hunt.id, row["spreadsheet_id"], solved)
             except Exception as error:  # noqa: BLE001
-                logger.exception("reconcile: could not move group file %s",
+                logger.exception("reconcile: could not mend group file %s",
                                  row["spreadsheet_id"])
                 report.add_failure(f"group file ({name})", error)
 
@@ -2646,6 +2652,7 @@ class PuzzleService:
                 if row and row.get("forming_group_id") not in {g.id for g in still}:
                     SheetFilesDb.set_forming_group(hunt.id, file_id, still[0].id)
                 await self._settle_group_file_folder(hunt, file_id)
+                await self._name_group_file(hunt, file_id)
                 return "kept"
             if PuzzleJsonDb.get_by_attr(google_sheet_id=file_id) is not None:
                 owners = {p.id for p in PuzzleJsonDb.get_all_from_hunt(hunt.id)
@@ -2655,6 +2662,9 @@ class PuzzleService:
                     # puzzle, say): the file is that puzzle's own again.
                     SheetFilesDb.drop_group(hunt.id, file_id)
                     _sync_sheet_files(hunt)
+                    owner = PuzzleJsonDb.get_by_attr(id=owners.pop())
+                    if owner is not None:
+                        await self._rename_file_quietly(hunt, file_id, owner.name)
                     return "own_again"
                 return "in_use"
             notes = [r for r in SheetMovesDb.pending_stubs_in_hunt(hunt.id) or []
@@ -2734,6 +2744,7 @@ class PuzzleService:
         group.google_sheet_id = new_file
         target.shared_file = True
         self._mark_sheet_moved(target)
+        await self._name_group_file(hunt, new_file)
         await self.retire_group_file(hunt, old)
         return result
 
@@ -4931,7 +4942,35 @@ class PuzzleService:
         if joined:
             # One more target now decides which folder the file belongs in.
             await self._settle_group_file_folder(hunt, file_id)
+        await self._name_group_file(hunt, file_id)
         return {"ok": True, "file_id": file_id, "made": not joined, "joined": joined}
+
+    @staticmethod
+    def _group_file_title(hunt, file_id) -> "str | None":
+        """The name a group's file should have now, or None when no group names it."""
+        return sheet_location.group_file_title(
+            [g.name for g in TagGroupJsonDb.groups_of_file(hunt.id, file_id)])
+
+    async def _name_group_file(self, hunt, file_id) -> None:
+        """Name a group's file after the groups whose file it is. Called wherever
+        that set changes, or one of their names does. Never raises: the id and
+        link are unchanged, and reconcile puts a stale name right."""
+        try:
+            title = self._group_file_title(hunt, file_id)
+        except Exception:
+            logger.exception("could not work out the name of group file %s", file_id)
+            return
+        if title:
+            await self._rename_file_quietly(hunt, file_id, title)
+
+    async def _rename_file_quietly(self, hunt, file_id, name) -> None:
+        """Rename a spreadsheet in Drive; a failure is logged and left stale."""
+        try:
+            gsheet_cog = self._gsheet_cog(hunt)
+            if gsheet_cog is not None:
+                await gsheet_cog.rename_file(file_id, name)
+        except Exception:
+            logger.exception("could not rename spreadsheet %s", file_id)
 
     # The three deliberate moves. Each is move_block plus the "moved once"
     # flag; the locked runs both edges share are in bot/core/sheet_ops.py.
@@ -5081,11 +5120,13 @@ class PuzzleService:
                     row = SheetFilesDb.row_of(hunt.id, old)
                     if row and row.get("forming_group_id") == meta.id:
                         SheetFilesDb.set_forming_group(hunt.id, old, still[0].id)
+                    await self._name_group_file(hunt, old)
                 elif PuzzleJsonDb.get_by_attr(google_sheet_id=old) is None:
                     logger.warning("group file %s of hunt %s is named by nobody after a "
                                    "fold; left in Drive", old, hunt.id)
                     SheetFilesDb.drop_group(hunt.id, old)
             await self._settle_group_file_folder(hunt, file_id)
+            await self._name_group_file(hunt, file_id)
         except Exception:
             logger.exception("fold: could not settle the file of group %s", meta.id)
 
@@ -5112,6 +5153,9 @@ class PuzzleService:
                 SheetMovesDb.rekind_from(hunt.id, file_id, sheet_location.FILE_GROUP,
                                          sheet_location.FILE_OWN)
                 _sync_sheet_files(hunt)
+                target = PuzzleJsonDb.get_by_attr(id=group.target_puzzle_id)
+                if target is not None and target.google_sheet_id == file_id:
+                    await self._rename_file_quietly(hunt, file_id, target.name)
             else:
                 gsheet_cog = self._gsheet_cog(hunt)
                 if gsheet_cog is not None:
@@ -5152,7 +5196,8 @@ class PuzzleService:
             return {"ok": False, "reason": "sheets_error"}
         file_id = ""
         try:
-            file_id, template = await gsheet_cog.new_empty_file(group.name, hunt.drive_folder_id)
+            file_id, template = await gsheet_cog.new_empty_file(
+                sheet_location.group_file_title([group.name]), hunt.drive_folder_id)
             notes_page = await gsheet_cog.create_blank_tab(file_id, group.name, 0)
             await gsheet_cog.finish_empty_file(file_id, template)
         except Exception:
@@ -7964,7 +8009,8 @@ class PuzzleService:
 
     @pushes_board(matching=True)
     async def rename_group(self, guild, hunt, tag_group, name):
-        """Rename a group: rename its Discord container(s) and set tag_group.name.
+        """Rename a group: rename its Discord container(s), set tag_group.name and
+        rename its spreadsheet, which carries the names of the groups in it.
 
         GROUP ONLY — never renames the target puzzle, its channel, or its sheet
         tab. Caller must check for duplicate names before calling. Discord renames
@@ -7992,6 +8038,9 @@ class PuzzleService:
                 await refresh()
             except Exception:
                 logger.exception("rename_group: pin refresh failed for group %s", tag_group.id)
+
+        if tag_group.google_sheet_id:
+            await self._name_group_file(hunt, tag_group.google_sheet_id)
 
     def get_minis(self, minimeta_id):
         """Return ordered list of mini-puzzle PuzzleData for a minimeta."""

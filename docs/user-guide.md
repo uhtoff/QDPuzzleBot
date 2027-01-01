@@ -837,7 +837,7 @@ the group's general chat shows there. Open the page on the hunt site, then do an
 - press **Alt+Shift+L**.
 
 The panel lists the hunt's puzzles and groups together under **Link this page to…**, with
-groups marked *group*. Those with no address yet, or still on the bot's guess, come first,
+groups marked with a purple **GROUP** badge. Those with no address yet, or still on the bot's guess, come first,
 best title match first; those whose link was set by hand follow, marked *set*. Type in
 **Filter puzzles and groups** to narrow the list, then press **Make this its page** on the
 right one. Its chat shows at once. (If the list is for the wrong hunt, **Change hunt** under
@@ -1698,6 +1698,9 @@ ordinary formulas between a target puzzle and the puzzles that feed it.
 - A group gets its spreadsheet when it is made. A group with a target puzzle: the target
   gets a spreadsheet of its own, which is the group's file. A group with no target gets a
   spreadsheet with one tab, a notes tab named after the group, which stays first.
+- The spreadsheet is called after the group ("Plum's Group Sheet"), so that is what its
+  browser tab says. One that several groups share has their names ("Plum and Big Top's
+  Group Sheet"). Renaming a group renames it too.
 - When you make a group with a target you can put the target's sheet in **another group's
   spreadsheet** instead, so a cluster of groups is one file: in the dashboard's new-group
   dialog, **Its target puzzle's sheet**; from Discord, `!mp Big Top sheet=Plum`. The new

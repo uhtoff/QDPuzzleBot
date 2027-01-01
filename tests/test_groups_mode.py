@@ -758,11 +758,15 @@ async def test_giving_a_group_its_own_file_moves_its_target_out_and_names_the_ne
     with patch(f"{SERVICE}.TagGroupJsonDb") as gdb, patch(f"{SERVICE}.PuzzleJsonDb") as pdb, \
             patch(f"{SERVICE}.SheetFilesDb") as files, patch(f"{SERVICE}.SheetMovesDb") as moves:
         pdb.get_by_attr.return_value = target
-        gdb.groups_of_file.return_value = [_plum(), big_top]
+        gdb.groups_of_file.side_effect = lambda _hunt, file: (
+            [big_top] if file == "NEWFILE" else [_plum(), big_top])
+        cog = MagicMock(rename_file=AsyncMock())
+        svc._gsheet_cog = MagicMock(return_value=cog)
 
         result = await svc.give_group_own_file(hunt, big_top)
 
         assert result["ok"] is True
+        cog.rename_file.assert_awaited_once_with("NEWFILE", "Big Top's Group Sheet")
         svc.move_block.assert_awaited_once_with(hunt, target, "own", now=None)
         files.make_group.assert_called_once_with(10, "NEWFILE", 8, False)
         moves.rekind_from.assert_called_once_with(10, "NEWFILE", "own", "group")
@@ -1289,7 +1293,7 @@ async def test_a_plain_groups_file_is_made_with_a_notes_tab_named_after_the_grou
         result = await svc.ensure_group_file(hunt, plain)
 
         assert result == {"ok": True, "file_id": "NEWGROUPFILE", "made": True, "joined": False}
-        cog.new_empty_file.assert_awaited_once_with("Loose Ends", "FOLDER")
+        cog.new_empty_file.assert_awaited_once_with("Loose Ends's Group Sheet", "FOLDER")
         # The notes tab first (a spreadsheet cannot be empty), THEN the
         # template's own tabs are removed.
         cog.create_blank_tab.assert_awaited_once_with("NEWGROUPFILE", "Loose Ends", 0)
