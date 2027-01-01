@@ -64,6 +64,16 @@ def _short_wait_for_the_channel_cache(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _invite_dms_without_the_waits(monkeypatch):
+    """A fresh DM queue per test, and no real pauses between invite DMs. A test that
+    cares reads `team_invites._sleep` (this mock)."""
+    from bot.core import team_invites
+
+    monkeypatch.setattr(team_invites, "_dm_queue", team_invites.DmQueue())
+    monkeypatch.setattr(team_invites, "_sleep", AsyncMock(name="_sleep"))
+
+
+@pytest.fixture(autouse=True)
 def _no_background_category_order(monkeypatch):
     """Keep a solve or a change of target from leaving a task that looks at the
     categories three seconds later, after the test's mocks are gone. A test that

@@ -2589,8 +2589,11 @@ one-off preparation.
 9. **Give the team's hub role to everyone on the team.**
 10. **Invite the team:** `!send_invites <hunt name>` in the team server's `#bot-commands`
     (skip this if you switched on **Send invites** in step 7). Everyone holding the hub role
-    gets a private, single-use invite by DM and the team role when they arrive. The reply
-    names anyone whose DMs are closed: run `!invite_player <user>` for each.
+    gets a private, single-use invite by DM and the team role when they arrive. They go out
+    one every couple of seconds. If Discord says the bot is sending DMs too fast, it says so
+    in `#bot-commands`, waits, and carries on. The report there names anyone whose DMs are
+    closed: run `!invite_player <user>` for each. If it had to stop early, it names who is
+    left; run `!send_invites` again later, and nobody is invited twice.
 
 From then on the hub role is the membership list. Give it to someone and they are DM'd an
 invite; take it away and the bot removes them from the team server. Someone already on the

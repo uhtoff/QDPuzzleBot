@@ -82,12 +82,11 @@ def web():
     audit = AsyncMock()
     state = SimpleNamespace(audit=audit, mdb=mdb,
         bot=bot, team=team, hub_a=hub_a, sdb=sdb, hdb=hdb, cog=cog,
-        perform=AsyncMock(), send=AsyncMock(), problems=MagicMock(return_value=[]),
+        perform=AsyncMock(), send=MagicMock(), problems=MagicMock(return_value=[]),
         roles=lambda: None)
     state.perform.return_value = SetupOutcome(
         lines=["• did x", ":white_check_mark: done"], ok=True,
         hunt=SimpleNamespace(uid="HU1"))
-    state.send.return_value = "report"
     app = make_web_app("actions", cog=cog)
     patches = [
         patch("bot.web.auth.session", {"user": {"id": USER, "username": "t"}}),
@@ -103,8 +102,7 @@ def web():
         patch("bot.core.hunt_archive.hub_member", hub_member),
         patch("bot.core.server_setup.template_problems", state.problems),
         patch("bot.core.server_setup.perform_setup", state.perform),
-        patch("bot.core.team_invites.send_invites", state.send),
-        patch("bot.core.team_invites.report_text", lambda r: f"text:{r}"),
+        patch("bot.core.team_invites.schedule_send", state.send),
     ]
     start_patches(patches)
     try:
@@ -298,28 +296,18 @@ async def test_retry_finishes_a_partial_setup(web):
     assert web.perform.await_count == 2
 
 
-async def test_send_invites_after_success(web):
+async def test_send_invites_after_success_runs_in_the_background(web):
+    """A paced run takes minutes, longer than a web request may: the page is told
+    where the report will be, and is not kept waiting for it."""
     out = await (await web.client.post(URL, json=dict(BODY, send_invites=True))).get_json()
-    web.send.assert_awaited_once()
-    assert web.send.await_args.args == (web.bot, web.team, web.perform.return_value.hunt)
-    assert out["invites"] == "text:report"
+    web.send.assert_called_once_with(web.bot, web.team, web.perform.return_value.hunt)
+    assert "#bot-commands" in out["invites"]
 
 
 async def test_send_invites_tells_perform_setup_invites_went_out(web):
     await web.client.post(URL, json=dict(BODY, send_invites=True))
     kwargs = web.perform.await_args.kwargs
     assert kwargs["invites_by_dashboard"] is True and kwargs["via_dashboard"] is True
-
-
-async def test_send_invites_failure_is_reported_not_raised(web):
-    web.send.side_effect = RuntimeError("discord down")
-    resp = await web.client.post(URL, json=dict(BODY, send_invites=True))
-    assert resp.status_code == 200
-    out = await resp.get_json()
-    assert out["ok"] is True and out["lines"] == ["• did x", ":white_check_mark: done"]
-    assert out["invites"] == ("Setup finished, but sending invites failed — the error has "
-                              "been logged. Run !send_invites MH in #bot-commands.")
-    web.audit.assert_awaited_once()
 
 
 async def test_get_reports_hunt_uid(web):
@@ -333,13 +321,13 @@ async def test_send_invites_skipped_when_setup_errored(web):
     web.perform.return_value = SetupOutcome(lines=[":x:"], ok=False, error="boom",
                                             hunt=SimpleNamespace(uid="HU1"))
     out = await (await web.client.post(URL, json=dict(BODY, send_invites=True))).get_json()
-    web.send.assert_not_awaited()
+    web.send.assert_not_called()
     assert out["invites"] is None and out["ok"] is False
 
 
 async def test_send_invites_off_by_default(web):
     await web.client.post(URL, json=BODY)
-    web.send.assert_not_awaited()
+    web.send.assert_not_called()
 
 
 async def test_bad_keys_refused(web):

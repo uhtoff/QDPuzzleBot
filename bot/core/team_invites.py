@@ -11,6 +11,7 @@ it) removes someone from the team server; losing only hub admin costs `mod`.
 """
 import asyncio
 import logging
+import time
 from collections import defaultdict
 from dataclasses import dataclass, field
 
@@ -31,7 +32,8 @@ class InviteUnavailable(Exception):
 @dataclass
 class InviteReport:
     sent: list = field(default_factory=list)     # display names DM'd an invite
-    failed: list = field(default_factory=list)   # display names whose DMs are closed
+    failed: list = field(default_factory=list)   # display names whose DM Discord refused
+    held_up: list = field(default_factory=list)  # names not reached: Discord said "too fast"
     already_here: int = 0
     already_invited: int = 0
     error: str = ""                              # set when the run stopped early
@@ -62,23 +64,91 @@ async def _discard(invite):
         logger.warning("could not delete undelivered invite %s", invite.code)
 
 
+# -- Pacing ------------------------------------------------------------------------
+# Discord refuses, and may go on to block, a bot that opens DMs too fast. It
+# publishes no number, so these are judgement, not a documented limit.
+DM_GAP = 2                       # seconds between one automatic invite DM and the next
+HOLD_BACKS = (60, 300, 900)      # waits after "too fast", before trying the same person again
+COOL_OFF = 600                   # after the last wait fails: refuse further DMs for this long
+_TOO_FAST_CODE = 40003           # "You are opening direct messages too fast"
+
+_sleep = asyncio.sleep
+_clock = time.monotonic
+
+
+class DmsThrottled(Exception):
+    """Discord still says the bot is opening DMs too fast, after every wait."""
+
+
+class DmQueue:
+    """One queue for every automatic invite DM, whichever hunt it is for: the limit
+    is on the bot, not on a team. Held through a hold-back, so nothing else DMs."""
+
+    def __init__(self):
+        self.lock = asyncio.Lock()
+        self.next_at = float("-inf")
+        self.closed_until = float("-inf")
+
+
+_dm_queue = DmQueue()
+
+
+def _too_fast(exc):
+    return exc.status == 429 or exc.code == _TOO_FAST_CODE
+
+
+def _still_to_invite(guild, hunt, user):
+    """Waiting can take minutes: *user* may have arrived or lost the hub role since."""
+    return (guild.get_member(user.id) is None
+            and hunt.roster_role_id in {r.id for r in user.roles})
+
+
+def _wait_text(seconds):
+    return "1 minute" if seconds == 60 else f"{seconds // 60} minutes"
+
+
 async def deliver(guild, hunt, team, user):
-    """DM *user* a fresh invite and record it. False if their DMs are closed: the
-    invite is deleted and nothing recorded, so a later run retries them. Raises
-    InviteUnavailable when no invite can be made at all."""
-    invite = await make_invite(guild, hunt)
-    try:
-        await user.send(dm_text(hunt, team, invite.url))
-    except discord.HTTPException as exc:
-        # Status + Discord's error code tell closed DMs (403/50007) from the bot
-        # being throttled (e.g. 40003); the report says "DMs closed" either way.
-        # Never the link.
-        logger.warning("invite DM to user %s for hunt %s failed: HTTP %s, code %s: %s",
-                       user.id, hunt.id, exc.status, exc.code, exc.text)
-        await _discard(invite)
-        return False
-    HuntInviteDb.record(hunt.id, user.id, invite.code)
-    return True
+    """DM *user* a fresh invite and record it, in turn. False if Discord refused the
+    DM (nearly always closed DMs): the invite is deleted and nothing recorded, so a
+    later run retries them. None if they no longer need one. When Discord says "too
+    fast", waits and tries *user* again. Raises DmsThrottled when it still says so
+    after the last wait, and InviteUnavailable when no invite can be made at all."""
+    async with _dm_queue.lock:
+        now = _clock()
+        if now < _dm_queue.closed_until:
+            raise DmsThrottled
+        if now < _dm_queue.next_at:
+            await _sleep(_dm_queue.next_at - now)
+        if not _still_to_invite(guild, hunt, user):
+            return None
+        invite = await make_invite(guild, hunt)
+        for hold in (*HOLD_BACKS, None):
+            try:
+                await user.send(dm_text(hunt, team, invite.url))
+                break
+            except discord.HTTPException as exc:
+                # Status + Discord's error code tell closed DMs (403/50007) from
+                # anything else. Never the link.
+                logger.warning("invite DM to user %s for hunt %s failed: HTTP %s, code %s: %s",
+                               user.id, hunt.id, exc.status, exc.code, exc.text)
+                if not _too_fast(exc):
+                    await _discard(invite)
+                    return False
+            finally:
+                _dm_queue.next_at = _clock() + DM_GAP
+            if hold is None:
+                _dm_queue.closed_until = _clock() + COOL_OFF
+                await _discard(invite)
+                raise DmsThrottled
+            await _tell_mods(guild, (
+                f":hourglass: Discord says I'm sending DMs too fast. I'll wait "
+                f"{_wait_text(hold)}, then carry on with the invites for **{hunt.name}**."))
+            await _sleep(hold)
+            if not _still_to_invite(guild, hunt, user):
+                await _discard(invite)
+                return None
+        HuntInviteDb.record(hunt.id, user.id, invite.code)
+        return True
 
 
 # One lock per (hunt, person): the !send_invites sweep and the late-joiner listener
@@ -99,8 +169,8 @@ async def deliver_once(guild, hunt, team, user):
 
 async def send_invites(bot, guild, hunt):
     """!send_invites: DM an invite to every holder of the hunt's hub role who is
-    neither on this server nor already DM'd. A completed run (DM failures and
-    all) stamps hunts.invites_sent_time, which switches on late-joiner DMs."""
+    neither on this server nor already DM'd, one at a time (see Pacing). A
+    completed run (DM failures and all, but not one Discord cut short) stamps hunts.invites_sent_time, which switches on late-joiner DMs."""
     report = InviteReport()
     roster = role_panel.find_roster_role(bot, hunt.roster_role_id) if hunt.roster_role_id else None
     if roster is None:
@@ -114,6 +184,8 @@ async def send_invites(bot, guild, hunt):
     except InviteUnavailable as exc:
         report.error = str(exc)
         return report
+    if report.held_up:
+        return report
     HuntJsonDb.mark_invites_sent(hunt.id)
     # Anyone given the hub role while the first pass ran was missed by both it and
     # the late-joiner listener (off until the stamp above): one more pass.
@@ -126,7 +198,8 @@ async def send_invites(bot, guild, hunt):
 
 async def _invite_pass(guild, hunt, roster, report, attempted, second=False):
     """One sweep of the hub role's holders, DMing those neither here nor already
-    invited. Raises InviteUnavailable when no invite can be made."""
+    invited. Raises InviteUnavailable when no invite can be made. When Discord will
+    take no more DMs, stops and puts everyone not reached in report.held_up."""
     invited = HuntInviteDb.invited_user_ids(hunt.id)
     for person in roster.members:
         if person.bot or person.id in attempted:
@@ -139,9 +212,19 @@ async def _invite_pass(guild, hunt, roster, report, attempted, second=False):
                 report.already_invited += 1
         else:
             attempted.add(person.id)
-            delivered = await deliver_once(guild, hunt, roster.name, person)
+            if report.held_up:
+                report.held_up.append(person.display_name)
+                continue
+            try:
+                delivered = await deliver_once(guild, hunt, roster.name, person)
+            except DmsThrottled:
+                report.held_up.append(person.display_name)
+                continue
             if delivered is None:
-                if not second:
+                # Arrived, lost the role, or DM'd by the late-joiner listener meanwhile.
+                if guild.get_member(person.id) is not None:
+                    report.already_here += 1
+                elif not second and person.id in HuntInviteDb.invited_user_ids(hunt.id):
                     report.already_invited += 1
                 continue
             (report.sent if delivered else report.failed).append(person.display_name)
@@ -153,7 +236,7 @@ def report_text(report):
     if report.sent:
         lines.append(f":incoming_envelope: Invited {len(report.sent)}: {', '.join(report.sent)}.")
     if report.failed:
-        lines.append(f":warning: Couldn't DM {len(report.failed)} (DMs closed): "
+        lines.append(f":warning: Couldn't DM {len(report.failed)} (most likely their DMs are closed): "
                      f"{', '.join(report.failed)} — run `!invite_player <user>` for each.")
     skipped = []
     if report.already_here:
@@ -166,10 +249,56 @@ def report_text(report):
         lines.append(f":x: Stopped: {report.error}. Fix that and re-run; anyone already "
                      "invited is skipped.")
         return "\n".join(lines)
+    if report.held_up:
+        lines.append(f":hourglass: Stopped: Discord still says I'm sending DMs too fast. Not "
+                     f"invited yet ({len(report.held_up)}): {', '.join(report.held_up)}. Leave "
+                     "it an hour or so, then run `!send_invites` again: it skips everyone "
+                     "already invited.")
+        return "\n".join(lines)
     if not lines:
         lines.append("Nobody has the hub role yet, so there was nobody to invite.")
     lines.append("Anyone given the hub role from now on is DM'd an invite automatically.")
     return "\n".join(lines)
+
+
+_MESSAGE_LIMIT = 1900   # Discord's is 2000
+
+
+def report_messages(report):
+    """report_text as messages Discord will take, broken between lines or words."""
+    text, parts = report_text(report), []
+    while len(text) > _MESSAGE_LIMIT:
+        cut = max(text.rfind("\n", 0, _MESSAGE_LIMIT), text.rfind(", ", 0, _MESSAGE_LIMIT) + 1)
+        if cut <= 0:
+            cut = _MESSAGE_LIMIT
+        parts.append(text[:cut].rstrip())
+        text = text[cut:].lstrip()
+    return [*parts, text]
+
+
+# Strong references: the loop keeps only a weak one to a bare create_task().
+_TASKS: set[asyncio.Task] = set()
+
+
+def schedule_send(bot, guild, hunt):
+    """Run send_invites in the background and post its report in the team server's
+    #bot-commands: paced, it outlasts a web request. A bot restart mid-run stops
+    it; !send_invites carries on from there."""
+    task = asyncio.create_task(_send_and_post(bot, guild, hunt))
+    _TASKS.add(task)
+    task.add_done_callback(_TASKS.discard)
+    return task
+
+
+async def _send_and_post(bot, guild, hunt):
+    try:
+        messages = report_messages(await send_invites(bot, guild, hunt))
+    except Exception:
+        logger.exception("sending invites failed for hunt %s on guild %s", hunt.id, guild.id)
+        messages = [f":x: Sending invites failed; the error has been logged. Run "
+                    f"`!send_invites {hunt.name}` here to carry on."]
+    for message in messages:
+        await _tell_mods(guild, message)
 
 
 async def invite_one(bot, guild, hunt, user, invoker):
@@ -191,7 +320,11 @@ async def invite_one(bot, guild, hunt, user, invoker):
     via_invoker = False
     try:
         await user.send(dm_text(hunt, roster.name, invite.url))
-    except discord.HTTPException:
+    except discord.HTTPException as exc:
+        if _too_fast(exc):
+            await _discard(invite)
+            return (f":x: Discord says I'm sending DMs too fast, so {user.display_name} has "
+                    "no invite yet. Wait a few minutes and re-run.")
         try:
             await invoker.send(f"{user.display_name} doesn't accept DMs from me. Pass this "
                                f"single-use invite to them privately: {invite.url}")
@@ -271,6 +404,13 @@ async def on_hub_roles_added(bot, member, added_role_ids):
                     f":warning: **{member.display_name}** was just given **{team}** on the "
                     f"hub, but I couldn't create an invite: {exc}. Fix that, then run "
                     f"`!invite_player {member.id}` here."), hub=member.guild)
+                continue
+            except DmsThrottled:
+                await _tell_mods(team_guild, (
+                    f":hourglass: **{member.display_name}** was just given **{team}** on the "
+                    f"hub, but Discord says I'm sending DMs too fast, so they have no invite "
+                    f"yet. Leave it an hour or so, then run `!send_invites {hunt.name}` here."),
+                    hub=member.guild)
                 continue
             if delivered is None:
                 continue

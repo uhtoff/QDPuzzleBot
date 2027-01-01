@@ -8235,7 +8235,8 @@ class Puzzles(commands.Cog):
         Each person gets a single-use invite to this server by DM, and the team
         role as soon as they arrive. Anyone already here or already invited is
         skipped, so re-running is safe; after the first run, anyone given the hub
-        role is DM'd automatically. Lists anyone whose DMs are closed; use
+        role is DM'd automatically. If Discord says the bot is sending DMs too
+        fast, it waits and carries on. Lists anyone whose DMs are closed; use
         `!invite_player` for them. Run in the bot channel. Admins/mods only."""
         if not (await self.check_is_bot_channel(ctx)):
             return
@@ -8250,9 +8251,10 @@ class Puzzles(commands.Cog):
             await ctx.send(f":x: **{hunt.name}** isn't tied to a hub role (only hunts made by "
                            "!setup_server are), so there's nobody to invite.")
             return
-        await ctx.send(f"⏳ Sending invites for **{hunt.name}**…")
+        await ctx.send(f"⏳ Sending invites for **{hunt.name}**, one every couple of seconds…")
         report = await team_invites.send_invites(self.bot, ctx.guild, hunt)
-        await ctx.send(team_invites.report_text(report))
+        for message in team_invites.report_messages(report):
+            await ctx.send(message)
 
     @commands.command()
     @commands.guild_only()

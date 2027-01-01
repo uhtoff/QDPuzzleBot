@@ -30,6 +30,7 @@ async def test_the_sweep_and_the_listener_together_send_one_invite():
     async def send(text):
         await gate.wait()   # hold the DM open so the other path can interleave
 
+    late.roles = [MagicMock(id=ROSTER)]
     late.send = AsyncMock(side_effect=send)
 
     hub = MagicMock()
