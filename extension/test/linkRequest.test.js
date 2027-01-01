@@ -4,25 +4,25 @@ import { isWebUrl, rememberedPageSheet, buildRequest, classifyPress, createLinkR
 const sheet = { spreadsheetId: "S", gid: "0" };
 
 describe("classifyPress", () => {
-  const base = { isSheet: false, isBoard: false, pageTab: null, linkUrl: null, url: "https://p/1" };
+  const base = { isSheet: false, isBoard: false, linked: false, linkUrl: null, url: "https://p/1" };
   it("sheetAndBoardDoNothing", () => {
     expect(classifyPress({ ...base, isSheet: true })).toBe("none");
     expect(classifyPress({ ...base, isBoard: true })).toBe("none");
-    expect(classifyPress({ ...base, isSheet: true, pageTab: sheet })).toBe("none");
+    expect(classifyPress({ ...base, isSheet: true, linked: true })).toBe("none");
   });
   it("a dashboard page that is not a board (the hunt list, settings) does nothing either", () => {
     expect(classifyPress({ ...base, isDashboard: true })).toBe("none");
-    expect(classifyPress({ ...base, isDashboard: true, pageTab: sheet })).toBe("none");
+    expect(classifyPress({ ...base, isDashboard: true, linked: true })).toBe("none");
     expect(classifyPress({ ...base, isDashboard: false })).toBe("picker");
     // A right-clicked link to a dashboard page is no puzzle's page; one to a hunt page still is.
     expect(classifyPress({ ...base, isDashboard: true, linkUrl: "https://dash/hunts", linkIsDashboard: true })).toBe("none");
     expect(classifyPress({ ...base, isDashboard: true, linkUrl: "https://p/file.pdf", linkIsDashboard: false })).toBe("picker");
   });
-  it("rememberedPageWithoutLinkOffersRelink", () => {
-    expect(classifyPress({ ...base, pageTab: sheet })).toBe("relink");
+  it("linkedPageWithoutLinkUrlOffersRelink", () => {
+    expect(classifyPress({ ...base, linked: true })).toBe("relink");
   });
-  it("rememberedPageWithLinkUrlOpensPicker", () => {
-    expect(classifyPress({ ...base, pageTab: sheet, linkUrl: "https://p/file.pdf" })).toBe("picker");
+  it("linkedPageWithLinkUrlOpensPicker", () => {
+    expect(classifyPress({ ...base, linked: true, linkUrl: "https://p/file.pdf" })).toBe("picker");
   });
   it("unknownGivesPicker", () => {
     expect(classifyPress(base)).toBe("picker");
@@ -32,7 +32,7 @@ describe("classifyPress", () => {
     expect(classifyPress({ ...base, linkUrl: "https://docs.google.com/spreadsheets/d/S/edit", linkIsSheet: true })).toBe("none");
     expect(classifyPress({ ...base, linkUrl: "https://x/hunts/h", linkIsBoard: true })).toBe("none");
     expect(classifyPress({ ...base, linkUrl: "mailto:a@b.c" })).toBe("none");
-    expect(classifyPress({ ...base, linkUrl: "javascript:void(0)", pageTab: sheet })).toBe("none");
+    expect(classifyPress({ ...base, linkUrl: "javascript:void(0)", linked: true })).toBe("none");
   });
   it("blankOrNonWebTabWithoutLinkDoesNothing", () => {
     for (const url of [undefined, "", "chrome://newtab/", "about:blank"]) {

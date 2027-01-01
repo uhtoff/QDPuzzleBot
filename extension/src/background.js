@@ -26,7 +26,7 @@ import { boardReuseTarget, createArrivals, handOverBoardLink } from "./lib/board
 import { createPanelHost } from "./lib/panelHost.js";
 import { isWebUrl, buildRequest, classifyPress, createLinkRequests, rememberedPageSheet, linkRequestFits } from "./lib/linkRequest.js";
 import { apiGet, apiSend, getOrigin } from "./api.js";
-import { PAGE_KEYS_PATH, keyTableUpdate, createKeyRefresher, grantedHuntSite, grantOfferFor, hiddenByHunt, huntOfSheet, huntSiteListed, isSiteGranted, judgeTab, matchPage, overrideNamesSheet, matchedForLog, normalisePageUrl, pressContext, resolvePage, siteOrigin, targetForLookup } from "./lib/pageKeys.js";
+import { PAGE_KEYS_PATH, applyLink, groupPageOf, linkedTo, keyTableUpdate, createKeyRefresher, grantedHuntSite, grantOfferFor, hiddenByHunt, huntOfSheet, huntSiteListed, isSiteGranted, judgeTab, matchPage, overrideNamesSheet, matchedForLog, normalisePageUrl, pressContext, resolvePage, siteOrigin, targetForLookup } from "./lib/pageKeys.js";
 import { presenceChannels, createPresenceSender } from "./lib/presence.js";
 import { createPageOverrides } from "./lib/pageOverrides.js";
 
@@ -88,7 +88,7 @@ let undo = null; // {prev, caches, count, timer} after Mark all read
 // `pageKeyTable`. `origin` says which dashboard it came from.
 let keyTable = { origin: null, hunts: [] };
 // "Show its chat here" choices: tabId + page URL -> {huntUid, puzzleId, sheetUrl}, kept in session
-// storage as `pageOverrideEntries`.
+// storage as `pageOverrideEntries`. A group's is {huntUid, groupId}.
 let overrides = createPageOverrides();
 // tabId -> how its granted hunt-site page was resolved (the snapshot's `pageMatch`); absent elsewhere.
 const pageMatches = new Map();
@@ -809,30 +809,55 @@ async function lookupDrawer(tabId, id, uid, windowId) {
   return true;
 }
 
-// A puzzle chosen for a hunt-site page (by key match or override). Same contract as lookup(). With a
-// sheet it is the remembered-page lookup of that sheet; a sheetless puzzle is looked up by id, its
-// entry valid while `keyed` is that id.
-async function lookupTarget(tabId, { puzzleId, sheetUrl }, windowId) {
-  const parsed = sheetUrl ? parseSheetUrl(sheetUrl) : null;
+// What a page was resolved to, when it is not a hunt (by link, key match, override or the tab's memory).
+// Same contract as lookup(). A puzzle with a sheet is the remembered-page lookup of that sheet; one
+// without is looked up by id, its entry valid while `keyed` is that id. A group (`groupId`) is looked up by
+// its id (`keyedGroup`): the server answers with its general chat or, when it has none, its target's.
+// Only its own chat is taken from the cache: a group just opened gets its chat, or its target, later.
+async function lookupTarget(tabId, { puzzleId = null, groupId = null, sheetUrl = null }, windowId) {
+  const parsed = !groupId && sheetUrl ? parseSheetUrl(sheetUrl) : null;
   if (parsed) return lookup(tabId, parsed, windowId, true);
   const token = lookupGen.begin(tabId);
   const cached = registry.get(tabId);
-  if (cached && cached.keyed === puzzleId) {
+  const mine = !!cached && (groupId ? cached.keyedGroup === groupId : cached.keyed === puzzleId);
+  if (mine && (!groupId || (cached.group_chat === true && cached.channel_id))) {
     if (registry.setWindow(tabId, windowId)) persist();
     return true;
   }
-  const res = await apiGet(puzzleChatPath(puzzleId));
+  const res = await apiGet(groupId ? "/api/groups/" + encodeURIComponent(groupId) + "/chat" : puzzleChatPath(puzzleId));
   if (!lookupGen.isCurrent(tabId, token)) return false;
+  if (mine && res.error && !res.authRequired && res.status !== 404) return true; // asked again in vain: keep what it shows
   registry.delete(tabId);
   failedFor.delete(tabId);
   if (res.authRequired) failures.set(tabId, "auth");
   else if (res.error || !res.puzzle) failures.set(tabId, res.status === 404 ? "notfound" : "error");
   else {
     failures.delete(tabId);
-    registry.set(tabId, { ...res.puzzle, bridge_enabled: res.bridge_enabled, page: true, keyed: puzzleId, windowId });
+    registry.set(tabId, { ...res.puzzle, bridge_enabled: res.bridge_enabled, page: true, ...(groupId ? { keyedGroup: groupId } : { keyed: puzzleId }), windowId });
   }
   persist();
   return true;
+}
+
+// Whose chat a remembered tab shows, as a lookupTarget target: the group whose own page it was opened on
+// (even for a puzzle with the same link), else the group or sheetless puzzle it was linked to. Null: its sheet.
+function rememberedTarget(rem) {
+  const group = groupPageOf(keyTable, rem?.url, currentHunt());
+  if (group) return { huntUid: group.huntUid, groupId: group.groupId };
+  return rem?.target ?? null;
+}
+
+// The name of what a remembered tab is linked to, or null when nothing here knows it.
+function rememberedName(tabId, rem) {
+  const hunts = keyTable.hunts;
+  const target = rem.target;
+  const rows = target?.groupId ? hunts.flatMap((h) => h.groups || []).filter((g) => g.id === target.groupId)
+    : hunts.flatMap((h) => h.puzzles || []).filter((p) => {
+      const sheet = parseSheetUrl(p.sheet_url ?? "");
+      return target ? p.id === target.puzzleId : !!sheet && sameSheet(sheet, rem);
+    });
+  const entry = registry.get(tabId);
+  return rows.length === 1 ? rows[0].name : entry?.page ? (entry.name ?? null) : null;
 }
 
 // The tab shows no puzzle: invalidate any in-flight lookup for its old URL and forget its entry.
@@ -940,13 +965,14 @@ async function refreshTab(tab, only, { redraw = false } = {}) {
   // (it is not forgotten: it shows again once its own hunt is current).
   const hunt = currentHunt();
   const rememberedTab = pageTabs.get(tabId);
-  const rememberedHidden = !!rememberedTab && hiddenByHunt(keyTable, hunt, huntOfSheet(keyTable, rememberedTab.spreadsheetId), rememberedTab.url || tab.url || "");
+  const rememberedHidden = !!rememberedTab && hiddenByHunt(keyTable, hunt, rememberedTab.target?.huntUid ?? huntOfSheet(keyTable, rememberedTab.spreadsheetId), rememberedTab.url || tab.url || "");
+  // What the tab is remembered for; its chat is its rememberedTarget, else its sheet's.
   const pageSheet = rememberedPageSheet({ remembered: rememberedHidden ? undefined : rememberedTab, isSheet: !!sheet, isBoard: board !== null });
   const huntUid = !sheet && !pageSheet ? board : null;
   // A board with a puzzle's drawer open (?puzzle=) shows that puzzle's chat.
   const drawerId = huntUid ? parseBoardPuzzleId(tab.url ?? "", origin) : null;
-  // A page on a granted hunt site shows its own puzzle: its exact stored link, then the override,
-  // then key match, then the remembered sheet on its own page (resolvePage). Ungranted sites, and
+  // A page on a granted hunt site shows its own puzzle: its exact stored link, then the override, then the
+  // group whose page it is, then key match, then the remembered sheet on its own page (resolvePage). Ungranted sites, and
   // every other URL, take the paths below unchanged.
   const url = tab.url ?? "";
   const onListedSite = !sheet && board === null && originOf(url) !== origin && huntSiteListed(keyTable, url);
@@ -976,7 +1002,7 @@ async function refreshTab(tab, only, { redraw = false } = {}) {
     // single only by the current hunt, does not outrank the override (resolvePage), so it stays.
     if (source === "exact" && override && overrides.delete(tabId, url)) persist();
     // A sheet link several puzzles share is looked up, and its cached entry checked, by the puzzle's id.
-    const target = targetForLookup(keyTable, shown);
+    const target = source === "remembered" ? rememberedTarget(remembered) : targetForLookup(keyTable, shown);
     // Another puzzle (or none): blank the panels before the lookup awaits, as a sheet navigation does,
     // so the composer cannot post to the old page's channel meanwhile.
     if (registry.get(tabId) && !pageEntryValid(registry.get(tabId), { target, source, remembered })) {
@@ -1001,8 +1027,10 @@ async function refreshTab(tab, only, { redraw = false } = {}) {
     if (!(await lookupHunt(tabId, huntUid, tab.windowId))) return; // superseded
   } else if (!sheet && !pageSheet) {
     forgetTab(tabId);
-  } else if (!(await lookup(tabId, sheet ?? pageSheet, tab.windowId, !sheet))) {
-    return; // superseded: the newer refresh delivers
+  } else {
+    const target = sheet ? null : rememberedTarget(pageSheet);
+    const done = target ? lookupTarget(tabId, target, tab.windowId) : lookup(tabId, sheet ?? pageSheet, tab.windowId, !sheet);
+    if (!(await done)) return; // superseded: the newer refresh delivers
   }
   const entry = registry.get(tabId);
   debugLog("match", { ...logUrl(url), source: how.source, kind: how.kind, huntUid: entry?.hunt_uid ?? null, puzzleId: entry?.id ?? null });
@@ -1198,12 +1226,12 @@ const queuePageReuse = (tabId, page) => {
   reuseChain = reuseChain.then(() => maybeReusePage(tabId, page)).catch(() => {});
 };
 
-// The normalised URL of the puzzle page the tab shows, for page folding: its exact stored link or a key
-// (or group) match to one puzzle, on a granted hunt site; else null. A remembered tab (opened or linked
+// The normalised URL of the page the tab shows, for page folding: a group's own page, or an exact stored link
+// or a key (or group) match to one puzzle, on a granted hunt site; else null. A remembered tab (opened or linked
 // for a puzzle) is not folded: closing it would lose that record.
 function pageFoldKey(tabId) {
   const pm = pageMatches.get(tabId);
-  if (!pm || (pm.source !== "exact" && pm.source !== "key") || pageTabs.get(tabId)) return null;
+  if (!pm || !["exact", "group", "key"].includes(pm.source) || pageTabs.get(tabId)) return null;
   return normalisePageUrl(pm.url) || null;
 }
 
@@ -1318,14 +1346,14 @@ chrome.runtime.onConnect.addListener((port) => {
   });
 });
 
-// "Show its chat here": the panel chose a puzzle for the page its tab is on, or (`general: true`
+// "Show its chat here": the panel chose a puzzle or a group for the page its tab is on, or (`general: true`
 // with the hunt's uid) the hunt's general chat. Kept only while the tab is still on that page, and
 // only for that page.
 async function showHere({ tabId, url, target }) {
   await ready;
   if (typeof tabId !== "number" || typeof url !== "string" || !target || typeof target !== "object") return;
   const general = target.general === true && typeof target.huntUid === "string" && !!target.huntUid;
-  if (!general && typeof target.puzzleId !== "number" && typeof target.sheetUrl !== "string") return;
+  if (!general && typeof target.groupId !== "number" && typeof target.puzzleId !== "number" && typeof target.sheetUrl !== "string") return;
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   const page = normalisePageUrl(url);
   if (!tab || !page || normalisePageUrl(tab.url ?? "") !== page) return; // the tab has moved on
@@ -1510,6 +1538,9 @@ async function openPuzzle(name, urls, senderTab) {
 // site the browser hides it, so a new tab opens as before.
 async function openPage(sheetUrl, puzzleUrl, senderTab) {
   const sheet = parseSheetUrl(sheetUrl);
+  // A group's page (from its chat's header) comes with no sheet: the tab is remembered for the group.
+  const held = sheet ? null : groupPageOf(keyTable, puzzleUrl, currentHunt());
+  const group = held && { huntUid: held.huntUid, groupId: held.groupId };
   const page = normalisePageUrl(puzzleUrl);
   const samePage = (u) => !!u && normalisePageUrl(u) === page;
   const inWindow = page ? await chrome.tabs.query({ windowId: senderTab.windowId }).catch(() => []) : [];
@@ -1526,6 +1557,10 @@ async function openPage(sheetUrl, puzzleUrl, senderTab) {
       if (had) overrides.delete(open.id, open.url);
       persist();
     }
+    if (!sheet && !had && group) {
+      pageTabs.add(open.id, null, puzzleUrl, group);
+      persist();
+    }
     const override = overrides.get(open.id, open.url);
     if (sheet && override && !overrideNamesSheet(keyTable, override, sheet) && overrides.delete(open.id, open.url)) persist();
     debugLog("open.reuse", { tabId: open.id, ...logUrl(puzzleUrl) });
@@ -1536,8 +1571,8 @@ async function openPage(sheetUrl, puzzleUrl, senderTab) {
   const created = await chrome.tabs
     .create({ url: puzzleUrl, windowId: senderTab.windowId, index: senderTab.index + 1, openerTabId: senderTab.id, active: true })
     .catch(() => null);
-  if (!created || !sheet) return;
-  pageTabs.add(created.id, sheet, puzzleUrl);
+  if (!created || (!sheet && !group)) return;
+  pageTabs.add(created.id, sheet, puzzleUrl, group);
   persist();
   refreshTab(created).catch(() => {});
 }
@@ -1588,12 +1623,17 @@ async function handleLinkPress(tab, info) {
     await ready;
     const origin = await getOrigin();
     const url = tab.url ?? "";
+    const hunt = currentHunt();
+    const rem = pageTabs.get(tab.id);
+    // Remembered for this same page (one remembered with no address counts on any: resolvePage).
+    const remHere = !!rem && (!rem.url || normalisePageUrl(rem.url) === normalisePageUrl(url));
+    const stored = linkedTo(keyTable, url, hunt);
     const kind = classifyPress({
       url,
       isSheet: !!parseSheetUrl(url),
       isBoard: parseHuntBoardUrl(url, origin) !== null,
       isDashboard: originOf(url) === origin,
-      pageTab: pageTabs.get(tab.id),
+      linked: !!stored || remHere,
       linkUrl: info?.linkUrl ?? null,
       linkIsSheet: !!(info?.linkUrl && parseSheetUrl(info.linkUrl)),
       linkIsBoard: !!(info?.linkUrl && parseHuntBoardUrl(info.linkUrl, origin) !== null),
@@ -1603,11 +1643,11 @@ async function handleLinkPress(tab, info) {
     pressedPages.set(tab.id, url);
     // The picker's hunt hint: the current hunt (the board last looked at, or a chat chosen in the picker), else the
     // hunt its panel last showed.
-    let hintUid = currentHunt();
+    let hintUid = hunt;
     for (const [p, windowId] of ports) {
       if (hintUid === null && windowId === tab.windowId && portHunt.has(p)) hintUid = portHunt.get(p);
     }
-    const req = { ...buildRequest({ kind, tab, info, hintUid }), ...pressContext(keyTable, url, grantedOrigins, dismissedSites, info?.linkUrl ?? null, currentHunt()) };
+    const req = { ...buildRequest({ kind, tab, info, hintUid }), ...pressContext(keyTable, url, grantedOrigins, dismissedSites, info?.linkUrl ?? null, hunt), ...(kind === "relink" ? { linkedTo: stored?.name ?? rememberedName(tab.id, rem) } : {}) };
     let delivered = false;
     for (const [p, windowId] of ports) {
       if (windowId !== tab.windowId) continue;
@@ -1635,18 +1675,38 @@ if (chrome.contextMenus?.onClicked) {
   });
 }
 
-// The panel linked a page: remember the tab against the puzzle's sheet, and open the
-// puzzle's URL beside it when the link came from a right-clicked link. Then only the opened tab
+// Write a link the panel just saved (or removed: `url` "") into the key table, so what it shows follows at
+// once. Any load already under way was asked for before the save and is dropped; the next one that
+// arrives replaces this (linkedPage and unlinkedPage start one).
+function noteLink(msg, url) {
+  if (typeof msg.puzzleId !== "number" && typeof msg.groupId !== "number") return;
+  keyGen++;
+  keyTable = applyLink(keyTable, { ...msg, puzzleId: msg.puzzleId ?? null, groupId: msg.groupId ?? null, url });
+  chrome.storage.session.set({ pageKeyTable: keyTable }).catch(() => {});
+}
+
+// What the panel linked, for the tab's record: only what has no sheet needs one.
+function linkTarget(msg, sheet) {
+  if (sheet || typeof msg.huntUid !== "string") return null;
+  if (typeof msg.groupId === "number") return { huntUid: msg.huntUid, groupId: msg.groupId };
+  return typeof msg.puzzleId === "number" ? { huntUid: msg.huntUid, puzzleId: msg.puzzleId } : null;
+}
+
+// The panel linked a page to a puzzle or a group: show it at once (noteLink), remember the tab for it, and
+// open the link beside it when it was a right-clicked link. Then only the opened tab
 // is remembered: the page the link was on is another page, never this puzzle's to close.
 async function linkedPage(msg) {
   const { tabId, windowId } = msg;
   if (typeof tabId !== "number") return;
+  const page = isWebUrl(msg.openUrl) ? msg.openUrl : typeof msg.pageUrl === "string" ? msg.pageUrl : "";
+  if (page) noteLink(msg, page);
   // Linking is a choice made in the picker: its hunt is the one the solver is working in.
   if (typeof msg.huntUid === "string" && msg.huntUid) {
     const linkedTab = await chrome.tabs.get(tabId).catch(() => null);
     selectHunt(msg.huntUid, linkedTab?.windowId ?? windowId ?? null);
   }
   const sheet = typeof msg.sheetUrl === "string" ? parseSheetUrl(msg.sheetUrl) : null;
+  const target = linkTarget(msg, sheet);
   let activeTab = null;
   if (isWebUrl(msg.openUrl)) {
     const source = await chrome.tabs.get(tabId).catch(() => null);
@@ -1660,31 +1720,39 @@ async function linkedPage(msg) {
       })
       .catch(() => null);
     if (created) {
-      if (sheet) pageTabs.add(created.id, sheet, msg.openUrl);
+      if (sheet || target) pageTabs.add(created.id, sheet, msg.openUrl, target);
       activeTab = created;
     }
   }
   if (!isWebUrl(msg.openUrl)) {
-    if (sheet) pageTabs.add(tabId, sheet, typeof msg.pageUrl === "string" ? msg.pageUrl : null);
+    if (sheet || target) pageTabs.add(tabId, sheet, typeof msg.pageUrl === "string" ? msg.pageUrl : null, target);
     else pageTabs.remove(tabId);
+    // A chat chosen for this page before gives way to what it was just linked to. Not where a group holds
+    // the page and a puzzle was linked: the link changes nothing that page shows.
+    if (typeof msg.groupId === "number" || !groupPageOf(keyTable, page, msg.huntUid ?? null)) overrides.delete(tabId, page);
   }
   persist();
   if (!activeTab) activeTab = await chrome.tabs.get(tabId).catch(() => null);
   if (activeTab) refreshTab(activeTab).catch(() => {});
+  await loadKeyTable({ refreshPanels: false });
+  await refreshPanelTabs(); // every window's: another may show the same page
 }
 
-// The panel removed a puzzle's link ("This isn't its page"): the tab is no longer remembered as that
-// puzzle's page, and the links are read afresh so the page re-matches at once (loadKeyTable redoes the panels).
+// The panel removed a puzzle's or group's link ("This isn't its page"): the tab is no longer remembered as its
+// page, and the links are read afresh so the page re-matches at once.
 async function unlinkedPage(msg) {
   const { tabId } = msg;
   const sheet = typeof msg.sheetUrl === "string" ? parseSheetUrl(msg.sheetUrl) : null;
   const had = typeof tabId === "number" ? pageTabs.get(tabId) : null;
-  if (had && sheet && sameSheet(had, sheet)) {
+  const gone = linkTarget(msg, null);
+  const isGone = (t) => !!t && !!gone && (gone.groupId ? t.groupId === gone.groupId : t.puzzleId === gone.puzzleId);
+  noteLink(msg, "");
+  if (had && ((sheet && sameSheet(had, sheet)) || isGone(had.target))) {
     pageTabs.remove(tabId);
     persist();
   }
-  await loadKeyTable();
-  // An unchanged table redoes no panel: redo this tab's all the same (it may only have been forgotten).
+  await loadKeyTable({ refreshPanels: false });
+  await refreshPanelTabs();
   const tab = typeof tabId === "number" ? await chrome.tabs.get(tabId).catch(() => null) : null;
   if (tab) await refreshTab(tab).catch(() => {});
 }
@@ -1777,6 +1845,7 @@ async function closeSolved(pressedHunt = null) {
       if (!res.puzzle.solved) continue;
       const { spreadsheetId, gid } = r.value.sheet;
       for (const tabId of pageTabsFor(pageTabs.entries(), spreadsheetId, gid)) {
+        if (groupPageOf(keyTable, pageTabs.get(tabId)?.url, res.puzzle.hunt_uid)) continue; // a group's page: never a puzzle's to close
         solved.push({ kind, tabId, spreadsheetId, puzzleId: res.puzzle.id, openedUrl: pageTabs.get(tabId)?.url ?? null, storedUrl: storedUrls.get(res.puzzle.id) ?? "" });
       }
       continue;

@@ -234,6 +234,10 @@ let wsTicket = false;
 let huntChannels = null;
 let huntChannelsH0 = null; // hunt h0's unread list, when a test serves one
 const solvedIds = new Set();
+// Group id -> the `puzzle` of its /api/groups/<id>/chat answer (absent: 404).
+let groupChats = {};
+// The group's own general chat, as the server answers it.
+const groupChat = (id, name, channel_id, more = {}) => ({ id: null, name: name + " (general)", solved: false, channel_id, sheet_url: null, hunt_uid: "h1", hunt_archived: false, group_id: id, group_chat: true, ...more });
 const BY_SHEET = { P1SS: 1, P2SS: 2, P3SS: 3 };
 const TABLE = {
   hunts: [
@@ -299,6 +303,8 @@ function fakeFetch() {
       }
       return answer;
     }
+    const group = /^\/api\/groups\/(\d+)\/chat$/.exec(u.pathname);
+    if (group && groupChats[group[1]]) return json(200, { puzzle: groupChats[group[1]], bridge_enabled: true });
     const byId = /^\/api\/puzzles\/(\d+)\/chat$/.exec(u.pathname);
     if (byId && Object.values(BY_SHEET).includes(Number(byId[1]))) {
       const id = Number(byId[1]);
@@ -343,6 +349,7 @@ beforeEach(async () => {
   huntChannels = null;
   huntChannelsH0 = null;
   solvedIds.clear();
+  groupChats = {};
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -2709,5 +2716,226 @@ describe("background: decision log (R-F)", () => {
     await settle();
     expect(fake.tabs.has(dup2)).toBe(false);
     expect(pcLines()).toEqual([]);
+  });
+});
+
+// Puzzle Chat 1.9: what a saved link shows, whose page a page is, and what a press offers.
+describe("background: linking a page (1.9)", () => {
+  const SITES = [ORIGIN + "/*", "https://*.puzzleboat.com/*"];
+  const P1 = "https://puzzleboat.com/index.php?f=showPuzzle&id=RMPLV";
+  const P2 = "https://puzzleboat.com/index.php?f=showPuzzle&id=QWERT";
+  const NEW = "https://puzzleboat.com/fresh/page";
+  const ROUND = "https://puzzleboat.com/rounds/garden";
+  // TABLE with changes: `puzzles`/`groups` map an id to fields to set; `add` is more groups.
+  const tableWith = ({ puzzles = {}, groups = {}, add = [] } = {}) => ({
+    hunts: TABLE.hunts.map((h) => ({
+      ...h,
+      puzzles: h.puzzles.map((p) => ({ ...p, ...puzzles[p.id] })),
+      groups: [...h.groups.map((g) => ({ ...g, ...groups[g.id] })), ...add],
+    })),
+  });
+  const roundTable = (more = {}) => tableWith({ ...more, groups: { 10: { url: ROUND } } });
+  let port;
+  let sent;
+  async function openOn(url, { permit = SITES, table = TABLE, tab = null } = {}) {
+    fake.permit(permit);
+    keyTableBody = table;
+    fake.chrome.commands = { onCommand: event() };
+    const tabId = tab ?? fake.existing(url, { active: true });
+    await start();
+    sent = [];
+    port = { name: "panel", onMessage: event(), onDisconnect: event(), postMessage: (m) => sent.push(m) };
+    fake.chrome.runtime.onConnect.fire(port);
+    await tell({ type: "get" });
+    return tabId;
+  }
+  const tell = async (msg) => {
+    port.onMessage.fire({ windowId: 1, ...msg });
+    await settle();
+  };
+  const press = async () => {
+    const [tab] = await fake.chrome.tabs.query({ active: true, windowId: 1 });
+    fake.chrome.commands.onCommand.fire("link-page", tab);
+    await settle();
+    return [...sent].reverse().find((m) => m.type === "link");
+  };
+  const showing = () => lastPuzzle(sent);
+  const linked = (tabId, more) => tell({ type: "linked", tabId, huntUid: "h1", openUrl: null, sheetUrl: null, ...more });
+
+  describe("a press", () => {
+    it("on another page than the one the tab was linked on opens the list", async () => {
+      const site = "https://elsewhere.example";
+      const tab = fake.existing(site + "/a", { active: true });
+      fake.chrome.storage.session.data.pageTabEntries = [[tab, { spreadsheetId: "P1SS", gid: "0", url: site + "/a" }]];
+      await openOn(null, { tab });
+      expect(await press()).toMatchObject({ kind: "relink", linkedTo: "P1" });
+      fake.navigate(tab, site + "/b");
+      await settle();
+      expect((await press()).kind).toBe("picker");
+      fake.navigate(tab, site + "/a#top");
+      await settle();
+      expect((await press()).kind).toBe("relink");
+    });
+    it("on a stored link says whose it is, remembered or not; a key match opens the list", async () => {
+      const tab = await openOn(P2);
+      expect(await press()).toMatchObject({ kind: "relink", linkedTo: "P2" });
+      fake.navigate(tab, P2 + "&part=2");
+      await settle();
+      expect((await press()).kind).toBe("picker");
+    });
+    it("on a group's page names the group, even where a puzzle has the same link", async () => {
+      groupChats = { 10: groupChat(10, "Garden", "70") };
+      await openOn(ROUND, { table: tableWith({ groups: { 10: { url: ROUND, name: "Garden" } }, puzzles: { 2: { url: ROUND } } }) });
+      expect(await press()).toMatchObject({ kind: "relink", linkedTo: "Garden" });
+    });
+  });
+
+  describe("a saved link", () => {
+    it("shows at once, before the links are read again, and a table loaded since decides", async () => {
+      const tab = await openOn(P1);
+      expect(showing().puzzle.id).toBe(1);
+      let release;
+      keyGate = (r) => (release = r);
+      await linked(tab, { puzzleId: 2, name: "P2", sheetUrl: sheet("P2SS", 0), pageUrl: P1, clearPuzzleIds: [1] });
+      expect(showing().puzzle.id).toBe(2);
+      release(); // it says the page is P1's after all (someone moved it back since)
+      await settle();
+      expect(showing().puzzle.id).toBe(1);
+    });
+    it("holds while the links cannot be read, until they can", async () => {
+      const tab = await openOn(P1);
+      keyStatus = 500;
+      await linked(tab, { puzzleId: 2, name: "P2", sheetUrl: sheet("P2SS", 0), pageUrl: P1, clearPuzzleIds: [1] });
+      expect(showing().puzzle.id).toBe(2);
+      fake.chrome.tabs.update(tab, { url: P1 });
+      await settle();
+      expect(showing().puzzle.id).toBe(2);
+    });
+    it("is not undone by links asked for before the save", async () => {
+      const tab = await openOn(P1);
+      const held = [];
+      keyGate = (r) => held.push(r);
+      fake.chrome.permissions.onAdded.fire({ origins: ["https://*.other.example/*"] }); // asks for the links
+      await settle();
+      expect(held).toHaveLength(1);
+      keyGate = null;
+      keyStatus = 500; // the load after the save fails
+      // The old answer lands while the save is being noted, before its own load begins.
+      const get = fake.chrome.tabs.get;
+      fake.chrome.tabs.get = async (id) => {
+        held.splice(0).forEach((r) => r());
+        await new Promise((r) => setTimeout(r, 5));
+        return get(id);
+      };
+      await linked(tab, { puzzleId: 2, name: "P2", sheetUrl: sheet("P2SS", 0), pageUrl: P1, clearPuzzleIds: [1] });
+      expect(showing().puzzle.id).toBe(2);
+    });
+    it("shows a puzzle that has no sheet, on an allowed site and on another", async () => {
+      const tab = await openOn(NEW, { table: tableWith({ puzzles: { 2: { sheet_url: null } } }) });
+      expect(showing().state).toBe("not_puzzle");
+      keyStatus = 500;
+      await linked(tab, { puzzleId: 2, name: "P2", pageUrl: NEW });
+      expect(showing().puzzle.id).toBe(2);
+    });
+    it("shows a puzzle that has no sheet on a site not allowed", async () => {
+      const url = "https://elsewhere.example/a";
+      const tab = await openOn(url, { permit: [ORIGIN + "/*"] });
+      await linked(tab, { puzzleId: 2, name: "P2", pageUrl: url });
+      expect(showing().puzzle.id).toBe(2);
+      expect((await press()).linkedTo).toBe("P2");
+    });
+    it("beats a chat chosen for the page before", async () => {
+      const tab = await openOn(NEW);
+      await tell({ type: "showHere", tabId: tab, url: NEW, target: { huntUid: "h1", puzzleId: 1, sheetUrl: sheet("P1SS", 0) } });
+      expect(showing().puzzle.id).toBe(1);
+      groupChats = { 10: groupChat(10, "Garden", "70") };
+      await linked(tab, { groupId: 10, name: "Garden", pageUrl: NEW });
+      expect(showing().puzzle.channel_id).toBe("70");
+    });
+    it("removed from a page shows there no more, for a group too", async () => {
+      groupChats = { 10: groupChat(10, "Garden", "70") };
+      const tab = await openOn(NEW);
+      await linked(tab, { groupId: 10, name: "Garden", pageUrl: NEW });
+      expect(showing().puzzle.channel_id).toBe("70");
+      keyStatus = 500;
+      await tell({ type: "unlinked", tabId: tab, huntUid: "h1", groupId: 10, sheetUrl: null });
+      expect(showing().state).toBe("not_puzzle");
+    });
+  });
+
+  describe("a group's page", () => {
+    beforeEach(() => {
+      groupChats = { 10: groupChat(10, "Garden", "70") };
+    });
+    it("shows the group's chat, and a puzzle's only where the solver chose it", async () => {
+      const tab = await openOn(ROUND, { table: roundTable({ puzzles: { 2: { url: ROUND } } }) });
+      expect(showing()).toMatchObject({ state: "chat", puzzle: { channel_id: "70", group_chat: true }, pageMatch: { source: "group" } });
+      await tell({ type: "showHere", tabId: tab, url: ROUND, target: { huntUid: "h1", puzzleId: 2, sheetUrl: sheet("P2SS", 0) } });
+      expect(showing().puzzle.id).toBe(2);
+      await tell({ type: "showHere", tabId: tab, url: ROUND, target: { huntUid: "h1", groupId: 10 } });
+      expect(showing().puzzle.channel_id).toBe("70");
+    });
+    it("goes on showing it when a puzzle is linked there too", async () => {
+      const tab = await openOn(ROUND, { table: roundTable() });
+      await linked(tab, { puzzleId: 2, name: "P2", sheetUrl: sheet("P2SS", 0), pageUrl: ROUND });
+      expect(showing().puzzle.channel_id).toBe("70");
+    });
+    it("keeps a puzzle's chat chosen there when that puzzle is then linked there", async () => {
+      const tab = await openOn(ROUND, { table: roundTable() });
+      const target = { huntUid: "h1", puzzleId: 2, sheetUrl: sheet("P2SS", 0) };
+      await tell({ type: "showHere", tabId: tab, url: ROUND, target });
+      await linked(tab, { puzzleId: 2, name: "P2", sheetUrl: sheet("P2SS", 0), pageUrl: ROUND });
+      expect(showing().puzzle.id).toBe(2);
+    });
+    it("with no chat yet says so, offers no reply, and asks again", async () => {
+      groupChats = { 10: groupChat(10, "Garden", null) };
+      const tab = await openOn(ROUND, { table: roundTable() });
+      expect(showing().state).toBe("no_channel");
+      expect(targetChannel(showing().state, showing().puzzle)).toBeNull();
+      groupChats = { 10: groupChat(10, "Garden", "70") };
+      fake.navigate(tab, ROUND);
+      await settle();
+      expect(showing().puzzle.channel_id).toBe("70");
+    });
+    it("with no chat of its own shows its target's", async () => {
+      groupChats = { 10: { id: 3, name: "P3", solved: false, channel_id: "23", hunt_uid: "h1", group_id: 10 } };
+      await openOn(ROUND, { table: roundTable() });
+      expect(showing().puzzle).toMatchObject({ id: 3, channel_id: "23" });
+    });
+    it("moving from a puzzle's page blanks the panel before the group's chat arrives", async () => {
+      const tab = await openOn(P1, { table: roundTable() });
+      const from = sent.length;
+      fake.navigate(tab, ROUND);
+      await settle();
+      const states = sent.slice(from).filter((m) => m.type === "puzzle").map((m) => [m.state, m.puzzle?.channel_id ?? null]);
+      expect(states[0]).toEqual(["loading", null]);
+      expect(states.at(-1)).toEqual(["chat", "70"]);
+    });
+    it("on a site not allowed is remembered for the tab", async () => {
+      const url = "https://elsewhere.example/round";
+      const tab = await openOn(url, { permit: [ORIGIN + "/*"] });
+      await linked(tab, { groupId: 10, name: "Garden", pageUrl: url });
+      expect(showing().puzzle.channel_id).toBe("70");
+      expect(await press()).toMatchObject({ kind: "relink", linkedTo: "G10" }); // the key table's name for it
+      expect(fake.chrome.storage.session.data.pageTabEntries).toEqual([[tab, { spreadsheetId: null, gid: null, url, target: { huntUid: "h1", groupId: 10 } }]]);
+    });
+    it("shows the group's chat where its address cannot be read, when opened as a puzzle's page", async () => {
+      fake.hideAddress((u) => u.startsWith("https://puzzleboat.com/"));
+      const tab = fake.existing(ROUND, { active: true });
+      fake.chrome.storage.session.data.pageTabEntries = [[tab, { spreadsheetId: "P2SS", gid: "0", url: ROUND }]];
+      await openOn(null, { tab, permit: [ORIGIN + "/*"], table: roundTable({ puzzles: { 2: { url: ROUND } } }) });
+      expect(showing().puzzle.channel_id).toBe("70");
+    });
+    it.each([["a group has", true], ["no group has", false]])("Close solved: a solved puzzle's tab on a page %s is kept: %s", async (_who, kept) => {
+      fake.hideAddress((u) => u.startsWith("https://puzzleboat.com/"));
+      const tab = fake.existing(ROUND, { active: true });
+      const board = fake.existing(`${ORIGIN}/hunts/h1`);
+      fake.chrome.storage.session.data.pageTabEntries = [[tab, { spreadsheetId: "P2SS", gid: "0", url: ROUND }]];
+      solvedIds.add(2);
+      await openOn(null, { tab, permit: [ORIGIN + "/*"], table: (kept ? roundTable : tableWith)({ puzzles: { 2: { url: ROUND } } }) });
+      fake.chrome.runtime.onMessage.fire({ action: "closeSolved", payload: {} }, { id: "ext", url: `${ORIGIN}/hunts/h1`, tab: { id: board, windowId: 1, index: 0 } });
+      await settle();
+      expect(fake.tabs.has(tab)).toBe(kept);
+    });
   });
 });
