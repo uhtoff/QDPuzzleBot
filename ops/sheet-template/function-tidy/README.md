@@ -1,7 +1,8 @@
 # Template named functions: tidy-up notes (2026-12-31, updated 2027-01-01)
 
-**Status:** the full merge is on hold. The small fixes were agreed 2027-01-01 and go into a new shared edit
-copy; its REFERENCE examples are done, the function edits are by hand. Nothing here is live.
+**Status (2027-01-01):** the user decided to do the FULL MERGE BEFORE MIT, in one master change, so the
+master stays as it is until then. The small fixes are in the shared edit copy and verified (110 functions).
+The merge itself is not started there. Nothing here is live.
 A new team member wants to add many formulas, so do one more reconciliation pass (below) before
 settling names. The repo is public: sheet links and ids are kept out of this folder on purpose.
 
@@ -13,12 +14,13 @@ settling names. The repo is public: sheet links and ids are kept out of this fol
 - Old hunt sheets keep their own copies; a change reaches new sheets only.
 
 ## Decided by the user
-- No big changes before MIT, but nothing broken or confusingly named should stay in the template.
+- Nothing broken or confusingly named should stay in the template. (The earlier "no big changes before
+  MIT" was overturned for this merge on 2027-01-01.)
 - A full rename that merges the two sets is fine to propose; credit the BFG author on REFERENCE.
 - `COMMON_LETTERS` is a better name than `LETTER_AND`. `EIGENLETTER` is a puzzle term: keep it.
 - One `BRAILLE` that works either way, like `MORSE`.
 
-## Small fixes before MIT (agreed; formulas in small-fixes.txt)
+## Small fixes before MIT (DONE in the edit copy; formulas in small-fixes.txt)
 Keep each name and its help text; replace the formula.
 
 | Function | Problem (seen in a sheet) | Fix |
@@ -33,7 +35,8 @@ Also: REFERENCE row 41's Braille formula has lost spaces and is wrong from U on;
 Delete `ROTATE` (identical to `CYCLE_STRING`; it shifts letters, not a grid) and `INDEX_INTO_WORD`
 (identical to `INDEX_INTO_SENTENCE`; it picks a word), and repoint their examples. Tell the team first.
 
-## Full merge (proposed for after MIT): 112 -> 95
+## Full merge (to do before MIT): 112 -> 95
+The edit copy is already at 110: `ROTATE` and `INDEX_INTO_WORD` are gone. Counts exclude new formulas.
 **Identical pairs, keep the first:** `PERIODIC`/`ATOMIC`, `INDEX_INTO_SENTENCE`/`INDEX_INTO_WORD`,
 `CYCLE_STRING`/`ROTATE`, `CYCLIC_ORDER`/`CYCLE_EXTRACT`, `ALPHABET`/`BFG_ALPHABET`,
 `COMMON_LETTERS` (from `BFG_COMMON_LETTERS`)/`BFG_LETTER_AND`.
