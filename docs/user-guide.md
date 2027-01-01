@@ -999,8 +999,8 @@ in it can be made its meta: see [How a hunt goes](#how-a-hunt-goes).
 
 - **When you create it:** pick the group under **Meta** in the **New puzzle** dialog.
 - **Afterwards:** use the [Matching view](#the-matching-view): tap the puzzle, then tap
-  its meta. Matching lists ordinary metas only. To put a puzzle in a plain group, a
-  capstone, a runaround or a meta of metas, an organiser drags its card in
+  its meta, or the plain group it belongs in. Metas of metas are listed there too.
+  Capstones and runarounds are not: to put a puzzle in one, an organiser drags its card in
   [Arrange](#the-arrange-board), or anyone can use the commands under
   [Tagging and placing answers](#tagging-and-placing-answers).
 
