@@ -32,6 +32,8 @@ PUZZLE = {"id": 9, "hunt_id": 10, "name": "SECRET-PUZZLE", "solved": 0, "channel
           "url": "https://secret.example/hunt/puzzle/secret-puzzle", "sheet_url": "https://sheet/SECRET",
           "google_sheet_id": "PSHEET", "on_solved_sheet": 0, "google_page_id": 3,
           "mini_of": None}
+GROUP = {"id": 3, "hunt_id": 10, "name": "SECRET-GROUP", "url": "https://secret.example/round",
+         "target_puzzle_id": None, "solved": False, "chat_channel_id": 902}
 MESSAGES = [{"id": 1, "content": "SECRET-MESSAGE", "author": "a"}]
 
 
@@ -53,6 +55,8 @@ def ask():
             get_puzzle_urls_for_hunts=AsyncMock(side_effect=lambda ids: [PUZZLE] if 10 in ids else []),
             find_puzzle_by_sheet=AsyncMock(return_value={"puzzle": PUZZLE, "hunt": HUNT}),
             find_hunts_by_sheet=AsyncMock(return_value=[HUNT]),
+            get_link_groups=AsyncMock(side_effect=lambda ids: [GROUP] if 10 in ids else []),
+            find_group_by_id=AsyncMock(return_value={"group": GROUP, "hunt": HUNT}),
             find_puzzle_by_id=AsyncMock(return_value={"puzzle": PUZZLE, "hunt": HUNT}),
             get_hunt_by_uid=AsyncMock(return_value=HUNT),
             get_hunt_puzzles=AsyncMock(return_value=[PUZZLE]),
@@ -93,6 +97,7 @@ READS = [
     ("puzzle by its sheet", "GET", "/api/puzzles/by-sheet?spreadsheet=PSHEET&gid=3", None),
     ("puzzle chat by id", "GET", "/api/puzzles/9/chat", None),
     ("hunt general chat", "GET", "/api/hunts/SECRETUID/chat", None),
+    ("group chat", "GET", "/api/groups/3/chat", None),
     ("hunt puzzle list", "GET", "/api/hunts/SECRETUID/puzzles", None),
     ("channel messages", "GET", "/api/channels/901/messages?limit=50", None),
     ("picker: which hunt and puzzles", "POST", "/api/page-match",
@@ -170,6 +175,15 @@ async def test_the_link_routes_gate_answers_by_team_role(who, allowed):
     assert (err is None) is allowed
     if allowed:
         assert ctx["hunt"]["uid"] == "SECRETUID"
+
+
+async def test_linking_and_unlinking_a_group_need_the_team_role(ask):
+    for body in ({"url": "https://x.example/p", "expected_url": ""},
+                 {"unlink": True, "expected_url": GROUP["url"]}):
+        for who in (OUTSIDER, STRANGER):
+            status, text, _ = await ask(who, "actions", "POST", "/api/groups/3/link", body,
+                                        get_hunt_for_tag_group=AsyncMock(return_value=HUNT))
+            assert (status, text.strip()) == (403, '{"error":"forbidden"}'), body
 
 
 async def test_an_attachment_needs_the_team_role(ask):

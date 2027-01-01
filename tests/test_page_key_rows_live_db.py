@@ -49,6 +49,20 @@ def test_get_page_key_rows_against_the_real_schema():
         assert all(r["sheet_url"] for r in puzzles)
         assert {(r["puzzle_id"], r["group_id"]) for r in tags} == {(p1, g), (p2, g)}
         assert all(r["target_puzzle_id"] == p1 and r["hunt_id"] == hunt for r in tags)
+        empty = _exec("INSERT INTO tag_group (hunt_id, name, url) VALUES (%s, 'Empty', 'https://k.ex/r')",
+                      (hunt,))
+        _exec("UPDATE puzzles SET solved = 1 WHERE id = %s", (p1,))
+        mydb.commit()
+        assert asyncio.run(data.get_link_groups([])) == []
+        groups = asyncio.run(data.get_link_groups([hunt]))
+        assert groups == [
+            {"id": g, "hunt_id": hunt, "name": "", "url": "", "target_puzzle_id": p1, "solved": True},
+            {"id": empty, "hunt_id": hunt, "name": "Empty", "url": "https://k.ex/r",
+             "target_puzzle_id": None, "solved": False}]
+        assert [x["solved"] for x in groups] == [True, False] and groups[0]["solved"] is True
+        found = asyncio.run(data.find_group_by_id(empty))
+        assert (found["group"]["name"], found["hunt"]["id"]) == ("Empty", hunt)
+        assert asyncio.run(data.find_group_by_id(hidden)) is None
         assert all(set(r) == {"puzzle_id", "group_id", "hunt_id", "name", "target_puzzle_id"}
                    for r in tags)
     finally:

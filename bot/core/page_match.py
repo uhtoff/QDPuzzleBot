@@ -108,23 +108,36 @@ def _tokens(text: str) -> set[str]:
     return {t for t in re.findall(r"[a-z0-9]+", plain.lower()) if len(t) >= 2}
 
 
+def page_score(name: str, title: str, page_url: str) -> float:
+    """How alike *name* and the page are, 0 to 1: the words they share (the page's
+    are its title's and its address's last segment's)."""
+    page_tokens = _tokens(title or "") | _tokens(comparable_url(page_url).rpartition("/")[2])
+    name_tokens = _tokens(name)
+    union = name_tokens | page_tokens
+    return len(name_tokens & page_tokens) / len(union) if union else 0.0
+
+
+def rank_groups(groups: list[dict], title: str, page_url: str) -> list[dict]:
+    """``{id, name, url, solved, score}`` for *groups* (data.get_link_groups rows):
+    those with no link first, then the closest name, unsolved, name."""
+    out = [{"id": g["id"], "name": g["name"], "url": g["url"], "solved": g["solved"],
+            "score": page_score(g["name"], title, page_url)} for g in groups]
+    out.sort(key=lambda g: (bool(g["url"]), -g["score"], g["solved"], g["name"].casefold()))
+    return out
+
+
 def rank_puzzles(puzzles: list[dict], hunt: dict, title: str,
                  page_url: str) -> list[RankedPuzzle]:
-    last_segment = comparable_url(page_url).rpartition("/")[2]
-    page_tokens = _tokens(title or "") | _tokens(last_segment)
     out: list[RankedPuzzle] = []
     for p in puzzles:
         name = p.get("name") or ""
-        name_tokens = _tokens(name)
-        union = name_tokens | page_tokens
-        score = len(name_tokens & page_tokens) / len(union) if union else 0.0
         out.append(RankedPuzzle(
             id=p["id"], name=name, url=p.get("url") or "",
             url_is_guess=url_is_guess(p.get("url"), hunt.get("url"),
                                       hunt.get("puzzle_prefix"),
                                       sep_or_default(hunt.get("url_sep")), name),
             solved=bool(p.get("solved")), sheet_url=p.get("sheet_url"),
-            score=score))
+            score=page_score(name, title, page_url)))
     out.sort(key=lambda r: (not r.url_is_guess, -r.score, r.solved, r.name.casefold()))
     return out
 

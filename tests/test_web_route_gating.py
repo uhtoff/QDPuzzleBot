@@ -226,6 +226,7 @@ UNGATED_REMAINDER = [
     ("GET", "/evidence"),
     ("GET", "/extension/csrf"),
     ("GET", "/extension/ws-ticket"),
+    ("GET", "/groups/<int:group_id>/chat"),
     ("GET", "/guilds"),
     ("GET", "/hunts"),
     ("GET", "/hunts/<uid>"),

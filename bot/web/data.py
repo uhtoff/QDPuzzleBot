@@ -223,6 +223,23 @@ async def get_page_key_rows(hunts: list[dict]) -> tuple[list[dict], list[dict]]:
     return puzzles, tags
 
 
+async def get_link_groups(hunt_ids: list[int]) -> list[dict]:
+    """``{id, hunt_id, name, url, target_puzzle_id, solved}`` for every visible
+    group of *hunt_ids*, one with no puzzles included, by id; ``[]`` for no hunts.
+    ``url`` is the group's own page ("" for none); ``solved`` is its target's."""
+    if not hunt_ids:
+        return []
+    marks = ", ".join(["%s"] * len(hunt_ids))
+    rows = await fetch_all(
+        "SELECT g.id, g.hunt_id, g.name, g.url, g.target_puzzle_id, t.solved "
+        "FROM tag_group g LEFT JOIN puzzles t ON t.id = g.target_puzzle_id "
+        f"WHERE g.hunt_id IN ({marks}) AND COALESCE(g.type, '') <> 'Minimeta' ORDER BY g.id",
+        tuple(hunt_ids))
+    return [{"id": r["id"], "hunt_id": r["hunt_id"], "name": r["name"] or "",
+             "url": r["url"] or "", "target_puzzle_id": r["target_puzzle_id"],
+             "solved": bool(r["solved"])} for r in rows]
+
+
 async def get_hunt_by_uid(uid):
     return await fetch_one(
         "SELECT id, uid, name, url, guild_id, role_id, roster_role_id, archived, "
@@ -525,6 +542,15 @@ async def sheet_file_kind(hunt_id, spreadsheet_id):
 _NOT_READ = object()
 
 
+async def _chat_hunt(hunt_id):
+    """The hunt row the extension's chat replies need (access, sheets), or None."""
+    return await fetch_one(
+        "SELECT id, uid, name, guild_id, role_id, roster_role_id, archived, "
+        "google_sheet_id, solved_sheet_id, sheet_mode, drive_folder_id FROM hunts WHERE id = %s",
+        (hunt_id,),
+    )
+
+
 async def _with_parent_and_hunt(match, recorded=_NOT_READ):
     """``{"puzzle", "hunt", "file_kind"}`` for a matched puzzle row, a mini
     resolved to its parent minimeta (its chat lives there); None if anything is
@@ -539,11 +565,7 @@ async def _with_parent_and_hunt(match, recorded=_NOT_READ):
             (match["mini_of"],))
         if match is None:
             return None
-    hunt = await fetch_one(
-        "SELECT id, uid, name, guild_id, role_id, roster_role_id, archived, "
-        "google_sheet_id, solved_sheet_id, sheet_mode, drive_folder_id FROM hunts WHERE id = %s",
-        (match["hunt_id"],),
-    )
+    hunt = await _chat_hunt(match["hunt_id"])
     if hunt is None:
         return None
     known: "str | None"
@@ -561,6 +583,16 @@ async def _with_parent_and_hunt(match, recorded=_NOT_READ):
                         on_solved_sheet=bool(match["on_solved_sheet"])),
         known)
     return {"puzzle": match, "hunt": hunt, "file_kind": kind}
+
+
+async def find_group_by_id(group_id):
+    """``{"group", "hunt"}`` for a visible group, for its chat; None if unknown or
+    hidden (Minimeta). Access to the hunt is the caller's job."""
+    group = await fetch_one(
+        "SELECT id, hunt_id, name, url, chat_channel_id, target_puzzle_id FROM tag_group "
+        "WHERE id = %s AND COALESCE(type, '') <> 'Minimeta'", (group_id,))
+    hunt = None if group is None else await _chat_hunt(group["hunt_id"])
+    return None if hunt is None else {"group": group, "hunt": hunt}
 
 
 async def find_puzzle_by_id(puzzle_id):

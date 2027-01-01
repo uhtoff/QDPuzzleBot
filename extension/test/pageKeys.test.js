@@ -102,6 +102,21 @@ describe("matchPage", () => {
   it("skips a group whose target is missing", () => {
     expect(matchPage(table, "https://oot.ex/oot/adultlink/x").kind).toBe("none");
   });
+  it("a plain group, and a group's own link, change no match (1.8.0 reads the 1.9 server's table)", () => {
+    const before = { hunts: [{ uid: "h", name: "H", team: null, sites: ["s.ex"],
+      puzzles: [{ id: 1, name: "P1", url: "https://s.ex/p/one", keys: ["alphaone"] }, { id: 2, name: "M", url: "", keys: [] }],
+      groups: [{ id: 5, name: "G", target_puzzle_id: 2, keys: ["roundword"] }] }] };
+    const after = structuredClone(before);
+    after.hunts[0].groups[0].url = "https://s.ex/rounds/gee";
+    after.hunts[0].groups.push({ id: 6, name: "Plain", url: "https://s.ex/p/one", target_puzzle_id: null, keys: [] });
+    const pages = { "https://s.ex/p/one": "exact", "https://s.ex/x/alphaone": "puzzle", "https://s.ex/roundword/hint": "group", "https://s.ex/rounds/gee": "none" };
+    for (const [url, kind] of Object.entries(pages)) {
+      const was = matchPage(before, url);
+      const now = matchPage(after, url);
+      expect(was.kind, url).toBe(kind);
+      expect({ ...now, group: now.group?.id }, url).toEqual({ ...was, group: was.group?.id });
+    }
+  });
   it("is none off-site or without a key", () => {
     expect(matchPage(table, "https://other.ex/rmplv").kind).toBe("none");
     expect(matchPage(table, "https://puzzleboat.com/index.php").kind).toBe("none");
