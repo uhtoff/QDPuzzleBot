@@ -607,7 +607,8 @@ new version adds and how to update straight away.
 
 <img src="img/userguide/26-panel-update.png" alt="The update notice in the panel" width="400">
 
-This guide describes version **1.8.0**. A few things are worth setting once in the
+This guide describes version **1.9.0**; an older copy has no group pages and no **Reference
+sheet** icon. A few things are worth setting once in the
 extension's **Options** (right-click the toolbar button → Options, or your browser's
 extensions page):
 
@@ -630,7 +631,8 @@ Once open (and, in Chrome, pinned) the panel follows the tab you are looking at:
 | The hunt board on the dashboard | the hunt's general channel; while a puzzle's drawer is open, that puzzle's chat |
 | The hunt's own spreadsheet (Reference, Meta Matching) | the hunt's general channel |
 | A puzzle's page on the hunt site | that puzzle's chat, once the page is known to be that puzzle's (see below) |
-| Anything else | "This page isn't linked to a puzzle", with the unread bar still on top |
+| A group's own page on the hunt site | that group's [general chat](#the-idea), once the page is linked to the group, even if it is also a puzzle's page |
+| Anything else | "This page isn't linked to a puzzle or a group", with the unread bar still on top |
 
 A page on the hunt site is known to be a puzzle's when you opened it from the dashboard
 (the **Puzzle page** icon or **Open puzzle as a tab group**), when you have
@@ -638,8 +640,9 @@ A page on the hunt site is known to be a puzzle's when you opened it from the da
 [allowed the hunt's site](#chat-on-the-puzzles-own-pages), which covers every page however
 you got there.
 
-The panel's header has the same three icons wherever you are: **Spreadsheet**, **Discord**
-and **Puzzle page** (the puzzle piece), each shown when the puzzle has one. They belong to
+The panel's header has the same icons wherever you are: **Spreadsheet**, **Discord**,
+**Puzzle page** (the puzzle piece; **Group page** on a group's chat) and **Reference sheet**
+(the book: the hunt's Reference tab), each shown when there is one. The first three belong to
 the chat the panel is showing: while you [read another puzzle's chat](#the-unread-list),
 they go to that puzzle, not the one in your tab. Each switches to a tab already showing it and only
 opens a new tab when there is none (Ctrl+click or middle-click always opens a new one).
@@ -670,7 +673,7 @@ with Discord's APP tag.
 ### The unread list
 
 A bar at the top of the panel counts the hunt's chats with new messages ("New in 4
-puzzles · 9 unread"). Click it to unfold the list: every puzzle, each group's
+chats · 9 unread"). Click it to unfold the list: every puzzle, each group's
 [general chat](#the-idea) (listed as "Plum (general)") and the hunt's general channel, not
 only ones you have open, newest first, five to a page, with a count, the latest message and
 how long ago. Click the bar again to fold it away.
@@ -680,13 +683,14 @@ how long ago. Click the bar again to fold it away.
   solve show on a third line.
 - **Click a row** to read that chat in the panel without leaving your tab. A bar says
   you're looking at a different chat: **← Back to** returns to your tab's puzzle, **Go to
-  puzzle ↗** goes to the one you're reading. The header's icons are that puzzle's too, so
-  **Spreadsheet**, **Discord** and **Puzzle page** open the chat you're reading.
+  puzzle ↗** (**Go to its tab ↗** for a general chat) goes to the one you're reading. The
+  header's **Spreadsheet**, **Discord** and **Puzzle page** icons are that puzzle's too.
 
   <img src="img/userguide/25-panel-peek.png" alt="Reading another puzzle's chat" width="400">
-- **A group's general chat** reads and replies like any other. It has no sheet or puzzle
-  page, so its header shows only **Discord**, and going to it (**Go to puzzle ↗**, or **↗**
-  on its row) opens the hunt board, as for the hunt's general channel.
+- **A group's general chat** reads and replies like any other. It has no sheet of its own;
+  its header shows **Discord**, **Reference sheet** and, once the group has a page,
+  **Group page**. Going to it (**Go to its tab ↗**, or **↗** on its row) opens the hunt
+  board, as for the hunt's general channel.
 - **Ctrl/⌘-click, middle-click or ↗** on a row goes straight to the puzzle's tab, opening
   its sheet if needed.
 - **Mark all read** clears the list (with **Undo** for a few seconds).
@@ -790,31 +794,37 @@ with **Choose a puzzle**, which opens the same list.
 link always shows that puzzle, so the list there starts with **This isn't X's page** →
 **Remove its link** instead. After a confirmation that puzzle is left with no link, and
 the page goes back to matching by its words or id. Or press **Make this its page** on the
-right puzzle to move the link straight to it.
+right puzzle to move the link straight to it. On a group's page the button under the heading
+is **Not this group?**, and the same list lets you remove the group's link.
 
 <img src="img/userguide/22c-panel-remove-link.png" alt="Removing a wrong link" width="400">
 
 ### Link a page to its puzzle
 
 If the bot guessed a puzzle's address wrongly, or the puzzle has no address yet, fix it
-from the page itself. Open the puzzle's page on the hunt site, then do any one of these:
+from the page itself. A group can have a page too: link a round's own page to the group, and
+the group's general chat shows there. Open the page on the hunt site, then do any one of these:
 
 - press the extension's toolbar button,
-- right-click the page and choose **This is the page for…**, or
+- right-click the page and choose **Link this page to…**, or
 - press **Alt+Shift+L**.
 
-The panel lists the hunt's puzzles under **This is the page for…**. Puzzles with no
-address yet, or still on the bot's guess, come first, best title match first; puzzles
-whose link was set by hand follow, marked *set*. Type in **Filter
-puzzles** to narrow the list, then press **Make this its page** on the right puzzle. (If
-the list is for the wrong hunt, **Change** beside the hunt's name picks another.)
+The panel lists the hunt's puzzles and groups together under **Link this page to…**, with
+groups marked *group*. Those with no address yet, or still on the bot's guess, come first,
+best title match first; those whose link was set by hand follow, marked *set*. Type in
+**Filter puzzles and groups** to narrow the list, then press **Make this its page** on the
+right one. Its chat shows at once. (If the list is for the wrong hunt, **Change hunt** under
+the hunt's name picks another.)
 
 <img src="img/userguide/21-panel-link-page.png" alt="Linking a page to its puzzle" width="400">
 
-- If that puzzle already has a hand-set link, the panel asks whether to **Replace** it.
+- If that puzzle or group already has a hand-set link, the panel asks whether to **Replace** it.
 - If the address is already another puzzle's link (or several puzzles'), the panel asks
   whether to move it: the puzzle you picked gets the link and the others' links are
-  cleared. Cancel leaves everything as it was. Clearing does not reach other teams.
+  cleared. Cancel leaves everything as it was. Clearing does not reach other teams. The same
+  goes for a group and another group's page.
+- One page can be a puzzle's and a group's at once, and linking one leaves the other alone.
+  It shows the group's general chat; the puzzle's chat is still on its sheet.
 - If the panel says the link saved but the puzzle's sheet still shows the old one, choose
   the puzzle again to update the sheet.
 
@@ -822,12 +832,13 @@ the list is for the wrong hunt, **Change** beside the hunt's name picks another.
 link points to, without opening it first. The link then opens in a new tab beside the
 page, with the puzzle's chat on the new tab.
 
-On a page the extension already knows, pressing the toolbar button offers **Link this page
-to a different puzzle** instead.
+On a page the extension already knows, pressing the toolbar button says what it is
+("Linked to Duck Pond") with **Change** beside it, which opens the list.
 
 **Other teams get your links.** On a hunt that several teams share, the link also reaches
 the other teams' puzzle of the same name when theirs has no address or is still the bot's
-guess. A puzzle another team creates later picks up the link. Once a team's puzzle has a
+guess, and the other teams' group of the same name when theirs has none. A puzzle or group
+another team creates later picks up the link. Once a team's puzzle has a
 link, another team's change never replaces it, so if you correct a link you shared, the
 other teams keep the earlier one until they fix it.
 
@@ -861,12 +872,12 @@ tab as usual, so you can keep several puzzles open side by side.
 
 Pages on sites you haven't allowed that you opened from Discord or the sheet stay open. A
 window is never left empty, and a page you told the panel belongs to a different puzzle is
-kept.
+kept. So is a group's page, even when it is also a solved puzzle's.
 
 ### If you are in more than one hunt
 
 The extension follows one hunt at a time for the whole browser: the hunt whose board you
-last looked at (or the one you chose in the **This is the page for…** list). On that
+last looked at (or the one you chose in the **Link this page to…** list). On that
 hunt's own site only its chat is shown, and the unread list is that hunt's whenever your
 tab isn't a puzzle of another. To switch hunts, open the other hunt's board.
 
@@ -880,7 +891,7 @@ tab isn't a puzzle of another. To switch hunts, open the other hunt's board.
   to puzzles inside your browser and not sent anywhere.
 - A page's address and title are sent to the dashboard when you ask to link it (the
   toolbar button, **Alt+Shift+L** or the right-click item, on a page that isn't a sheet or
-  the dashboard: they are sent to build the list of puzzles, even if you then cancel) and
+  the dashboard: they are sent to build the list of puzzles and groups, even if you then cancel) and
   when you correct a match with **Not this puzzle?**.
 
 It never reads the contents of a sheet or a page. The full policy is the **Privacy** link
@@ -2564,14 +2575,14 @@ in the [Matching view](#the-matching-view).
 **I typed the wrong answer.** Open the solve window again (the red icon on a solved
 puzzle's row) and use the pencil on the answer's chip, or **Mark unsolved**.
 
-**The panel says "This page isn't linked to a puzzle".** On a sheet: the sheet isn't one
+**The panel says "This page isn't linked to a puzzle or a group".** On a sheet: the sheet isn't one
 of the hunt's puzzle sheets, or the extension can't see Sheets tabs (Options → **Allow
 access to Google Sheets**). On the hunt site: allow the site, or press the toolbar button
-and pick the puzzle. See [What the panel shows](#what-the-panel-shows).
+and pick the puzzle or group. See [What the panel shows](#what-the-panel-shows).
 
 **The panel shows the wrong puzzle's chat.** On a hunt site you have allowed, press
 [Not this puzzle?](#not-this-puzzle) under the panel's heading. Anywhere else, press the
-toolbar button and choose **Link this page to a different puzzle**.
+toolbar button and press **Change**.
 
 **The panel says "Log in to the dashboard".** Log in to the dashboard in the same browser
 profile. If it says it can't reach the dashboard, check the address in the extension's

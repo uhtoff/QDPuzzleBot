@@ -24,7 +24,7 @@ export function PrivacyPolicy({ site }: { site: SiteInfo }) {
       <Stack gap="md">
         <Title order={1}>Privacy policy</Title>
         <Text c="dimmed" size="sm">
-          Last updated: 31 December 2026
+          Last updated: 1 January 2027
         </Text>
 
         <Title order={3}>Who runs this</Title>
@@ -86,19 +86,19 @@ export function PrivacyPolicy({ site }: { site: SiteInfo }) {
           <List.Item>
             It also reads the address and title of the page you are on, or the address of the
             link you right-click, but only when you press its toolbar button, use its shortcut
-            (Alt+Shift+L) or choose &ldquo;This is the page for&hellip;&rdquo; from the
+            (Alt+Shift+L) or choose &ldquo;Link this page to&hellip;&rdquo; from the
             right-click menu, and only until that tab navigates.
           </List.Item>
           <List.Item>
-            When the &ldquo;This is the page for&hellip;&rdquo; picker opens, it sends that address
-            and the page&apos;s title (or any text you have selected) to this dashboard, to find the hunt and rank its puzzles. This happens
+            When the &ldquo;Link this page to&hellip;&rdquo; picker opens, it sends that address
+            and the page&apos;s title (or any text you have selected) to this dashboard, to find the hunt and rank its puzzles and groups. This happens
             before you choose, and even if you cancel. Choosing &ldquo;Make this its page&rdquo;
-            for a puzzle saves the address as that puzzle&apos;s link. On a hunt site you have
+            for a puzzle or a group saves the address as its link. On a hunt site you have
             allowed, &ldquo;Show its chat here&rdquo; saves nothing on the dashboard: it only sets
-            which puzzle&apos;s chat the panel shows for this page, and the choice may be logged
+            which chat the panel shows for this page, and the choice may be logged
             as a correction.
           </List.Item>
-          <List.Item>It shows that puzzle&apos;s chat.</List.Item>
+          <List.Item>It shows that puzzle&apos;s or group&apos;s chat.</List.Item>
           <List.Item>
             While you are signed in, it tells this dashboard which puzzles have their sheet or
             puzzle page in the front tab of your browser windows, so the board can show how many

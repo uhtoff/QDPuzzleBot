@@ -704,7 +704,8 @@ puzzle's link (user, 2026-12-31; spec `docs/superpowers/specs/2026-12-31-extensi
   set (`share`) and when a group is made (`fill_from_teams`). Any new way of making a visible group
   calls `fill_from_teams` after its first commit. Clearing is never shared.
 - `/api/page-keys` lists every group, plain and empty ones too. 1.8.0 skips a group whose target it
-  cannot find; `extension/test/pageKeys.test.js` pins that.
+  cannot find; `extension/test/pageKeys.test.js` pins that against a frozen copy of 1.8.0's matcher
+  (`test/fixtures/pageKeys-1.8.0.js`): do not update that copy.
 - `GET /api/groups/<id>/chat` gives the group's chat, or its target's own reply when it has none.
 - **`hunts.reference_sheet_page_id` (migration 097) is the REFERENCE tab's id, and 0 is a real one:**
   test for None. The bot finds it once by title (`ensure_reference_page`: when a hunt is made, at
@@ -764,6 +765,11 @@ And wherever the view tabs give way to the view picker (below Mantine's `md`): *
 **New group** are one **New** menu beside the picker (`CreateControls` `merged`).
 
 A laptop has none of these. Do not "tidy" them onto it: it has the room, and each costs a click.
+
+- **In the extension the key table is the one place that says what a page is** (`lib/pageKeys.js`).
+  A saved link is written into it at once (`applyLink`), then the table is reloaded. Do not keep a
+  linked page anywhere else: a tab's remembered target is only used when the table has no group there.
+- A group's page names no puzzle, so Close solved keeps it and the correction log is not told.
 
 ## Hunt sites, teams and page matching: what we deliberately do not guard against
 

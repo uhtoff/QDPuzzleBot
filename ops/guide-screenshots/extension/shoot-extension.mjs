@@ -44,7 +44,7 @@ const puzzles = [
 const P = (name) => puzzles.find((p) => p[0] === name);
 const puzzleObj = (name, extra = {}) => {
   const p = P(name);
-  return { id: Number(p[1]), name, solved: p[3], solution: p[4], channel_id: "9" + p[1], discord_url: "https://discord.com/channels/1/9" + p[1], sheet_url: "https://docs.google.com/spreadsheets/d/carnival" + p[1] + "/edit", page_url: `https://${SITE}/puzzles/${name.toLowerCase().replace(/[^a-z]+/g, "-")}`, hunt_uid: HUNT, hunt_archived: false, sheet_mode: null, hunt_chat: false, bridge_enabled: true, ...extra };
+  return { id: Number(p[1]), name, solved: p[3], solution: p[4], channel_id: "9" + p[1], discord_url: "https://discord.com/channels/1/9" + p[1], sheet_url: "https://docs.google.com/spreadsheets/d/carnival" + p[1] + "/edit", page_url: `https://${SITE}/puzzles/${name.toLowerCase().replace(/[^a-z]+/g, "-")}`, hunt_sheet_url: "https://docs.google.com/spreadsheets/d/carnivalhunt/edit#gid=0", hunt_uid: HUNT, hunt_archived: false, sheet_mode: null, hunt_chat: false, bridge_enabled: true, ...extra };
 };
 
 const msg = (author, content, minAgo, extra = {}) => ({ id: id(), kind: 0, author_name: author, author_avatar: `https://avatars.example/${author}.svg`, content, created_at: iso(minAgo), embeds: [], attachments: [], ...extra });
@@ -74,8 +74,9 @@ const unreadRows = [
 const unreadMsg = { type: "unread", huntUid: HUNT, huntName: null, rows: unreadRows, totals: { puzzles: 4, messages: 9, solved: 1 }, undo: 0, peek: null };
 const snapshot = (name, extra = {}) => ({ type: "puzzle", tabId: 7, puzzle: puzzleObj(name), channelNames: {}, state: "chat", peek: null, grantSite: null, pageMatch: null, ...extra });
 
-const pickerPuzzles = puzzles.map((p, i) => ({ id: Number(p[1]), name: p[0], url: i === 3 ? `https://${SITE}/puzzles/ring-toss` : i === 2 ? `https://${SITE}/puzzles/duck-pond` : `https://${SITE}/puzzles/${p[0].toLowerCase().replace(/[^a-z]+/g, "-")}`, url_is_guess: !(i === 3 || i === 2), sheet_url: null }));
-const pageMatch = { hunt: { uid: HUNT, name: "Midnight Carnival Hunt", team: "Quarantine Decrypters" }, candidates: [{ uid: HUNT, name: "Midnight Carnival Hunt", team: "Quarantine Decrypters" }], puzzles: pickerPuzzles };
+const pickerPuzzles = puzzles.map((p, i) => ({ id: Number(p[1]), name: p[0], url: i === 3 ? `https://${SITE}/puzzles/ring-toss` : i === 2 ? `https://${SITE}/puzzles/duck-pond` : `https://${SITE}/puzzles/${p[0].toLowerCase().replace(/[^a-z]+/g, "-")}`, url_is_guess: !(i === 3 || i === 2), sheet_url: null, solved: p[3], score: p[0] === "Strongman's Bell" ? 1 : 0 }));
+const pickerGroups = [["Midway", 2], ["Funhouse", 0], ["Big Top", 0]].map(([name, score], i) => ({ id: 50 + i, name, url: name === "Funhouse" ? `https://${SITE}/funhouse` : "", solved: false, score }));
+const pageMatch = { hunt: { uid: HUNT, name: "Midnight Carnival Hunt", team: "Quarantine Decrypters" }, candidates: [{ uid: HUNT, name: "Midnight Carnival Hunt", team: "Quarantine Decrypters" }], puzzles: pickerPuzzles, groups: pickerGroups };
 
 // A key-matched page (not any puzzle's stored link) that shows Duck Pond's chat.
 const duckKey = () => snapshot("Duck Pond", { pageMatch: { source: "key", url: `https://${SITE}/puzzles/duck-pond-photos`, title: "Duck Pond photos", huntUid: HUNT, matched: { kind: "puzzle", puzzle_id: 1003 }, offerPicker: false } });
@@ -87,7 +88,7 @@ const shots = {
     cfg: { ...common, origins: [DASH + "/*", "https://docs.google.com/spreadsheets/*"], openList: false },
     panel: true,
     send: [{ type: "puzzle", tabId: 7, puzzle: null, channelNames: {}, state: "not_puzzle" },
-      { type: "link", kind: "press", tabId: 7, windowId: 1, url: `https://${SITE}/puzzles/new-stall`, title: "The Midway Stall", linkUrl: null, hintUid: HUNT, granted: false, matched: { kind: "none" }, grantSite: null }],
+      { type: "link", kind: "press", tabId: 7, windowId: 1, url: `https://${SITE}/midway`, title: "The Midway", linkUrl: null, hintUid: HUNT, granted: false, matched: { kind: "none" }, grantSite: null }],
   },
   "22-panel-not-this-puzzle": { cfg: common, panel: true, send: [duckKey()], vp: { width: 400, height: 330 } },
   "22b-panel-not-this-puzzle-picker": {
