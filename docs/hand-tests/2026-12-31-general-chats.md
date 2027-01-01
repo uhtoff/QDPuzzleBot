@@ -1,8 +1,17 @@
 # Hand test: a general chat for every group
 
-**Status: NOT RUN.** Branch `group-chats`, migration 095. The setup has **not** been run: it is written from the code,
-so a step that misbehaves may be an error in the script. On **test** (puzzbot.com) only, never live, and only in the
-throwaway hunts named here.
+**Status: RUN on test 2026-12-31 and 2027-01-01 (commit 0ed836e2): GA1 to GJ6 passed, with one fault found (GF3).
+GF4 to GF6 re-check its fix and are NOT RUN; GK1 (tidy up) is not done.** Branch `group-chats`, migration 095. On
+**test** (puzzbot.com) only, never live, and only in the throwaway hunts named here.
+
+What was noted on the way:
+
+- **GF3**: Fern's channel landed under the solved line. Extract moved the channels one at a time, each worked out from
+  a list of channels that was behind. Fixed by sending one order; the same fix went into every other place that moves a
+  channel (solve, reopen, create, delete a group and keep its puzzles, split and merge a category, move to top).
+- **GD5**: no new tab: right. The link goes to the hunt board that is already open. The script was wrong; corrected.
+- **GC5**: checked by the second account not being in Discord's list of who can see the channel. That is enough.
+- Channel names here lacked the ⭐ and the hyphen, and GD6 did not say where to post from. Both corrected.
 
 Run it from the tick-list page, <https://claude.ai/artifact/HWeG1z2XEGcifSWdmexB5Z>: run id `2026-12-31`, built from
 this file.
@@ -109,8 +118,8 @@ Cedar's emoji in part GE) may change late.
   !ra Maple
   !r Birch
   ```
-- [ ] **GC3** Order in Discord, top to bottom, in Plum's category: `#plum-general`, the meta `#🧩plum`, then the solved divider. Cedar and Maple the same with their own emoji; Birch has `#birch-general` then `#🧩birch-meta`; Nutmeg has `#nutmeg-general` then the divider.
-- [ ] **GC4** Each chat has one pinned welcome headed with the group's name, and Plum's names `#🧩plum` as its meta. The meta channel has its own pin.
+- [ ] **GC3** Order in Discord, top to bottom, in Plum's category: `#plum-general`, the meta `#⭐🧩-plum`, then the solved divider. Cedar and Maple the same with their own emoji; Birch has `#birch-general` then `#⭐🧩-birch-meta`; Nutmeg has `#nutmeg-general` then the divider.
+- [ ] **GC4** Each chat has one pinned welcome headed with the group's name, and Plum's names `#⭐🧩-plum` as its meta. The meta channel has its own pin.
 - [ ] **GC5** With the second account (no team role): none of the five categories or their chats can be seen. Open `#plum-general`'s channel settings as yourself: its permissions are synced with its category.
 - [ ] **GC6** {do} Changes. Now give the second account the **HT Chats Team** role. It can see the chats.
 - [ ] **GC7** Changes. Add two puzzles from the chat (press **Create 2**). Both go into Plum's category, below the meta, and feed Plum on the board.
@@ -125,8 +134,8 @@ Cedar's emoji in part GE) may change late.
 - [ ] **GD2** Click the row. The panel shows the chat. The header's only link to the chat is the **Discord** icon, and a bar says you are looking at a different chat, with **Go to puzzle** and **Back to**.
 - [ ] **GD3** Changes. Reply from the panel. The reply appears in `#clove-general` under your name with the APP tag.
 - [ ] **GD4** Press **Back to**. The panel returns to your tab, and Clove (general) has no row.
-- [ ] **GD5** Changes. With the second account post `again` in `#clove-general`. Press the new row's **↗**. A new tab opens on the hunt board. Nothing errors.
-- [ ] **GD6** Changes. On the board, with the second account post in `#plum-general`, `#cedar-general` and `#🧩plum`. Each shows in its own row (`Plum (general)`, `Cedar (general)`, `Plum`), and none in another's.
+- [ ] **GD5** Changes. With the second account post `again` in `#clove-general`. Press the new row's **↗**. The hunt board comes to the front: in the tab where it is already open, else in a new one. Nothing errors.
+- [ ] **GD6** Changes. Keep the hunt board and the Puzzle Chat panel open on your own account, only to watch. **In Discord**, as the second account, post in `#plum-general`, `#cedar-general` and `#⭐🧩-plum`. Each shows in its own row (`Plum (general)`, `Cedar (general)`, `Plum`), and none in another's.
 
 ## GE: change type, both ways
 
@@ -134,18 +143,18 @@ Cedar's emoji in part GE) may change late.
   ```discord In #fig
   !s FIGANSWER
   ```
-  ```discord In #🧩plum
+  ```discord In #⭐🧩-plum
   !note plum note
   ```
 - [ ] **GE2** A question with buttons **Keep Plum in Plum**, **Delete Plum** and **Cancel**. Press **Cancel**: "Cancelled — nothing changed."
   ```discord In #plum-general
   !convert_to_group
   ```
-- [ ] **GE3** Changes. Ask again and press **Keep Plum in Plum**. The reply says Plum is now a plain group and Plum stays in it. `#plum-general` is as it was; `#🧩plum` loses its emoji.
+- [ ] **GE3** Changes. Ask again and press **Keep Plum in Plum**. The reply says Plum is now a plain group and Plum stays in it. `#plum-general` is as it was; `#⭐🧩-plum` loses its emoji.
   ```discord In #plum-general
   !convert_to_group
   ```
-- [ ] **GE4** Changes. Back again. It asks "Plum is already in this group. Make it the meta?" with **Make Plum the meta**, **Make a new meta**, **Cancel**. Press **Make Plum the meta**. The reply names Plum and its channel. The board has **one** Plum. Its sheet tab still has the answer FIGANSWER and `keep me`, and `!notes` in `#🧩plum` still lists `plum note`.
+- [ ] **GE4** Changes. Back again. It asks "Plum is already in this group. Make it the meta?" with **Make Plum the meta**, **Make a new meta**, **Cancel**. Press **Make Plum the meta**. The reply names Plum and its channel. The board has **one** Plum. Its sheet tab still has the answer FIGANSWER and `keep me`, and `!notes` in `#⭐🧩-plum` still lists `plum note`.
   ```discord In #plum-general
   !convert_to_metapuzzle
   ```
@@ -153,9 +162,9 @@ Cedar's emoji in part GE) may change late.
 - [ ] **GE6** Changes. Change type to **Metapuzzle**. The dialog asks "Plum is already in this group. Make it the meta?" with **Make Plum the meta** chosen. Confirm. A message says Plum is its meta; no new puzzle or channel appears.
 - [ ] **GE7** Changes. Change type to **Group** (keep), then to **Metapuzzle** choosing **Make a new meta**. A second puzzle named Plum is made with a channel of its own in the category (its name may have a number), and the message says it is a new puzzle. (Two puzzles of one name is expected here.)
 - [ ] **GE8** Deletes the new Plum. Post something in the **new** Plum's channel with the second account, then in Arrange, the Plum group's `⋮`, **Change type**, **Group**, and choose **Delete Plum: its chat, sheet and record**. The dialog says people have posted in its chat. Press **Delete Plum and change type**. The new Plum and its channel are gone, the old Plum and `#plum-general` remain.
-- [ ] **GE9** Changes. On Clove (a plain group with no puzzle of its name), Change type to **Capstone**. The dialog says a target puzzle is made. A `#👑clove` channel appears below `#clove-general`, which is unchanged with its messages. Change type back to **Group** (keep).
-- [ ] **GE10** Deletes Maple's meta. Post in `#🏃maple` with the second account, then delete from Discord: **Delete Maple**, and the second question says people have posted in its chat; press **Delete Maple** again. The channel you typed in is gone, and the reply is in `#maple-general`.
-  ```discord In #🏃maple
+- [ ] **GE9** Changes. On Clove (a plain group with no puzzle of its name), Change type to **Capstone**. The dialog says a target puzzle is made. A `#⭐👑-clove` channel appears below `#clove-general`, which is unchanged with its messages. Change type back to **Group** (keep).
+- [ ] **GE10** Deletes Maple's meta. Post in `#⭐🏃-maple` with the second account, then delete from Discord: **Delete Maple**, and the second question says people have posted in its chat; press **Delete Maple** again. The channel you typed in is gone, and the reply is in `#maple-general`.
+  ```discord In #⭐🏃-maple
   !convert_to_group
   ```
 - [ ] **GE11** Changes. Cedar is a capstone; change it from its general chat. The reply starts "I've converted Cedar into a runaround." On the board Cedar's group is a Runaround, its meta's emoji becomes 🏃, and `#cedar-general` stays.
@@ -185,9 +194,43 @@ Cedar's emoji in part GE) may change late.
   !convert_to_meta
   ```
 - [ ] **GF2** In Arrange, Fern's `⋮`, **Change type**, **Group**: only **Keep Fern in the group** is offered, with "Fern can only be kept: the group has no Discord category of its own." Close the dialog.
-- [ ] **GF3** Changes. Extract Fern (if offered a spreadsheet of its own, press **Leave its sheet where it is**). The new category reads, top to bottom: `#fern-general`, `#🧩fern`, the solved divider. `#fern-general` has its pinned welcome.
-  ```discord In #🧩fern
+- [ ] **GF3** Changes. Extract Fern (if offered a spreadsheet of its own, press **Leave its sheet where it is**). The new category reads, top to bottom: `#fern-general`, `#⭐🧩-fern`, the solved divider. `#fern-general` has its pinned welcome.
+  ```discord In #🧩-fern
   !extract_target_to_category
+  ```
+
+- [ ] **GF4** Re-check of GF3, **after the fix is on test**; needs HT Chats. Changes. Make the puzzles and say yes to the list; make Spruce a meta; in Arrange, move One, Two, Three and Four from Larch to **Spruce**; then solve Two and Four. Extract Spruce (**Leave its sheet where it is**, if asked). Its new category reads, top to bottom: `#spruce-general`, `#⭐🧩-spruce`, One and Three, the solved divider, Two and Four (each pair in either order).
+  ```discord In HT Chats's main channel
+  !mp Larch
+  ```
+  ```discord In #larch-general
+  !p Spruce, One, Two, Three, Four
+  ```
+  ```discord In #spruce
+  !convert_to_meta
+  ```
+  ```discord In #two
+  !s TWOANSWER
+  ```
+  ```discord In #four
+  !s FOURANSWER
+  ```
+  ```discord In #🧩-spruce
+  !extract_target_to_category
+  ```
+- [ ] **GF5** Changes. Solves close together. Make four more puzzles in Larch, then solve Five and Six as fast as you can, one straight after the other (two Discord windows, or paste and switch). In Larch's category Seven and Eight are above the solved divider, Five and Six below it, and `#larch-general` is still on top.
+  ```discord In #larch-general
+  !p Five, Six, Seven, Eight
+  ```
+  ```discord In #five
+  !s FIVEANSWER
+  ```
+  ```discord In #six
+  !s SIXANSWER
+  ```
+- [ ] **GF6** Deletes Larch and its meta, keeping its other puzzles. Press **Confirm delete**. Five to Eight move to HT Chats's own category: Seven and Eight above its solved divider, Five and Six below it. Spruce's category is as it was.
+  ```discord In #larch-general
+  !delete_group keep
   ```
 
 ## GG: folding, unused and used
@@ -240,26 +283,26 @@ Cedar's emoji in part GE) may change late.
   !mp Rue
   ```
 - [ ] **GJ2** Changes. Post in `#teak-general` with the second account. A question says Teak's group ends and its general chat is deleted, "People have posted in its general chat." The buttons include **Convert to puzzle**: press **Cancel**, and nothing changes.
-  ```discord In #🧩teak
+  ```discord In #⭐🧩-teak
   !convert_to_puzzle
   ```
 - [ ] **GJ3** Deletes Teak's chat. On the dashboard, the Teak group's `⋮` in Arrange, **Convert to feeder (keep puzzle)…**. The dialog says the general chat is deleted and, in red, that people have posted there. Type `Teak` and press **Convert to feeder**. `#teak-general` is gone; Teak is an ordinary puzzle.
-- [ ] **GJ4** Deletes Sage's meta. Sage has no other puzzle, so its spreadsheet has one tab, `Sage`. Note the file's link (in the pin in `#🧩sage`), then delete from Discord (**Delete Sage**, twice). The reply is in `#sage-general`, without an error. Open the old link: the file is there, not in the bin, with one blank tab, `Sage (2)`.
-  ```discord In #🧩sage
+- [ ] **GJ4** Deletes Sage's meta. Sage has no other puzzle, so its spreadsheet has one tab, `Sage`. Note the file's link (in the pin in `#⭐🧩-sage`), then delete from Discord (**Delete Sage**, twice). The reply is in `#sage-general`, without an error. Open the old link: the file is there, not in the bin, with one blank tab, `Sage (2)`.
+  ```discord In #⭐🧩-sage
   !convert_to_group
   ```
 - [ ] **GJ5** Deletes Ivy's category. Post `rue talk` in `#rue-general`, fold **Rue** into **Ivy** from Arrange, then archive Ivy's category from `#ivy-general` (it does not ask first). The channels are copied into threads and deleted; there is a thread in the hunt's general channel named `rue-general (Ivy)`, containing `rue talk`.
   ```discord In #ivy-general
   !archive_group
   ```
-- [ ] **GJ6** Deletes a group's chat. `!delete_group keep` in Birch's chat, then **Confirm delete**: `#birch-general` and `#🧩birch-meta` are gone.
+- [ ] **GJ6** Deletes a group's chat. `!delete_group keep` in Birch's chat, then **Confirm delete**: `#birch-general` and `#⭐🧩-birch-meta` are gone.
   ```discord In #birch-general
   !delete_group keep
   ```
 
 ## GK: tidy up
 
-- [ ] **GK1** {do} Deletes the three test hunts, once every failure is written up. Press **Confirm delete** each time. If the bot refuses in HT Old Shelf, unarchive it from the dashboard first. Delete the role HT Chats Team if it is left.
+- [ ] **GK1** {do} Deletes the three test hunts, once every failure is written up and **GF4 to GF6 are done** (they need HT Chats). Press **Confirm delete** each time. If the bot refuses in HT Old Shelf, unarchive it from the dashboard first. Delete the role HT Chats Team if it is left.
   ```discord In HT Chats's main channel
   !delete_hunt
   ```
