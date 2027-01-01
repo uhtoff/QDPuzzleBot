@@ -861,6 +861,16 @@ inside the hunt they belong to.
   (re-sorts a Discord category's channel order around the solved divider; Discord layout
   only).
 
+## Team decks
+
+- **`docs/decks/` holds three slide decks** (solvers, organisers, admins) that teach the team the
+  bot before a hunt. Its `README.md` is the record: how to build and check them, the rules for
+  their wording, and what the **New** markers mean.
+- **They are living documents and say what `docs/user-guide.md` says.** When a change alters what
+  a person clicks, what a command is called or what happens afterwards, update the guide and then
+  the slide that covers it. Edit the source files and run `python3 docs/decks/build.py`; never
+  edit a built `.html` deck, and commit sources and built files together.
+
 ## Deployment & infrastructure
 
 - **`docs/dashboard.md` is the authoritative deploy/infra reference** for the SPA +
