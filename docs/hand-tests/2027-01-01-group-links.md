@@ -1,6 +1,6 @@
 # Hand test: group links, the server part
 
-**Status: LA1 passed 2027-01-01; LB and LC not run.** Branch `group-links`, migrations 096 and 097. On **test** (puzzbot.com) only. The SQL has been run
+**Status: LA1 passed 2027-01-01; LB and LC not run.** Branch `group-links`, migrations 096 and 097. Tick-list page: <https://claude.ai/artifact/HWeG1z2XEGcifSWdmexB5Z>, run `2027-01-01-group-links`. On **test** (puzzbot.com) only. The SQL has been run
 against the local test database; the rest of the script has not been tried.
 
 Nothing on screen uses this until Puzzle Chat 1.9, so this only checks that the deploy is sound and that **1.8.0 still
