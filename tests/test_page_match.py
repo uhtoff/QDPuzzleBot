@@ -1,5 +1,5 @@
 from bot.core.page_match import (
-    HuntCandidate, detect_hunt, host_of, hunt_sites, rank_puzzles,
+    HuntCandidate, detect_hunt, host_of, hunt_sites, rank_groups, rank_puzzles,
 )
 
 
@@ -78,3 +78,15 @@ def test_hint_wins_when_the_hinted_hunt_lists_the_pages_site():
     # A hint that does not list the site, or no hint, leaves it to the closest address.
     assert detect_hunt(page, [isl, other, away], "Z")[0] is isl
     assert detect_hunt(page, [isl, other, away], None)[0] is isl
+
+
+def test_rank_groups_order_link_score_solved_name():
+    def g(gid, name, url="", solved=False):
+        return {"id": gid, "name": name, "url": url, "solved": solved}
+
+    # Given in the reverse of the right order, so no tie can pass by luck.
+    groups = [g(6, "Nowhere"), g(5, "Linked", "https://h.ex/linked"), g(4, "Plum!", solved=True),
+              g(3, "Plum?", solved=False), g(2, "Plum", solved=False)]
+    ranked = rank_groups(groups, "Plum", "https://h.ex/plum")
+    assert len({r["score"] for r in ranked if r["id"] in (2, 3, 4)}) == 1
+    assert [r["id"] for r in ranked] == [2, 3, 4, 6, 5]

@@ -40,6 +40,11 @@ active hunt on test with a round that has a linked puzzle on a real hunt site.
   ```
 - [ ] **LB2** Signed in to the dashboard, open <https://puzzbot.com/api/page-keys>. A page of plain text appears. Under
   your hunt, `groups` lists its rounds and its plain groups, each with `"url": ""`.
+- [ ] **LB3** In the same page of text, copy your hunt's `uid`. Open `https://puzzbot.com/api/hunts/THE-UID/chat` with it
+  in place of `THE-UID`. Find `hunt_sheet_url`, and open that address. The hunt's spreadsheet opens **on its Reference
+  tab**.
+- [ ] **LB4** The same as LB3 for a hunt where each puzzle has a spreadsheet of its own. Its main spreadsheet opens on the
+  Reference tab.
 
 ## LC: Puzzle Chat 1.8.0 is unchanged
 
