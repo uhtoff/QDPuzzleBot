@@ -250,7 +250,8 @@ class MySQLHuntJsonDb(_MySQLBaseDb):
     SPECIAL_ATTR = ['voice_channel_id', 'voice_per_puzzle', 'header_style', 'canvas_enabled',
                     'shared_unassigned_sheet', 'leaving_role_ids',
                     'matching_sheet_page_id', 'matching_metas_table_id',
-                    'matching_feeders_table_id', 'evidence_sheet_page_id', 'evidence_table_id']
+                    'matching_feeders_table_id', 'evidence_sheet_page_id', 'evidence_table_id',
+                    'reference_sheet_page_id']
     def get_by_attr(self,**kwargs):
         """Retrieve Hunt by attribute.  Only first sent attribute processed"""
         keyword, value = kwargs.popitem()
@@ -511,6 +512,12 @@ class MySQLHuntJsonDb(_MySQLBaseDb):
                    "`matching_metas_table_id` = %s, `matching_feeders_table_id` = %s "
                    "WHERE `id` = %s",
                    (page_id, metas_table_id, feeders_table_id, hunt_id))
+
+    def set_reference_page(self, hunt_id: int, page_id: Optional[int]) -> None:
+        """Store (or forget, with None) the Reference tab's id; 0 is a real one.
+        Its own UPDATE (see SPECIAL_ATTR)."""
+        self._exec("UPDATE `hunts` SET `reference_sheet_page_id` = %s WHERE `id` = %s",
+                   (page_id, hunt_id))
 
     def set_evidence_ids(self, hunt_id, page_id, table_id):
         """Store the Evidence tab's page id and Table id. Its own UPDATE (see

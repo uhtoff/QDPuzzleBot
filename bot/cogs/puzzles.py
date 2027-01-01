@@ -182,6 +182,7 @@ _UNSTORED_SETTING_KEYS = {
                        "matching_feeders_table_id")},
         **{key: "The bot keeps the Evidence tab's ids itself."
            for key in ("evidence_sheet_page_id", "evidence_table_id")},
+        "reference_sheet_page_id": "The bot finds the Reference tab itself, by its title.",
         "leaving_role_ids": ("The bot keeps this itself while a role change is unfinished: "
                              "run `!set_hunt_role` again to finish it."),
     },
@@ -513,6 +514,8 @@ class Puzzles(commands.Cog):
             # right anything a restart or a failed write left out of step.
             self._sheet_files_task = asyncio.get_running_loop().create_task(
                 self.service.sync_all_sheet_files())
+            self._reference_tabs_task = asyncio.get_running_loop().create_task(
+                self.service.record_reference_pages())
 
     @commands.Cog.listener()
     async def on_guild_channel_delete(self, channel):
@@ -5764,6 +5767,16 @@ class Puzzles(commands.Cog):
                 self.save_settings(ctx, settings)
             else:
                 PuzzleJsonDb.commit(settings)
+
+            if setting_key == "google_sheet_id" and isinstance(settings, HuntData):
+                # Another spreadsheet: the old one's tab id means nothing in it.
+                HuntJsonDb.set_reference_page(settings.id, None)
+                settings.reference_sheet_page_id = None
+                try:
+                    await self.service.ensure_reference_page(settings)
+                except Exception:
+                    logger.exception("update_settings: could not look for the Reference tab "
+                                     "of hunt %s", settings.id)
 
             # This escape-hatch command bypasses puzzle_service, so it must do its
             # own pin refresh + board push (the proper !status/!type/!priority

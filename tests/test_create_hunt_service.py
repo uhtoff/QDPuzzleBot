@@ -585,7 +585,8 @@ async def test_create_hunt_tabs_mode_makes_exactly_todays_calls():
         await svc.create_hunt(guild, name="H", url="https://h/", start_timestamp=0,
                               create_solved_sheet=True, sheet_mode="tabs")
     assert gsheet.mock_calls == [call.create_hunt_spreadsheet("H"),
-                                 call.create_solved_sheet("H")]
+                                 call.create_solved_sheet("H"),
+                                 call.sheet_list("SHEET_ID")]      # finding the Reference tab
     hunt = _committed_hunt(hdb.commit)
     assert (hunt.sheet_mode, hunt.drive_folder_id, hunt.solved_folder_id) == ("tabs", "", "")
 
@@ -749,3 +750,25 @@ async def test_create_hunt_too_long_team_name_creates_nothing():
                                   team_name="x" * 151)
     guild.create_category.assert_not_awaited()
     hdb.commit.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer, stored", [
+    ({"sheets": [{"properties": {"sheetId": 0, "title": "REFERENCE"}}]}, [(7, 0)]),
+    (RuntimeError("quota"), [])])
+async def test_create_hunt_records_the_reference_tab_but_never_fails_on_it(answer, stored):
+    svc, guild = _create_service(), _create_guild()
+    gsheet = MagicMock()
+    gsheet.create_hunt_spreadsheet = AsyncMock(return_value="NEWSHEET")
+    gsheet.sheet_list = AsyncMock(side_effect=[answer])
+    svc.bot.get_cog.return_value = gsheet
+    with patch("bot.core.puzzle_service.HuntJsonDb") as hdb, \
+            patch("bot.core.puzzle_service._sync_sheet_files"):
+        hdb.check_duplicates.return_value = False
+        hdb.generate_uid.return_value = "abc123"
+        hdb.commit.side_effect = lambda h: setattr(h, "id", 7)
+        hunt = await svc.create_hunt(guild, name="H", url="https://h/", start_timestamp=0,
+                                     sheet_mode="tabs", create_solved_sheet=False)
+    assert hunt.google_sheet_id == "NEWSHEET"
+    gsheet.sheet_list.assert_awaited_once_with("NEWSHEET")
+    assert [c.args for c in hdb.set_reference_page.call_args_list] == stored

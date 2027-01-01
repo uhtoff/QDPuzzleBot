@@ -246,7 +246,8 @@ async def get_hunt_by_uid(uid):
         "google_sheet_id, solved_sheet_id, sheet_mode, drive_folder_id, start_time, solve_time, "
         "start_timestamp, end_timestamp, username, password, url_sep, puzzle_prefix, "
         "voice_channel_id, voice_per_puzzle, header_style, canvas_enabled, channel_id, "
-        "team_name, shared_unassigned_sheet, matching_sheet_page_id "
+        "team_name, shared_unassigned_sheet, matching_sheet_page_id, "
+        "reference_sheet_page_id "
         "FROM hunts WHERE uid = %s",
         (uid,),
     )
@@ -261,8 +262,8 @@ async def find_hunts_by_sheet(spreadsheet_id):
         return []
     return await fetch_all(
         "SELECT id, uid, name, url, guild_id, role_id, roster_role_id, archived, "
-        "google_sheet_id, solved_sheet_id, sheet_mode, drive_folder_id, channel_id "
-        "FROM hunts WHERE google_sheet_id = %s ORDER BY id DESC",
+        "google_sheet_id, solved_sheet_id, sheet_mode, drive_folder_id, channel_id, "
+        "reference_sheet_page_id FROM hunts WHERE google_sheet_id = %s ORDER BY id DESC",
         (spreadsheet_id,),
     )
 
@@ -546,7 +547,8 @@ async def _chat_hunt(hunt_id):
     """The hunt row the extension's chat replies need (access, sheets), or None."""
     return await fetch_one(
         "SELECT id, uid, name, guild_id, role_id, roster_role_id, archived, "
-        "google_sheet_id, solved_sheet_id, sheet_mode, drive_folder_id FROM hunts WHERE id = %s",
+        "google_sheet_id, solved_sheet_id, sheet_mode, drive_folder_id, "
+        "reference_sheet_page_id FROM hunts WHERE id = %s",
         (hunt_id,),
     )
 

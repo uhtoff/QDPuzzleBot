@@ -172,3 +172,13 @@ def test_a_group_with_no_chat_has_no_row():
         hunt, [], None, {}, {}, {}, solve_markers={},
         groups=[_ur_chat(5, "Moss", None), _ur_chat(6, "Fern", 0), _ur_chat(7, "Plum", 950)])
     assert [(r["group_id"], r["discord_url"]) for r in rows] == [(7, None)]
+
+
+async def test_unread_links_the_hunts_reference_tab():
+    hunt = {**HUNT, "google_sheet_id": "HS", "reference_sheet_page_id": 0}
+    async with _ur_client(load=(hunt, {"guild_snowflake": 777})) as c:
+        body = await (await c.post(URL, json={"baseline": "100"})).get_json()
+    assert body["hunt_sheet_url"] == "https://docs.google.com/spreadsheets/d/HS/edit#gid=0"
+    async with _ur_client() as c:       # none recorded
+        body = await (await c.post(URL, json={"baseline": "100"})).get_json()
+    assert body["hunt_sheet_url"] is None

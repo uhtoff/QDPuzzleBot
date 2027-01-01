@@ -5524,6 +5524,43 @@ class PuzzleService:
                         "row(s) across %d hunt(s)", added, removed, done)
         return done
 
+    async def ensure_reference_page(self, hunt) -> "int | None":
+        """The id of the REFERENCE tab in the hunt's own spreadsheet: the stored
+        one, else found by its title (one Sheets read) and stored. None when there
+        is no spreadsheet or no such tab. Raises what the read raises."""
+        if hunt.reference_sheet_page_id is not None or not hunt.google_sheet_id:
+            return hunt.reference_sheet_page_id
+        gsheet_cog = self._gsheet_cog(None)
+        if gsheet_cog is None:
+            return None
+        for sheet in (await gsheet_cog.sheet_list(hunt.google_sheet_id))["sheets"]:
+            tab = sheet["properties"]
+            if tab["title"].strip().casefold() == "reference":
+                HuntJsonDb.set_reference_page(hunt.id, tab["sheetId"])
+                hunt.reference_sheet_page_id = tab["sheetId"]
+                return hunt.reference_sheet_page_id
+        logger.info("hunt %s has no Reference tab in its spreadsheet", hunt.id)
+        return None
+
+    async def record_reference_pages(self) -> int:
+        """When the bot starts: find the Reference tab of every unarchived hunt
+        that has none stored, one at a time (a Sheets read each, once per hunt).
+        One hunt failing does not stop the rest. Never raises. Returns how many
+        were found."""
+        found = 0
+        try:
+            for hunt, _guild in await asyncio.to_thread(HuntJsonDb.get_all_active_with_guild):
+                if hunt.reference_sheet_page_id is not None or not hunt.google_sheet_id:
+                    continue
+                try:
+                    if await self.ensure_reference_page(hunt) is not None:
+                        found += 1
+                except Exception:
+                    logger.exception("start-up: no Reference tab read for hunt %s", hunt.id)
+        except Exception:
+            logger.exception("start-up: the search for Reference tabs failed")
+        return found
+
     async def sync_stranded_minis(self) -> int:
         """When the bot starts: carry home every mini whose tab is in the other
         spreadsheet from its parent's. sync_minis_side runs as a background task
@@ -11115,6 +11152,10 @@ class PuzzleService:
             new_hunt.header_style = header_style
         except Exception:
             logger.exception("create_hunt: could not store header_style for %s", name)
+        try:
+            await self.ensure_reference_page(new_hunt)
+        except Exception:
+            logger.exception("create_hunt: could not find the Reference tab for %s", name)
         try:
             await voice.ensure_hunt_voice(guild, new_hunt)
         except Exception:

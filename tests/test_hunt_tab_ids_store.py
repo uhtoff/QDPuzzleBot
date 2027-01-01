@@ -79,3 +79,20 @@ def test_a_stale_commit_carrying_other_ids_does_not_overwrite_them():
         assert _ids(hid) == (61, 62, 63, 71, 72)
     finally:
         _cleanup(guild)
+
+
+def test_the_reference_tab_round_trips_and_survives_a_stale_commit():
+    guild = _guild()
+    try:
+        hid, other = _hunt(guild, "ref1"), _hunt(guild, "ref2")
+        stale = HuntJsonDb.get_by_attr(id=hid)
+        assert stale.reference_sheet_page_id is None
+        HuntJsonDb.set_reference_page(hid, 0)               # 0 is a real tab id
+        HuntJsonDb.set_reference_page(other, 9)
+        HuntJsonDb.commit(stale)
+        assert HuntJsonDb.get_by_attr(id=hid).reference_sheet_page_id == 0
+        HuntJsonDb.set_reference_page(other, None)
+        assert HuntJsonDb.get_by_attr(id=other).reference_sheet_page_id is None
+        assert HuntJsonDb.get_by_attr(id=hid).reference_sheet_page_id == 0
+    finally:
+        _cleanup(guild)

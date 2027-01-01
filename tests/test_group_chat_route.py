@@ -55,7 +55,7 @@ async def test_a_groups_own_chat():
         "id": None, "name": "Plum (general)", "solved": False, "channel_id": "555",
         "discord_url": "https://discord.com/channels/777/555", "sheet_url": None,
         "page_url": "https://a.ex/round/plum", "hunt_uid": "huntuid1", "hunt_archived": False,
-        "sheet_mode": None, "group_id": 1, "group_chat": True}}
+        "sheet_mode": None, "hunt_sheet_url": None, "group_id": 1, "group_chat": True}}
 
 
 async def test_no_chat_falls_back_to_the_targets_own_reply():

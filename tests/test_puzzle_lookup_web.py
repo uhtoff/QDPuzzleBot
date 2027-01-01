@@ -51,7 +51,8 @@ async def test_lookup_returns_visible_puzzle_and_bridge_flag():
             # of its own, and its sheet_url below is on LIVE), and sheet_mode is
             # now this puzzle's answer, not the hunt's mode. The "files" answer
             # is pinned in test_the_lookup_says_how_to_match_this_puzzles_tab.
-            "hunt_archived": False, "sheet_mode": "tabs", "on_solved_sheet": False}
+            "hunt_archived": False, "sheet_mode": "tabs", "on_solved_sheet": False,
+            "hunt_sheet_url": None}
         assert "LIVE" in body["puzzle"]["sheet_url"] and "gid=123" in body["puzzle"]["sheet_url"]
         c.lookup.assert_awaited_once_with("LIVE", 123)
 
@@ -207,7 +208,7 @@ async def test_hunt_sheet_flag_non_puzzle_gid_answers_with_hunt_chat():
         "id": None, "name": "Big Hunt (general)", "solved": False, "channel_id": "321",
         "discord_url": "https://discord.com/channels/777/321", "sheet_url": None, "page_url": None,
         "hunt_uid": "huntuid1", "hunt_archived": False, "sheet_mode": None,
-        "hunt_chat": True, "hunt_sheet": True}}
+        "hunt_sheet_url": None, "hunt_chat": True, "hunt_sheet": True}}
 
 
 @pytest.mark.asyncio

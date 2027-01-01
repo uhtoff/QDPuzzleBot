@@ -40,7 +40,7 @@ async def test_hunt_chat_returns_general_channel_in_lookup_shape():
         "id": None, "name": "Big Hunt (general)", "solved": False, "channel_id": "321",
         "discord_url": "https://discord.com/channels/777/321", "sheet_url": None, "page_url": None,
         "hunt_uid": "huntuid1", "hunt_archived": False, "sheet_mode": None,
-        "hunt_chat": True}}
+        "hunt_sheet_url": None, "hunt_chat": True}}
 
 
 @pytest.mark.asyncio

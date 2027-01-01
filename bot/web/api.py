@@ -542,6 +542,13 @@ async def group_chat_route(group_id):
         page_url=group["url"] or None, group_id=group_id, group_chat=True)
 
 
+def _hunt_sheet_url(hunt):
+    """The hunt's Reference TAB, for the extension's header. None until the bot has
+    found the tab: a link to the spreadsheet alone could land on a puzzle's tab."""
+    return SheetLocation(hunt.get("google_sheet_id") or "",
+                         hunt.get("reference_sheet_page_id")).url
+
+
 async def _puzzle_chat_reply(user, found, *, moved_to=None, **extra):
     """The extension's puzzle-chat reply for a lookup result, or the 404 shared
     by unknown and hidden puzzles (don't reveal which). *moved_to*: the address
@@ -581,6 +588,7 @@ async def _puzzle_chat_reply(user, found, *, moved_to=None, **extra):
                 data._hunt_sheets_view(hunt), SimpleNamespace(
                     google_sheet_id=puzzle["google_sheet_id"],
                     on_solved_sheet=bool(puzzle["on_solved_sheet"])))),
+            "hunt_sheet_url": _hunt_sheet_url(hunt),
             **extra,
             # The extension's Close solved may close the last tab of the solved
             # spreadsheet, never of the hunt's live one (tabs hunts).
@@ -627,6 +635,7 @@ def _general_chat_reply(hunt, guild_snowflake, *, name, channel_id, page_url=Non
             "hunt_uid": hunt["uid"],
             "hunt_archived": bool(hunt["archived"]),
             "sheet_mode": None,
+            "hunt_sheet_url": _hunt_sheet_url(hunt),
             **extra,
         },
         "bridge_enabled": bool(config.web_bridge_enabled),
@@ -669,6 +678,7 @@ async def hunt_unread(uid):
         "self_id": str(user["id"]),
         # The panel names the hunt when it shows this list on a tab outside it.
         "hunt_name": hunt["name"],
+        "hunt_sheet_url": _hunt_sheet_url(hunt),
         # This server's clock. Read markers are made in the extension but judged
         # here (against message ids and solve times), so it corrects its own
         # clock by this rather than trusting the machine it runs on.
