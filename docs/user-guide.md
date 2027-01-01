@@ -31,38 +31,6 @@ Discord if you prefer: those are collected on one page,
 
 That is a whole hunt for most people. The rest of this guide is for when you want more.
 
-### How a hunt goes
-
-The whole thing, start to finish, for whoever is keeping the hunt in order:
-
-1. **An admin starts the hunt** with **New hunt** on the front page.
-2. **Puzzles open.** An organiser clicks **New group** and names it.
-   The type starts on **Metapuzzle**; pick **Group** if you don't yet know how the group
-   works (see below).
-3. Anyone clicks **New puzzle** for each one and picks its group under
-   **Meta**. Each gets a sheet and a Discord channel straight away.
-4. **People solve.** Status, notes and chat keep everyone in step; answers go in through
-   the **✓**.
-5. **The group's shape becomes clear.** The meta appears, or one of the puzzles turns out
-   to *be* the meta. An organiser changes the group to match: its type, or which puzzle is
-   its meta. Nothing is lost, and the answers already in are gathered onto the meta's
-   sheet.
-6. **Answers that could belong to more than one meta** are placed in the **Matching**
-   view.
-7. **The hunt ends.** An admin archives it; the board and the chat stay readable.
-
-> **If in doubt, file it as a plain Group.** When a group opens you rarely know whether
-> it has one meta, several, a capstone, or which puzzle the meta will be. A plain
-> **Group** commits you to nothing: it is a category and a chat channel to put the group's
-> puzzles in. **New group** starts on *Metapuzzle*, which makes a meta puzzle, with a
-> channel and a sheet, that may turn out not to exist.
->
-> Switching later is quick and safe. In **Arrange**, the group's `⋮` menu has **Change
-> type** (Metapuzzle, Capstone, Runaround), and a puzzle's `⋮` menu has **Make this the
-> meta…** for when the meta was among the puzzles all along. The puzzles, their channels,
-> sheets and chat all stay, and the answers already recorded are placed on the new meta
-> for you. See [Changing what a puzzle or a group is](#changing-what-a-puzzle-or-a-group-is).
-
 ### Find it fast
 
 | I want to… | Go to |
@@ -96,6 +64,38 @@ two.
 > of the page on a computer; on a phone, under the menu icon). Use the search box in the
 > guide's side menu to find a word. In Discord, `!help` lists every command you can use
 > and `!help solve` (or any command name) shows how to use it.
+
+### How a hunt goes
+
+The whole thing, start to finish, for whoever is keeping the hunt in order:
+
+1. **An admin starts the hunt** with **New hunt** on the front page.
+2. **Puzzles open.** An organiser clicks **New group** and names it.
+   The type starts on **Metapuzzle**; pick **Group** if you don't yet know how the group
+   works (see below).
+3. Anyone clicks **New puzzle** for each one and picks its group under
+   **Meta**. Each gets a sheet and a Discord channel straight away.
+4. **People solve.** Status, notes and chat keep everyone in step; answers go in through
+   the **✓**.
+5. **The group's shape becomes clear.** The meta appears, or one of the puzzles turns out
+   to *be* the meta. An organiser changes the group to match: its type, or which puzzle is
+   its meta. Nothing is lost, and the answers already in are gathered onto the meta's
+   sheet.
+6. **Answers that could belong to more than one meta** are placed in the **Matching**
+   view.
+7. **The hunt ends.** An admin archives it; the board and the chat stay readable.
+
+> **If in doubt, file it as a plain Group.** When a group opens you rarely know whether
+> it has one meta, several, a capstone, or which puzzle the meta will be. A plain
+> **Group** commits you to nothing: it is a category and a chat channel to put the group's
+> puzzles in. **New group** starts on *Metapuzzle*, which makes a meta puzzle, with a
+> channel and a sheet, that may turn out not to exist.
+>
+> Switching later is quick and safe. In **Arrange**, the group's `⋮` menu has **Change
+> type** (Metapuzzle, Capstone, Runaround), and a puzzle's `⋮` menu has **Make this the
+> meta…** for when the meta was among the puzzles all along. The puzzles, their channels,
+> sheets and chat all stay, and the answers already recorded are placed on the new meta
+> for you. See [Changing what a puzzle or a group is](#changing-what-a-puzzle-or-a-group-is).
 
 ---
 
@@ -1113,6 +1113,8 @@ board, such a puzzle shows the badge and a solved-count (e.g. `2/5`).
 
 ![A puzzle with minis](img/userguide/10-minimeta-board.png)
 
+### Adding and solving minis
+
 Click the puzzle's row to show its minis: a numbered list with each mini's answer once it
 is solved. There you can:
 
@@ -1130,36 +1132,11 @@ is solved. There you can:
 - **rename a mini** (organisers): open its drawer and click its name at the top;
 - **delete a mini** (organisers): **Delete puzzle…** at the bottom of its drawer.
 
-Each mini gets its own sheet and a thread in the puzzle's Discord channel, and its answer
-goes on the puzzle's roll-up table as it is solved. A mini's own answers show only there
-and in its own answers box.
-
-**A puzzle and its minis stay together.** A mini's sheet is a tab right beside its puzzle's:
-the puzzle's own tab first, then its matching tab if it has [given answers](#given-answers),
-then the minis still unsolved, then the solved ones. Solving a mini turns its tab green and
-drops it to the end of that group of tabs; it does not go anywhere else. When the *puzzle*
-is solved, all of its tabs go together, the unsolved minis included, and they come back
-together if it is unsolved. So you never have to hunt for one of a puzzle's minis: they are
-wherever the puzzle is. (In a hunt with one spreadsheet per puzzle that is the puzzle's own
-file; in a tabs hunt with a solved-puzzles spreadsheet, the puzzle moves there 15 minutes
-after it is solved, and the minis follow a few seconds after it moves.)
-
-**From the puzzle's drawer.** A puzzle's [drawer](#the-puzzle-drawer) has a **Minis** row:
+**From the puzzle's drawer:** a puzzle's [drawer](#the-puzzle-drawer) has a **Minis** row:
 "2 of 5 solved" (or "No minis"), and **Add mini**, which asks for a name. Organisers with
 minis to remove also get **Delete all minis…**: type the puzzle's name to confirm. The
 puzzle goes back to an ordinary one, and if it is a group's meta, capstone or runaround
 it stays one, with its roll-up table.
-
-**In a group.** A puzzle with minis can be made a group's meta, capstone or runaround, either way:
-**Convert to meta** (or capstone, runaround) on its card, or **Make this the meta** in the
-group's column. Its minis follow it. A mini can't be made one, or tagged into a group.
-
-**Counts.** When such a puzzle is a group's target, **Expect**, **Assigned** and **Need**
-count its minis along with the feeders. Expect is worked out from the minis and feeders
-unless you set it by hand; it can't be set below the minis' own total (you're told how
-many), and a hand-set value keeps its margin as minis come and go. A mini's answers still
-to come count as on their way, so **Need** is 0 once every mini is known. The badge counts
-minis and feeders together.
 
 *From Discord,* in the puzzle's channel (any puzzle's):
 
@@ -1180,6 +1157,35 @@ minis and feeders together.
 In a mini's thread, `!p name` asks
 whether you meant a new mini of the puzzle or a puzzle in its group, with **New mini**,
 **Puzzle in the group** and **Cancel**.
+
+### Where a mini's sheet is
+
+Each mini gets its own sheet and a thread in the puzzle's Discord channel, and its answer
+goes on the puzzle's roll-up table as it is solved. A mini's own answers show only there
+and in its own answers box.
+
+A puzzle and its minis stay together. A mini's sheet is a tab right beside its puzzle's:
+the puzzle's own tab first, then its matching tab if it has [given answers](#given-answers),
+then the minis still unsolved, then the solved ones. Solving a mini turns its tab green and
+drops it to the end of that group of tabs; it does not go anywhere else. When the *puzzle*
+is solved, all of its tabs go together, the unsolved minis included, and they come back
+together if it is unsolved. So you never have to hunt for one of a puzzle's minis: they are
+wherever the puzzle is. (In a hunt with one spreadsheet per puzzle that is the puzzle's own
+file; in a tabs hunt with a solved-puzzles spreadsheet, the puzzle moves there 15 minutes
+after it is solved, and the minis follow a few seconds after it moves.)
+
+### A puzzle with minis in a group
+
+A puzzle with minis can be made a group's meta, capstone or runaround, either way:
+**Convert to meta** (or capstone, runaround) on its card, or **Make this the meta** in the
+group's column. Its minis follow it. A mini can't be made one, or tagged into a group.
+
+**Counts:** when such a puzzle is a group's target, **Expect**, **Assigned** and **Need**
+count its minis along with the feeders. Expect is worked out from the minis and feeders
+unless you set it by hand; it can't be set below the minis' own total (you're told how
+many), and a hand-set value keeps its margin as minis come and go. A mini's answers still
+to come count as on their way, so **Need** is 0 once every mini is known. The badge counts
+minis and feeders together.
 
 ### Given answers
 
@@ -1204,7 +1210,10 @@ A mini has no given answers of its own: the section shows on the puzzle only.
 thread); `!given` (or `!givens`) lists them; `!edit_given ARIEL = ARIEL B` or
 `!edit_given 3 = ARIEL B` changes one; `!remove_given ARIEL` or `!remove_given 2` removes one.
 
-**Sorting them onto the minis.** Once the puzzle has given answers and at least one mini, the section shows a **Sort onto minis**
+### Sorting given answers onto minis
+
+Once the puzzle has given answers and at least one mini, the **Given answers** section
+shows a **Sort onto minis**
 button. (With given answers but no minis it says *Add minis to sort these onto.* instead. On an archived hunt the button is not shown at all.) Click
 the button to open a **Matching: Puzzle name** window with two tables side by side: the given
 answers on the left, the minis on the right. On a phone the window fills the screen and the two
@@ -1282,7 +1291,12 @@ updates the puzzle's matching tab and that mini's own table (both below). Deleti
 they stay on the list. The dashboard window and the Discord commands do the same thing and can be
 mixed freely.
 
-**The matching tab.** A puzzle that holds given answers gets its own sheet tab for sorting them,
+### The matching tab
+
+This section and the next say what the bot keeps in the spreadsheet; you don't need them to
+sort answers.
+
+A puzzle that holds given answers gets its own sheet tab for sorting them,
 called **Matching (Puzzle name)**. It sits right after the puzzle's own tab, before its minis'
 tabs, in the same spreadsheet. You do not make it: it appears a few seconds after the first given answer is added, and the bot keeps
 it up to date from then on. It has two tables, one above the other:
@@ -1322,7 +1336,9 @@ to click **Rebuild tab** in the puzzle's sorting window). If something is in the
 back to the name it gives, or to delete the tab so that it is made again (notes typed on it are
 lost). The same rebuild repairs the minis' own tables.
 
-**Each mini's own table.** The answers sorted onto a mini also appear on that mini's own tab, so
+### Each mini's own table
+
+The answers sorted onto a mini also appear on that mini's own tab, so
 whoever is working the mini has them in front of them. Under the header there is a small table:
 
 - **Answer**: each given answer placed on this mini, in the order of the puzzle's list;
@@ -1700,52 +1716,21 @@ view is off); organisers can use `!canvas on` and `!canvas off`.
 The bot makes and looks after the hunt's spreadsheets. You only ever need the links on the
 dashboard, but it helps to know what it writes where, and which parts are yours.
 
-### Files mode: one spreadsheet per puzzle
-
-An admin can choose to give every puzzle its own Google spreadsheet (new hunts start in
-[groups mode](#groups-mode-one-spreadsheet-per-group)). What goes where:
-
-- The hunt gets a Drive folder named after it, with a **Solved** subfolder, and a
-  `<hunt> Reference` spreadsheet in the folder. The Reference spreadsheet holds REFERENCE,
-  Meta Matching, Evidence and any hunt working sheets, but not the roll-ups: a meta's or
-  a puzzle with minis' roll-up table lives in that puzzle's own file.
-- Each puzzle is its own file in the folder, named after the puzzle. Minis are tabs in
-  their puzzle's file, and extra sheets are tabs in their puzzle's file.
-- A tab you add to a puzzle's file by hand in Google Sheets becomes one of its extra
-  sheets within about five minutes, listed in the drawer and the pinned message (in a
-  file with minis, it belongs to the puzzle, not a mini). Renaming or deleting an extra sheet's tab
-  in Google Sheets is followed the same way.
-- A tab added by hand stays yours: the bot never writes in it. It only turns the tab green
-  when the puzzle is solved (and back when unsolved). Removing it from the list leaves the
-  tab in the file, and the bot doesn't list it again.
-- Solving a puzzle moves its file into the **Solved** folder; unsolving moves it back. The
-  file keeps its link either way.
-- If a file ends up in the wrong folder, is misnamed, or goes missing, an organiser's
-  **Reconcile** repairs it (see [Maintenance](#maintenance)): it moves or renames a live
-  file and only recreates one that is really gone. Stray files in the folders are listed,
-  never deleted.
-
-The older arrangement, **tabs mode**, keeps the whole hunt in one spreadsheet with a tab
-per puzzle; an admin chooses it when creating the hunt. A tabs hunt can also have a second,
-**solved puzzles** spreadsheet that solved puzzles' tabs move to, which keeps the main one
-fast. A solved puzzle's tab turns green and goes to the end of the main spreadsheet straight
-away, its minis' tabs with it, and moves to the solved-puzzles spreadsheet **15 minutes
-later**, so anyone still working in it keeps a working link for that time. The move gives
-the tab a new link; the dashboard and the pinned message in the puzzle's channel always
-have the current one, and with Puzzle Chat a browser tab open on the sheet is sent on to
-its new place (and back again if the puzzle is unsolved later).
-Unsolving the puzzle before the 15 minutes are up cancels the move. A puzzle's tabs are kept side by side there as everywhere: its own tab, its matching
-tab, then its minis. A solved mini stays beside its unsolved puzzle, and the whole group
-moves to the solved-puzzles spreadsheet only when the puzzle itself is solved (see
-[Puzzles with minis](#puzzles-with-minis)). A new puzzle's tab is never put in the middle
-of another puzzle's group.
+This page is about how it works, not what to click. Where a hunt keeps its sheets is its
+**mode**, which an admin chooses: a spreadsheet for each group (what a new hunt starts
+with), a spreadsheet for each puzzle, or every puzzle a tab in one spreadsheet. Whichever
+it is, a puzzle's **Spreadsheet** icon opens its sheet, its drawer says where that sheet
+is, and a group's **Group file** link on the board opens the group's spreadsheet.
 
 ### Groups mode: one spreadsheet per group
 
-The arrangement a new hunt starts with sits between the two: **one spreadsheet per group**,
-with each of the group's puzzles a tab in it. It gives a short tab bar holding just that group's puzzles, and
+A new hunt starts in this mode: **one spreadsheet per group**, with each of the group's
+puzzles a tab in it. It gives a short tab bar holding just that group's puzzles, and
 ordinary formulas between a target puzzle and the puzzles that feed it.
 
+- The hunt gets a Drive folder named after it, with a **Solved** subfolder, and a
+  `<hunt> Reference` spreadsheet in it for what belongs to the whole hunt: REFERENCE, Meta
+  Matching, Evidence and any hunt working sheets.
 - A group gets its spreadsheet when it is made. A group with a target puzzle: the target
   gets a spreadsheet of its own, which is the group's file. A group with no target gets a
   spreadsheet with one tab, a notes tab named after the group, which stays first.
@@ -1788,7 +1773,48 @@ ordinary formulas between a target puzzle and the puzzles that feed it.
   the end when the puzzle itself is solved.
 - The file moves to the **Solved** folder when every group in it has a solved target
   puzzle, and back if one is unsolved. Its link does not change.
-- Reference, Meta Matching and Evidence stay in the hunt's Reference spreadsheet.
+
+### Files mode: one spreadsheet per puzzle
+
+An admin can choose to give every puzzle its own Google spreadsheet instead. What goes
+where:
+
+- The hunt gets a Drive folder named after it, with a **Solved** subfolder, and a
+  `<hunt> Reference` spreadsheet in the folder. The Reference spreadsheet holds REFERENCE,
+  Meta Matching, Evidence and any hunt working sheets, but not the roll-ups: a meta's or
+  a puzzle with minis' roll-up table lives in that puzzle's own file.
+- Each puzzle is its own file in the folder, named after the puzzle. Minis are tabs in
+  their puzzle's file, and extra sheets are tabs in their puzzle's file.
+- A tab you add to a puzzle's file by hand in Google Sheets becomes one of its extra
+  sheets within about five minutes, listed in the drawer and the pinned message (in a
+  file with minis, it belongs to the puzzle, not a mini). Renaming or deleting an extra sheet's tab
+  in Google Sheets is followed the same way.
+- A tab added by hand stays yours: the bot never writes in it. It only turns the tab green
+  when the puzzle is solved (and back when unsolved). Removing it from the list leaves the
+  tab in the file, and the bot doesn't list it again.
+- Solving a puzzle moves its file into the **Solved** folder; unsolving moves it back. The
+  file keeps its link either way.
+- If a file ends up in the wrong folder, is misnamed, or goes missing, an organiser's
+  **Reconcile** repairs it (see [Maintenance](#maintenance)): it moves or renames a live
+  file and only recreates one that is really gone. Stray files in the folders are listed,
+  never deleted.
+
+### Tabs mode: one spreadsheet for the whole hunt
+
+The oldest arrangement keeps the whole hunt in one spreadsheet, with a tab per puzzle; an
+admin chooses it when creating the hunt. A tabs hunt can also have a second,
+**solved puzzles** spreadsheet that solved puzzles' tabs move to, which keeps the main one
+fast. A solved puzzle's tab turns green and goes to the end of the main spreadsheet straight
+away, its minis' tabs with it, and moves to the solved-puzzles spreadsheet **15 minutes
+later**, so anyone still working in it keeps a working link for that time. The move gives
+the tab a new link; the dashboard and the pinned message in the puzzle's channel always
+have the current one, and with Puzzle Chat a browser tab open on the sheet is sent on to
+its new place (and back again if the puzzle is unsolved later).
+Unsolving the puzzle before the 15 minutes are up cancels the move. A puzzle's tabs are kept side by side there as everywhere: its own tab, its matching
+tab, then its minis. A solved mini stays beside its unsolved puzzle, and the whole group
+moves to the solved-puzzles spreadsheet only when the puzzle itself is solved (see
+[Puzzles with minis](#puzzles-with-minis)). A new puzzle's tab is never put in the middle
+of another puzzle's group.
 
 ### Moving a sheet on purpose
 
@@ -2661,6 +2687,8 @@ clean-up and deliberately has no dashboard button.
 
 ## Quick answers
 
+### Dashboard problems
+
 **I can't see my hunt on the front page.** The hunt is probably gated to a team role you
 don't have yet: ask an admin for the role. Finished hunts are under **Old hunts**.
 
@@ -2678,6 +2706,13 @@ in the [Matching view](#the-matching-view).
 
 **I typed the wrong answer.** Open the solve window again (the red icon on a solved
 puzzle's row) and use the pencil on the answer's chip, or **Mark unsolved**.
+
+### Puzzle Chat problems
+
+**The panel says "Grant access to the dashboard in the extension Options."** The extension
+has not been allowed to reach the dashboard yet. Right-click its toolbar button → Options,
+click **Save** and accept the browser's prompt: see
+[Installing Puzzle Chat](#installing-puzzle-chat).
 
 **The panel says "This page isn't linked to a puzzle or a group".** On a sheet: the sheet isn't one
 of the hunt's puzzle sheets, or the extension can't see Sheets tabs (Options → **Allow
@@ -2699,12 +2734,22 @@ reloading after the extension is installed or updated.
 Chrome extension on the server (`web.extension_origins` in the bot's configuration).
 Firefox needs nothing.
 
+### Sheets and Discord problems
+
 **People show as "Anonymous Animal" on the sheet.** That is Google's name for someone it
 can't identify. [Link your Google account](#linking-your-google-account-optional) to
 appear under your own name.
 
 **A puzzle has no channel, or no sheet, or its sheet is in the wrong folder.** Ask an
 organiser to run **Reconcile** ([Maintenance](#maintenance)).
+
+**I can't find a group's spreadsheet.** Click **Group file** on the group's header in
+**By group**. A group with no puzzles yet is not on the board: its spreadsheet is linked
+from the pinned message in the group's general chat.
+
+**A sheet's link has changed.** A sheet gets a new link when it moves: see
+[Moving a sheet on purpose](#moving-a-sheet-on-purpose). The dashboard and the puzzle's
+pinned message always have the current one, and Puzzle Chat sends an open tab on.
 
 **A meta's table has stopped updating.** Someone may have moved the table or renamed one
 of its first columns (the warning on the puzzle's row says which to put back): see
