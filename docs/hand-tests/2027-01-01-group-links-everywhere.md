@@ -1,10 +1,12 @@
 # Hand test: a group's page, without the extension
 
-**Status: NOT RUN.** Tick-list page: <https://claude.ai/artifact/HWeG1z2XEGcifSWdmexB5Z>, run
-`2027-01-01-group-links-everywhere`. Commit 86fb1844, on **test** (puzzbot.com) only, in the throwaway hunt made here.
-The setup has not been tried. Setting, moving and removing a page on the board has been driven in a real browser against
-a stand-in server; the commands and the pinned messages have only been tested against a stand-in Discord, so GB matters
-most.
+**Status: DONE. GA1 to GC4 all passed on test 2027-01-01 (user). GD1, deleting the hunt, was not ticked.** Commit
+86fb1844, on **test** (puzzbot.com) only. Tick-list page: <https://claude.ai/artifact/HWeG1z2XEGcifSWdmexB5Z>, run
+`2027-01-01-group-links-everywhere`.
+
+One note, on GB2: "Empty group doesn't show up". That was this script's fault. **By group** leaves out a group with no
+puzzles, as the user guide says, and the setup as run left Olive empty. GA2 below now gives Olive a puzzle; that
+version has not been run.
 
 You need: to be an organiser on a test server. Wikipedia stands in for the hunt site.
 
@@ -18,6 +20,9 @@ You need: to be an organiser on a test server. Wikipedia stands in for the hunt 
   ```discord In HT Links's main channel
   !mp Plum
   !new_group Olive
+  ```
+  ```discord In #olive-general, and confirm if it asks
+  !p Fig
   ```
 - [ ] **GA3** {do} Open **HT Links**'s board on the dashboard, on **By group**. Keep it open throughout.
 
