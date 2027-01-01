@@ -69,7 +69,7 @@ import { DEFAULT_SCOPE, headerProgress, huntTotals, overfillFor, overfillPrompt,
 import { loadMatchingOpen, saveMatchingOpen } from "../lib/matchingOpen";
 import { AnswerChip, type AnswerOps } from "./AnswerChip";
 import { ConfirmModal } from "./ConfirmModal";
-import { getKind, kindAccentVar } from "./MetaBadge";
+import { getKind, groupKind, kindAccentVar } from "./MetaBadge";
 import { TypedConfirmModal } from "./TypedConfirmModal";
 import { DeleteRoundModal } from "./DeleteRoundModal";
 import { ExtractCategoryModal, FoldCategoryModal } from "./CategoryModals";
@@ -491,11 +491,9 @@ const Column = memo(function Column({
     id: group.bucket ? `bucket:${group.bucket}` : `meta:${group.group_code}`,
     data: { groupCode: group.group_code, bucket: group.bucket ?? null, tagGroupId: group.tag_group_id },
   });
-  // A plain group / Unassigned Feeders has no target, so no kind line — only a
-  // group with a target (meta/capstone/metameta/runaround) carries one, in the
-  // target puzzle's own kind colour.
-  const targetPuzzle = groupTarget(group);
-  const kind = targetPuzzle ? getKind(targetPuzzle) : null;
+  // The group's line: its target puzzle's kind colour, or a plain group's own.
+  // The Unassigned and Feeds Nothing buckets have none.
+  const kind = groupKind(group);
 
   const sortedPuzzles = useMemo(
     () => sortPuzzles(group.puzzles, group.group_code),

@@ -15,7 +15,7 @@ import {
 import type { BoardGroup, HuntDetail } from "../types";
 import { notifyError } from "../util";
 import { AddToGroupPicker } from "./AddToGroupPicker";
-import { KINDS, kindAccentVar } from "./MetaBadge";
+import { KINDS, PLAIN_GROUP, kindAccentVar } from "./MetaBadge";
 import { ConfirmModal } from "./ConfirmModal";
 import { rowActivate } from "../lib/rowActivate";
 import { usePinnedRows } from "../lib/usePinnedRows";
@@ -578,7 +578,7 @@ function MatchingPanelInner({ detail, uid, layout, show }: PanelProps) {
                 onClick={() => tapMeta(g)}
                 {...rowActivate(() => tapMeta(g))}
               >
-                <Table.Td style={{ whiteSpace: "normal", borderLeft: `5px solid ${DIVIDER}` }}>
+                <Table.Td style={{ whiteSpace: "normal", borderLeft: `5px solid ${kindAccentVar(PLAIN_GROUP)}` }}>
                   <Text size="sm">{g.name}</Text>
                 </Table.Td>
                 <Table.Td ta="right">

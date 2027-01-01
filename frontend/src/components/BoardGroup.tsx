@@ -38,7 +38,7 @@ import { VoiceBadge } from "./VoiceBadge";
 import { PresenceBadge } from "./PresenceBadge";
 import { puzzlePresenceCount, type LivePresence } from "../lib/presence";
 import { puzzleVoiceCount, voiceRowBg, type LiveVoice } from "../lib/voice";
-import { MetaBadge, getKind, kindAccentVar } from "./MetaBadge";
+import { MetaBadge, getKind, groupKind, kindAccentVar } from "./MetaBadge";
 import { MiniCountBadge } from "./MiniCountBadge";
 import { headerProgress, type MiniBadges } from "../lib/matching";
 import { MiniPuzzlePanel } from "./MiniPuzzlePanel";
@@ -48,7 +48,6 @@ import { formatPriority, formatStatus, notifyError, priorityBadgeProps, relative
 import { trackInToast } from "../lib/progressToast";
 import { extensionSupports, openRound } from "../lib/extension";
 import { ownSheetUrls } from "../lib/sheetMode";
-import { groupTarget } from "../lib/groupTarget";
 import { GroupFileLink } from "./GroupFile";
 import { greyedAnswerIds, isRealGroup } from "../lib/placements";
 import { latestActivity } from "../lib/sparkline";
@@ -332,11 +331,9 @@ export const BoardGroup = memo(function BoardGroup({
   // Rows are skipped while the group is collapsed, but must outlive the
   // Accordion's collapse animation or it shrinks an already-empty panel.
   const showRows = useLingering(isOpen ? true : null, 250).value != null;
-  // A plain group / Unassigned Feeders has no target, so no kind bar — only a
-  // group with a target (meta/capstone/metameta/runaround) carries one, in the
-  // target puzzle's own kind colour. Mirrors the Arrange board's group lines.
-  const targetPuzzle = groupTarget(group);
-  const groupKind = targetPuzzle ? getKind(targetPuzzle) : null;
+  // The group's line: its target puzzle's kind colour, or a plain group's own.
+  // Unassigned Feeders has none. Mirrors the Arrange board's group lines.
+  const kind = groupKind(group);
 
   // Reset the scope choice once the modal has gone, so a reopen (this round
   // or another) starts from "keep" rather than a stale "all" selection.
@@ -415,7 +412,7 @@ export const BoardGroup = memo(function BoardGroup({
         // Same full-height kind line as an Arrange group Paper: on the whole
         // accordion item, so it runs down the expanded puzzle list too — not
         // just a header-row stub.
-        borderLeft: groupKind ? `4px solid ${kindAccentVar(groupKind)}` : undefined,
+        borderLeft: kind ? `4px solid ${kindAccentVar(kind)}` : undefined,
       }}
     >
       <Box style={{ display: "flex", alignItems: "center" }}>

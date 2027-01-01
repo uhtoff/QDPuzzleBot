@@ -751,7 +751,8 @@ colour on it has to mean something about a puzzle; the chrome has none of its ow
 - **People in voice: the row's own stronger, more violet tint** (`--puzzle-voice-wash`). It has to
   show among the blue rows; the user asked for it to stay.
 - **Status, kind and priority keep their colours** (green solved, yellow working, red stuck; grape
-  target, orange capstone). "Unstarted" and "Medium", where every puzzle starts, are plain grey
+  target, orange capstone). A group's side line has its target's kind colour, a plain group's is **green**
+  (`groupKind`, user 2027-01-01; the extension's GROUP badge the same), and Unassigned has none. "Unstarted" and "Medium", where every puzzle starts, are plain grey
   text (`lib/badgeStyle.ts`).
 - **Capitals:** kind badges (META, CAPSTONE, MINIMETA) keep theirs; status, priority, an
   answer count ("2 of 2"), "2 groups" on an Arrange card and a dialog's count ("5 links will
