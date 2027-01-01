@@ -33,6 +33,8 @@ CUTS = {  # name: (guide picture, box, width to save at)
     "markup":   ("12-markup.png", (640, 635, 1769, 1441), 900),
     "jigsaw":   ("27-jigsaw-board.png", (608, 635, 1823, 1503), 900),
     "overlay":  ("17-overlay.png", (315, 575, 1460, 1393), 900),
+    "drawertop": ("05-puzzle-drawer.png", (1522, 6, 2400, 869), 878),
+    "drawerend": ("05-puzzle-drawer.png", (1522, 1023, 2400, 1886), 878),
     "solve":    ("13-solve-window.png", (60, 60, 940, 1062), 880),
     # the organiser and admin decks
     "arrange":  ("07-arrange.png", (20, 424, 2380, 1716), 1770),
