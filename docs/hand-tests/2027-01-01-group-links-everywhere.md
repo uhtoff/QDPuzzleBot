@@ -5,8 +5,8 @@
 `2027-01-01-group-links-everywhere`.
 
 One note, on GB2: "Empty group doesn't show up". That was this script's fault. **By group** leaves out a group with no
-puzzles, as the user guide says, and the setup as run left Olive empty. GA2 below now gives Olive a puzzle; that
-version has not been run.
+puzzles, as the user guide says, and the setup as run left Olive empty. The user added a puzzle by hand and carried on;
+GA2 below now does the same.
 
 You need: to be an organiser on a test server. Wikipedia stands in for the hunt site.
 
