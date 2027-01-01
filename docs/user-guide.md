@@ -210,6 +210,11 @@ row; your choices are remembered for that hunt). Puzzles that
 aren't in a group yet are under **Unassigned Feeders**, and answers that feed no meta are
 under **Feeds Nothing**.
 
+Groups are in order of [priority](#what-priority-a-puzzle-has), highest first, and then oldest
+first within each kind (runarounds, metas of metas, metas, capstones, plain groups). Unassigned
+Feeders and Feeds Nothing come after them, and solved groups last. **Arrange** uses the same
+order, with Unassigned first.
+
 ![Board by group](img/userguide/03-board-by-group.png)
 
 A group's header also has **View aggregated answers**: every answer feeding that meta in
@@ -350,14 +355,36 @@ dashboard, in the puzzle's pinned message in Discord and on its sheet.
 - **Status:** *Unstarted, In Progress, Stuck, Needs Extraction, Needs Submission*; once a
   puzzle is solved, *Solved* or *Backsolved*. (*Unsolved* and *Partially Solved* also
   appear, set by solving and unsolving, not by you.)
-- **Priority:** *Low, Medium, High, Very High*. When a metapuzzle is solved, the unsolved
-  puzzles feeding it go to *Low*, unless they also feed one that is still open or expect more
-  answers than they have metapuzzles to feed. A puzzle added to a solved metapuzzle goes to
-  *Low* the same way. You can raise it again.
+- **Priority:** *Low, Medium, High, Very High*: how much the team needs the answer. See
+  [below](#what-priority-a-puzzle-has).
 - **Type:** any label you like, such as `crossword` or `image quiz`.
 
 *From Discord:* `!status stuck`, `!priority high`, `!type crossword` in the puzzle's
 channel.
+
+#### What priority a puzzle has
+
+Most puzzles need nobody to set one: **a puzzle follows what it feeds.** Set a metapuzzle to
+High and every unsolved puzzle feeding it is High too, and so are the puzzles feeding those.
+
+- You can set a puzzle **higher** than what it feeds, never lower. In the list, what is too low
+  is grey, with the reason: *No lower: Plum Meta is High*.
+- A puzzle somebody set by hand keeps that, unless what it feeds goes higher. To let it follow
+  again, pick **Not set by hand** in the same list.
+- When everything a puzzle feeds is solved it goes to *Low*, unless it expects more answers than
+  it has metapuzzles to feed. You can raise it again. If the metapuzzle is reopened, the old
+  priority comes back.
+- A solved puzzle's priority is *Solved*. It can't be changed; unsolving brings the old one back.
+- A puzzle that only *informs* a capstone follows it if that is the only group it is in. A mini
+  follows its puzzle.
+
+**A group has a priority too**, shown at the right of its header on **By group**: click it to
+change it. For a group with a metapuzzle it *is* the metapuzzle's, so changing either changes
+both. A plain group has its own, *Medium* to start, which the puzzles in it follow if nothing
+else decides theirs. Raise a plain group above Medium and its puzzles can't be lower than it.
+
+*From Discord:* `!priority high` in a group's general chat sets the group's, and
+`!priority follow` undoes what was set by hand.
 
 ### Notes
 
@@ -832,7 +859,7 @@ the hunt's name picks another.)
 link points to, without opening it first. The link then opens in a new tab beside the
 page, with the puzzle's chat on the new tab.
 
-On a page the extension already knows, pressing the toolbar button says what it is
+On a page that is already linked, pressing the toolbar button says what it is
 ("Linked to Duck Pond") with **Change** beside it, which opens the list.
 
 **Other teams get your links.** On a hunt that several teams share, the link also reaches
@@ -1916,7 +1943,7 @@ slash commands, which autocomplete as you type.
 | Record one answer of several | `!partial ANSWER` |
 | Undo a solve | `!unsolve` |
 | Set the status | `!status stuck` (*Unstarted, In Progress, Stuck, Needs Extraction* or *Needs Submission* on an unsolved puzzle; *Solved* or *Backsolved* on a solved one; capitals don't matter) |
-| Set the priority or type | `!priority high` · `!type crossword` |
+| Set the priority or type | `!priority high` (`!priority follow` to [follow what it feeds](#what-priority-a-puzzle-has) again; in a group's general chat it sets the group's) · `!type crossword` |
 | Add a note | `!note some text` (`!notes` lists them, `!erase_note 2` removes one) |
 | Log a clue | `!clue some fact` (attach an image for a picture clue) |
 | Fix the puzzle's link | `!link https://hunt.example/puzzles/actual-page` |

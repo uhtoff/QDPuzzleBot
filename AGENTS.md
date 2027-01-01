@@ -712,6 +712,26 @@ puzzle's link (user, 2026-12-31; spec `docs/superpowers/specs/2026-12-31-extensi
   start-up, and when `google_sheet_id` is set by hand). `hunt_sheet_url` is null without it, because
   a link to the spreadsheet alone could open a puzzle's tab.
 
+## Priority: only what a person chose is stored
+
+**Priority means how much the team needs the answer**, not how hard or how appealing the puzzle is
+(user, 2026-12-31). So a puzzle follows what it feeds. Rules with examples:
+`docs/superpowers/specs/2027-01-01-priority-follows-design.md`.
+
+- **`puzzles.priority` and `tag_group.priority` hold what somebody set, NULL for nobody** (migration
+  098). Never show or compare them. What is shown comes from `work_out` in `bot/core/priority.py`, a
+  pure function of the whole hunt: the board calls it in `attach_priorities` (which replaces the stored
+  value in the payload), Discord through `priority_facts.shown_priority` / `hunt_priorities`.
+- **A new rule goes in `work_out` and nowhere else.** No tag, solve, unsolve or delete writes a priority;
+  each used to, and could not be undone. `test_the_board_works_out_the_same` holds the two readers
+  together.
+- Write through `PuzzleService.update_puzzle_field` / `set_group_priority`; `commit()` skips the columns.
+  A group with a target has no priority of its own: it is the target's, under the target's lock.
+- `priority_kept` marks one set while all the puzzle feeds was solved. It is cleared by a new feeds tag.
+- One change can alter dozens of pins. `PriorityPins` refreshes the ones that differ, a few seconds after
+  any board push (`DiscordNotifier`).
+- "solved" is shown, never stored or picked. It is not in `PRIORITIES`.
+
 ## Dashboard look: what a colour means
 
 Settled with the user from before/after pictures (2026-12-24). The board is read for hours, so a
