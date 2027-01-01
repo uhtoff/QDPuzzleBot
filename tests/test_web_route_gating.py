@@ -249,6 +249,7 @@ UNGATED_REMAINDER = [
     ("PATCH", "/puzzles/<int:puzzle_id>"),
     ("PATCH", "/puzzles/<int:puzzle_id>/images"),
     ("POST", "/evidence"),
+    ("POST", "/groups/<int:group_id>/link"),
     ("POST", "/hunts/<uid>/evidence/ocr-preview"),
     ("POST", "/hunts/<uid>/media"),
     ("POST", "/hunts/<uid>/sheets"),

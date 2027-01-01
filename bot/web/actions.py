@@ -33,7 +33,7 @@ from .auth import (
     resolve_membership,
     resolve_member_role_ids,
 )
-from bot.core import multi_team, role_gate, setup_emoji, template_link, usage, voice
+from bot.core import group_link, multi_team, role_gate, setup_emoji, template_link, usage, voice
 from bot.core.constants import HEADER_STYLES
 from bot.core.team_name import TeamNameTooLong, clean_team_name
 from bot.core.refusals import MINI_REFUSALS, below_minis_message, evidence_target_refusal
@@ -1523,6 +1523,80 @@ async def set_puzzle_link(puzzle_id):
 
     # The link IS stored; only the sheet cell is stale when its write failed.
     return jsonify({"ok": True} if sheet_ok is not False else {"ok": True, "sheet_updated": False})
+
+
+# --- Link a group (any member of the hunt's guild) --------------------------
+
+_GROUP_LINK_STATUS = {"round_not_found": 404, "bad_url": 400}   # the rest are 409
+
+
+def _group_link_refusal(outcome):
+    """The (response, status) for a refused group_link write. A group named in a
+    move is echoed by the id sent and nothing else: ids are global, so it may be
+    in a hunt this caller cannot see. page_taken only ever names this hunt's."""
+    body: dict[str, Any] = {"error": outcome.error}
+    if outcome.error == "url_changed":
+        body["current_url"] = outcome.current_url
+    elif outcome.error == "move_changed":
+        body["group_id"] = outcome.group_ids[0]
+    elif outcome.error == "page_taken":
+        body["group_ids"] = list(outcome.group_ids)
+    return jsonify(body), _GROUP_LINK_STATUS.get(outcome.error, 409)
+
+
+@actions_bp.route("/groups/<int:group_id>/link", methods=["POST"])
+@login_required
+async def set_group_link(group_id):
+    """Set, move or unlink a group's own page, from the chat extension. The body
+    is set_puzzle_link's, with clear_group_ids for a move. No role gate."""
+    ctx, _hunt_obj, _cog, _guild, err = await _route_ctx(_visible_hunt_for_tag_group(group_id))
+    if err:
+        return err
+    assert ctx is not None
+    uid = ctx["hunt"]["uid"]
+
+    body = await request.get_json(silent=True)
+    if not isinstance(body, dict):
+        body = {}
+    raw_expected = body.get("expected_url")
+    expected = raw_expected.strip() if isinstance(raw_expected, str) else None
+
+    if "unlink" in body:
+        if body["unlink"] is not True or not expected:
+            return jsonify({"error": "bad_request"}), 400
+        outcome = group_link.unlink(group_id, expected)
+        if outcome.error:
+            return _group_link_refusal(outcome)
+        if outcome.changed:
+            await _audit("group_link_cleared", hunt_uid=uid, detail=f"group {group_id}: unlinked")
+            _notify_board(uid, ctx["guild_snowflake"])
+        return jsonify({"ok": True})
+
+    url = body.get("url")
+    if not isinstance(url, str):
+        return jsonify({"error": "bad_url"}), 400
+    raw_clear = body.get("clear_group_ids")
+    clear_ids: list[int] = []
+    if raw_clear is not None:
+        if (not isinstance(raw_clear, list) or not raw_clear
+                or any(isinstance(i, bool) or not isinstance(i, int) for i in raw_clear)):
+            return jsonify({"error": "bad_request"}), 400
+        if body.get("confirm_move") is not True:
+            return jsonify({"error": "move_not_confirmed"}), 409
+        clear_ids = list(dict.fromkeys(raw_clear))
+
+    outcome = group_link.set_link(group_id, url.strip(), expected=expected, clear_ids=clear_ids)
+    if outcome.error:
+        return _group_link_refusal(outcome)
+    if outcome.changed:
+        await _audit("group_link", hunt_uid=uid, detail=f"group {group_id}")
+    for other_id in outcome.group_ids:
+        await _audit("group_link_cleared", hunt_uid=uid,
+                     detail=f"group {other_id}: moved to group {group_id}")
+    if outcome.changed or outcome.group_ids:
+        # The extension reloads its page table when a board changes.
+        _notify_board(uid, ctx["guild_snowflake"])
+    return jsonify({"ok": True})
 
 
 # --- Voice channels ---------------------------------------------------------
