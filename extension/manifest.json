@@ -32,7 +32,7 @@
       "suggested_key": {
         "default": "Alt+Shift+L"
       },
-      "description": "Link this page to a puzzle"
+      "description": "Link this page to a puzzle or a group"
     }
   },
   "host_permissions": [

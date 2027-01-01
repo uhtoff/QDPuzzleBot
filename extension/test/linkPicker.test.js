@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dropRequestOnActivate, pickerMatchFields, needsConfirmFor, filterPuzzles, needsConfirm, pageMatchRequest, huntLabel, linkConflict, pickerView, pickerLoadNotice, pageOffers, correctionRequest, pickerActions, showGeneralRow, shouldLogFeedback, feedbackBody, linkResultNotice, linkHolders, linkConfirm, moveConflictNotice, pageHolders, unlinkBody, unlinkConfirm, unlinkNotice } from "../src/lib/linkPicker.js";
+import { pickerRows, linkPath, linkBody, linkedMessage, sharedPageNotice, dropRequestOnActivate, pickerMatchFields, needsConfirmFor, filterPuzzles, needsConfirm, pageMatchRequest, huntLabel, linkConflict, pickerView, pickerLoadNotice, pageOffers, correctionRequest, pickerActions, showGeneralRow, shouldLogFeedback, feedbackBody, linkResultNotice, linkHolders, linkConfirm, moveConflictNotice, pageHolders, unlinkBody, unlinkConfirm, unlinkNotice } from "../src/lib/linkPicker.js";
 
 describe("pageMatchRequest", () => {
   it("pathEncodesAndOmitsEmpty", () => {
@@ -18,6 +18,12 @@ describe("huntLabel", () => {
     expect(huntLabel({ name: "Hunt", team: "Alpha" })).toBe("Hunt \u2014 Alpha");
     expect(huntLabel({ name: "Hunt", team: null })).toBe("Hunt");
     expect(huntLabel({ name: "Hunt", team: "" })).toBe("Hunt");
+  });
+  it("gives the team alone when it already starts with the hunt's name", () => {
+    expect(huntLabel({ name: "Puzzle Boat 13", team: "Puzzle Boat 13 - Queen's Dreadnoughts" })).toBe("Puzzle Boat 13 - Queen's Dreadnoughts");
+    expect(huntLabel({ name: "puzzle boat 13", team: "Puzzle Boat 13" })).toBe("Puzzle Boat 13");
+    // Another word that only begins the same way is not the hunt's name.
+    expect(huntLabel({ name: "Hunt", team: "Hunters" })).toBe("Hunt \u2014 Hunters");
   });
 });
 
@@ -56,7 +62,7 @@ describe("pickerView", () => {
   it("listWhenHunt", () => {
     const v = pickerView({ hunt: { uid: "a", name: "A" }, candidates: [], puzzles: [{ id: 1 }] });
     expect(v.mode).toBe("list");
-    expect(v.puzzles).toEqual([{ id: 1 }]);
+    expect(v.rows).toMatchObject([{ id: 1 }]);
   });
 });
 
@@ -267,7 +273,7 @@ describe("linkConfirm", () => {
     expect(linkConfirm(p, [p, other], page)).toEqual({
       text: "This address is Flight Risk's link. Move it to Two Face? Flight Risk's link will be cleared.",
       button: "Move",
-      move: { clearPuzzleIds: [2] },
+      move: { clearIds: [2] },
     });
   });
   it("moveOntoAHandSetLinkSaysBothInOneConfirm", () => {
@@ -275,7 +281,7 @@ describe("linkConfirm", () => {
     expect(linkConfirm(p, [p, other], page)).toEqual({
       text: "This address is Flight Risk's link. Move it to Two Face? Flight Risk's link will be cleared, and Two Face's link to https://x.org/old will be replaced.",
       button: "Move",
-      move: { clearPuzzleIds: [2] },
+      move: { clearIds: [2] },
     });
   });
   it("moveWhenTheChosenAlreadyHoldsItToo", () => {
@@ -283,7 +289,7 @@ describe("linkConfirm", () => {
     expect(linkConfirm(p, [p, other], page)).toEqual({
       text: "This address is Flight Risk's link. Move it to Two Face? Flight Risk's link will be cleared.",
       button: "Move",
-      move: { clearPuzzleIds: [2] },
+      move: { clearIds: [2] },
     });
   });
 });
@@ -296,7 +302,7 @@ describe("linkConfirmSeveral", () => {
     expect(linkConfirm(p, [p, hold(2, "Flight Risk"), hold(3, "Kite"), hold(4, "Sea")], page)).toEqual({
       text: "This address is the link of Flight Risk, Kite and Sea. Move it to Two Face? Their links will be cleared.",
       button: "Move",
-      move: { clearPuzzleIds: [2, 3, 4] },
+      move: { clearIds: [2, 3, 4] },
     });
   });
 });
@@ -358,5 +364,70 @@ describe("removing a puzzle's link from the picker", () => {
     expect(unlinkNotice({ ok: true, sheet_updated: false })).toBe("Link removed. The puzzle's sheet still shows the old link.");
     expect(unlinkNotice({ status: 409, error: "url_changed" })).toBe("That puzzle's link changed since the list loaded. Nothing was removed.");
     expect(unlinkNotice({ status: 500, error: "500" })).toBe("Could not remove the link (500)");
+  });
+});
+
+describe("groups in the list (1.9)", () => {
+  const page = "https://x.org/rounds/garden";
+  const puzzle = (id, name, more = {}) => ({ id, name, url: "", url_is_guess: true, solved: false, sheet_url: null, score: 0, ...more });
+  const group = (id, name, more = {}) => ({ id, name, url: "", solved: false, score: 0, ...more });
+
+  it("mixes puzzles and groups: not set before set, then title match, unsolved, name", () => {
+    const rows = pickerRows(
+      [puzzle(1, "Match set", { url: page, url_is_guess: false, score: 9 }), puzzle(2, "zebra"), puzzle(3, "Apple", { solved: true }), puzzle(4, "Guess", { url: "https://x.org/guess", score: 2 })],
+      [group(1, "Éclair"), group(2, "Plum", { score: 5 }), group(3, "Olive", { url: "https://x.org/o" })],
+    );
+    expect(rows.map((r) => [r.name, r.group === true, r.set])).toEqual([
+      ["Plum", true, false], ["Guess", false, false], ["Éclair", true, false], ["zebra", false, false], ["Apple", false, false],
+      ["Match set", false, true], ["Olive", true, true],
+    ]);
+  });
+  it("keeps an older dashboard's order, which has no scores and no groups", () => {
+    const old = [{ id: 1, name: "Zed", url_is_guess: true }, { id: 2, name: "Ant", url_is_guess: true }];
+    expect(pickerRows(old, undefined).map((r) => r.name)).toEqual(["Zed", "Ant"]);
+    expect(pickerView({ hunt: { uid: "a" }, puzzles: old }).rows).toHaveLength(2);
+  });
+  it("writes to the row's own route, and clears only its own kind", () => {
+    const [p, g] = pickerRows([puzzle(7, "A")], [group(7, "B")]);
+    expect([linkPath(p), linkPath(g)]).toEqual(["/api/puzzles/7/link", "/api/groups/7/link"]);
+    expect(linkBody(g, page, "https://x.org/was/", null)).toEqual({ url: page, expected_url: "https://x.org/was/" });
+    expect(linkBody(g, page, "", { clearIds: [3] })).toEqual({ url: page, expected_url: "", clear_group_ids: [3], confirm_move: true });
+    expect(linkBody(p, page, "", { clearIds: [3] })).toEqual({ url: page, expected_url: "", clear_puzzle_ids: [3], confirm_move: true });
+  });
+  it("a puzzle and a group may share a page: neither is asked to give it up to the other", () => {
+    const rows = pickerRows([puzzle(1, "Meta", { url: page, url_is_guess: false }), puzzle(2, "Two")], [group(1, "Garden", { url: page }), group(2, "Other")]);
+    const row = (name) => rows.find((r) => r.name === name);
+    expect(linkHolders(rows, row("Two"), page).map((r) => r.name)).toEqual(["Meta"]);
+    expect(linkHolders(rows, row("Other"), page).map((r) => r.name)).toEqual(["Garden"]);
+    expect(linkHolders(rows, row("Meta"), page)).toEqual([]);
+    expect(linkHolders(rows, row("Garden"), page)).toEqual([]);
+    expect(linkConfirm(row("Other"), rows, page)).toEqual({
+      text: "This address is Garden's link. Move it to Other? Garden's link will be cleared.", button: "Move", move: { clearIds: [1] },
+    });
+    expect(pageHolders(rows, page).map((r) => r.name).sort()).toEqual(["Garden", "Meta"]);
+  });
+  it("confirms before replacing a group's link, and says group", () => {
+    const [g] = pickerRows([], [group(5, "Garden", { url: "https://x.org/old" })]);
+    expect(linkConfirm(g, [g], page)).toEqual({ text: "Group Garden already links to https://x.org/old. Replace it?", button: "Replace", move: null });
+    expect(linkConfirm(g, [g], "https://x.org/old/")).toBeNull();
+    expect(moveConflictNotice({ status: 409, error: "move_changed" }, g)).toBe("The other group's link changed since the list loaded. Nothing was changed \u2014 choose again.");
+    expect(moveConflictNotice({ status: 409, error: "page_taken", group_ids: [3] }, g)).toBe("Another group has this page now. Nothing was changed \u2014 choose again.");
+    expect(unlinkNotice({ status: 409, error: "url_changed" }, g)).toBe("That group's link changed since the list loaded. Nothing was removed.");
+  });
+  it("says when a puzzle's page still opens on a group's chat", () => {
+    const rows = pickerRows([puzzle(1, "Meta")], [group(1, "Garden", { url: page + "/" })]);
+    const row = (name) => rows.find((r) => r.name === name);
+    expect(sharedPageNotice(row("Meta"), rows, page)).toBe("Linked. This page is also Garden's, so it still opens on Garden's chat.");
+    expect(sharedPageNotice(row("Garden"), rows, page)).toBeNull();
+    expect(sharedPageNotice(row("Meta"), rows, "https://x.org/p/meta")).toBeNull();
+  });
+  it("a group's page offers both actions, like a page nobody has", () => {
+    expect(pickerActions({ granted: true, matched: { kind: "group_page", group_id: 1 } })).toEqual(["show_here", "make_page"]);
+  });
+  it("tells the background which one was linked, and what a move cleared", () => {
+    const [p, g] = pickerRows([puzzle(7, "A", { sheet_url: "s" })], [group(8, "B")]);
+    expect(linkedMessage(p, { clearIds: [3] })).toEqual({ puzzleId: 7, name: "A", sheetUrl: "s", clearPuzzleIds: [3] });
+    expect(linkedMessage(g, { clearIds: [3] })).toEqual({ groupId: 8, name: "B", sheetUrl: null, clearGroupIds: [3] });
+    expect(linkedMessage(g, null)).toEqual({ groupId: 8, name: "B", sheetUrl: null });
   });
 });

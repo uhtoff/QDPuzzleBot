@@ -99,7 +99,7 @@ let grantedOrigins = [];
 // Hunt sites the solver answered "Not now" for: no grant banner for them this session. Kept in
 // session storage as `dismissedSites`, and kept across a dashboard origin switch (a site is a site).
 let dismissedSites = new Set();
-// tabId -> the page URL a press ("This is the page for...") was made on. While the tab stays on that
+// tabId -> the page URL a press ("Link this page to...") was made on. While the tab stays on that
 // page its snapshots offer the grant too, decided here from the current grants and dismissals.
 const pressedPages = new Map();
 // The current hunt (finding 17): the hunt the solver last selected, in any window, by viewing its board
@@ -1602,14 +1602,14 @@ async function openLink({ windowId, kind, url, sheetUrl }) {
   await chrome.tabs.create({ url, windowId, index: active.index + 1, openerTabId: active.id, active: true }).catch(() => {});
 }
 
-// ---- "This is the page for..." (toolbar press, shortcut, right-click) ----
+// ---- "Link this page to..." (toolbar press, shortcut, right-click) ----
 
 // Chrome/Firefox create the menu on install; the click listener is registered at top level.
 function createLinkMenu() {
   if (!chrome.contextMenus?.create) return;
   chrome.contextMenus.remove?.("link-page", () => {
     void chrome.runtime.lastError; // absent on first install
-    chrome.contextMenus.create({ id: "link-page", title: "This is the page for\u2026", contexts: ["page", "link"] }, () => {
+    chrome.contextMenus.create({ id: "link-page", title: "Link this page to\u2026", contexts: ["page", "link"] }, () => {
       void chrome.runtime.lastError; // duplicate id: already there
     });
   });
