@@ -2172,7 +2172,8 @@ class PuzzleService:
         ``move_channel`` (with a *guild*): a ``feeds`` tag that gives the puzzle
         its FIRST meta moves its channel into that meta's category, as an
         Arrange drag from Unassigned does (user, 2026-12-15); a later meta never
-        moves it. Off by default: tag_edge_only moves the channel itself and
+        moves it, nor does the first one of a meta whose own group has a category:
+        that is its home, with the puzzles that feed it (user, 2027-01-01). Off by default: tag_edge_only moves the channel itself and
         passes a glyph-only guild.
         """
         if puzzle.mini_of:
@@ -2187,7 +2188,8 @@ class PuzzleService:
         # whether or not Discord can be reached for the channel itself.
         first_feed = (move_channel and edge == "feeds"
                       and (group.target_puzzle_id or 0) > 0 and not self._eligible(puzzle))
-        first_meta = first_feed and guild is not None
+        first_meta = (first_feed and guild is not None
+                      and not self._has_own_category(guild, puzzle))
         PuzzleJsonDb.tag_puzzle_with_edge(puzzle.id, group.id, edge)
         # Pooled exclusivity: 'none' and contributing edges can't coexist.
         if edge in ("feeds", "informs"):
@@ -2235,6 +2237,14 @@ class PuzzleService:
             await self._refresh_host_target_glyphs(guild, hunt, [group.id])
         if failed:
             raise SheetRefreshError(failed_group_ids=failed)
+
+    @staticmethod
+    def _has_own_category(guild, puzzle) -> bool:
+        """Is *puzzle* the target of a group with a Discord category of its own?"""
+        if not puzzle.is_target:
+            return False
+        own = TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id)
+        return own is not None and category_layout.primary_category(guild, own) is not None
 
     async def _move_channel_to_first_meta(self, guild, puzzle, group) -> None:
         """Best-effort: the tag is already written, so a failed move is logged,

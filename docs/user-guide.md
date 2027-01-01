@@ -1989,7 +1989,8 @@ Give an answer by its text, or by its number as `!remove_answer` takes it. Witho
 answer, `!feeds`, `!feeds_only` and `!remove_from` act on the whole puzzle and on all of
 its answers, overriding any one-by-one placements on that meta. When a puzzle gets its
 first meta, by any of these or from the dashboard, its channel moves into that meta's
-category; a second meta leaves the channel where it is. A group's name works
+category; a second meta leaves the channel where it is, and a meta with a category of its
+own stays there when it feeds another (only `!feeds_only`, or a drag, moves it). A group's name works
 unquoted even when an answer follows (`!feeds Ocarina Temple GREY WHALE`); the bot asks for
 quotes only when the words could mean more than one group.
 
