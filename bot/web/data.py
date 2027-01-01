@@ -421,10 +421,10 @@ async def get_hunt_by_channel_id(channel_id):
 
 
 async def get_group_chats(hunt_id):
-    """[{id, name, chat_channel_id}] for the hunt's groups that have a general
+    """[{id, name, chat_channel_id, url}] for the hunt's groups that have a general
     chat, oldest group first."""
     return await fetch_all(
-        "SELECT id, name, chat_channel_id FROM tag_group "
+        "SELECT id, name, chat_channel_id, url FROM tag_group "
         "WHERE hunt_id = %s AND chat_channel_id IS NOT NULL AND chat_channel_id <> 0 "
         "ORDER BY id",
         (hunt_id,),

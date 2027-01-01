@@ -45,7 +45,7 @@ from bot.web import team_access
 from bot.utils.urls import page_url_key
 from bot.core import sheet_ops
 from bot.core.locks import (puzzle_lock, puzzles_lock, convert_lock_ids, with_minis_lock_ids,
-                            group_type_done, hunt_create_lock,
+                            group_target_lock, group_type_done, hunt_create_lock,
                             hunt_sheet_lock, run_group_locked,
                             GROUP_MISSING, GROUP_BUSY, GROUP_DONE)
 from bot.core.answers import (
@@ -3061,16 +3061,10 @@ async def set_group_priority(tag_group_id):
     if not isinstance(value, str):
         return jsonify({"error": "bad_priority"}), 400
 
-    from bot.store import TagGroupJsonDb
-
-    tag_group = TagGroupJsonDb.get_by_attr(id=tag_group_id)
-    if tag_group is None:
-        return jsonify({"error": "round_not_found"}), 404
     try:
-        if tag_group.target_puzzle_id:
-            async with puzzle_lock(tag_group.target_puzzle_id):
-                await cog.service.set_group_priority(hunt_obj, tag_group, value)
-        else:
+        async with group_target_lock(tag_group_id) as tag_group:
+            if tag_group is None:
+                return jsonify({"error": "round_not_found"}), 404
             await cog.service.set_group_priority(hunt_obj, tag_group, value)
     except PriorityRefused as exc:
         return _priority_refused(exc)

@@ -87,12 +87,13 @@ def _discord_url(guild_snowflake, cid):
             if guild_snowflake else None)
 
 
-def _chat_entry(cid, guild_snowflake, counts, lasts, *, kind, name, **fields):
-    """A row for a chat that is no puzzle's: never solved, no sheet or page."""
+def _chat_entry(cid, guild_snowflake, counts, lasts, *, kind, name, page_url=None, **fields):
+    """A row for a chat that is no puzzle's: never solved, no sheet. *page_url*:
+    a group's own page."""
     return _entry(
         cid, counts, lasts, kind=kind, **fields, puzzle_id=None, name=f"{name} (general)",
         rounds=[], solved=False, solution=None, newly_solved=False, solved_at=None,
-        solved_by=None, sheet_url=None, page_url=None,
+        solved_by=None, sheet_url=None, page_url=page_url,
         discord_url=_discord_url(guild_snowflake, cid))
 
 
@@ -113,7 +114,8 @@ def build_channels(hunt, puzzles, guild_snowflake, markers, counts, lasts, *, so
     for g in groups:
         if g.get("chat_channel_id"):
             out.append(_chat_entry(int(g["chat_channel_id"]), guild_snowflake, counts, lasts,
-                                   kind="group", name=g["name"], group_id=g["id"]))
+                                   kind="group", name=g["name"], group_id=g["id"],
+                                   page_url=g.get("url") or None))
     for p in puzzles:
         if not p.get("channel_id") or p.get("mini_of"):
             continue

@@ -38,6 +38,18 @@ def test_set_url_round_trips():
         _drop(a, b)
 
 
+def test_move_url_gives_it_to_one_and_takes_it_from_the_others_only():
+    plum, olive, cherry, other = (_group(f"move-{n}") for n in "abcd")
+    try:
+        for gid in (olive, cherry, other):
+            TagGroupJsonDb.set_url(gid, f"https://a.ex/{gid}")
+        TagGroupJsonDb.move_url(plum, "https://a.ex/new", [olive, cherry])
+        assert [_stored(g) for g in (plum, olive, cherry, other)] == [
+            "https://a.ex/new", "", "", f"https://a.ex/{other}"]
+    finally:
+        _drop(plum, olive, cherry, other)
+
+
 def test_a_stale_commit_does_not_clear_the_url():
     gid = _group("link-stale")
     try:

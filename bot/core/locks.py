@@ -236,6 +236,26 @@ async def group_lock(tag_group_id):
         yield
 
 
+@asynccontextmanager
+async def group_target_lock(tag_group_id):
+    """Hold the lock of the group's target puzzle (none for a group with no
+    target) and yield the group as it is under it, or None when it has gone.
+
+    Which puzzle is the target can change while waiting for the lock: then it is
+    let go and the new target's taken, one at a time, never one inside another."""
+    from bot.store import TagGroupJsonDb
+
+    group = TagGroupJsonDb.get_by_attr(id=tag_group_id)
+    while group is not None and group.target_puzzle_id:
+        async with puzzle_lock(group.target_puzzle_id):
+            fresh = TagGroupJsonDb.get_by_attr(id=tag_group_id)
+            if fresh is not None and fresh.target_puzzle_id == group.target_puzzle_id:
+                yield fresh
+                return
+        group = fresh
+    yield group
+
+
 GROUP_MISSING = object()  # run_group_locked: the group no longer exists
 GROUP_BUSY = object()  # run_group_locked: membership kept growing while waiting
 GROUP_DONE = object()  # run_group_locked: done(fresh) was true, nothing was run

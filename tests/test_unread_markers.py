@@ -144,6 +144,16 @@ def test_build_channels_gives_each_puzzle_its_own_page_link():
     assert out["903"]["page_url"] is None
 
 
+def test_build_channels_gives_each_groups_chat_its_group_page():
+    groups = [{"id": 1, "name": "Plum", "chat_channel_id": 701, "url": "https://hunt.example/round/plum"},
+              {"id": 2, "name": "Olive", "chat_channel_id": 702, "url": "https://hunt.example/round/olive"},
+              {"id": 3, "name": "Fern", "chat_channel_id": 703, "url": None}]
+    out = unread.build_channels(HUNT, [], GUILD, {}, {}, {}, solve_markers={}, groups=groups)
+    assert [(e["channel_id"], e["page_url"]) for e in out] == [
+        ("800", None), ("701", "https://hunt.example/round/plum"),
+        ("702", "https://hunt.example/round/olive"), ("703", None)]
+
+
 def test_build_channels_without_a_general_channel():
     out = _bc_build([_bc_puz()], hunt={"name": "Saltmarsh", "channel_id": None})
     assert [e["kind"] for e in out] == ["puzzle"]

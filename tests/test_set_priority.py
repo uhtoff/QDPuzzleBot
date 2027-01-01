@@ -163,8 +163,11 @@ def _cog(puzzle, chat_of=None):
     shown = MagicMock()
     shown.groups.get.return_value.priority = "very high"
     with patch("bot.cogs.puzzles.TagGroupJsonDb") as tdb, \
+         patch("bot.store.TagGroupJsonDb", tdb), \
          patch("bot.cogs.puzzles.hunt_priorities", return_value=shown):
         tdb.get_by_chat_channel.side_effect = lambda cid: chat_of if cid == 77 else None
+        tdb.get_by_attr.side_effect = lambda id: chat_of if chat_of and chat_of.id == id else None
+        cog.groups_db = tdb
         yield cog
 
 
@@ -198,6 +201,16 @@ async def test_the_command_in_a_groups_general_chat(target):
         await _run(cog, ctx, "very high")
         assert cog.service.set_group_priority.await_args.args[1:] == (group, "very high")
     assert ctx.send.await_args.args[0] == ":white_check_mark: Olive's priority is now **Very High**."
+
+
+async def test_the_command_uses_the_group_as_it_is_under_the_lock():
+    """Its target was swapped after the command read it."""
+    before = make_round(id=OLIVE, name="Olive", target_puzzle_id=PLUM)
+    now = make_round(id=OLIVE, name="Olive", target_puzzle_id=FIG)
+    with _cog(None, chat_of=before) as cog:
+        cog.groups_db.get_by_attr.side_effect = lambda id: now
+        await _run(cog, _ctx(), "high")
+        assert cog.service.set_group_priority.await_args.args[1:] == (now, "high")
 
 
 async def test_the_command_anywhere_else():

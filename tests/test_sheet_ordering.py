@@ -339,6 +339,19 @@ async def test_puzzle_sheet_index_found_by_title():
         assert await cog.get_puzzle_sheet_index(p) == 1
 
 
+@pytest.mark.parametrize("home, expected", [("MAIN", 2), ("ELSEWHERE", 1)])
+async def test_puzzle_sheet_index_goes_by_the_tabs_id_first(home, expected):
+    """A renamed tab, with another now titled like the puzzle. The id counts only
+    in the puzzle's own spreadsheet: elsewhere the same number is another tab."""
+    cog = make_sheets_cog()
+    sheets = [_sheet_entry(1, 0), _sheet_entry(2, 1), _sheet_entry(3, 2)]
+    p = make_puzzle(name="Sheet 2")
+    p.google_page_id = "3"
+    with patch.object(cog, "sheet_list", new=AsyncMock(return_value={"sheets": sheets})), \
+            patch.object(cog, "spreadsheet_of", return_value="MAIN"):
+        assert await cog.get_puzzle_sheet_index(p, home) == expected
+
+
 @pytest.mark.parametrize("tab_count,expected", [(2, 1), (20, 7)])
 async def test_puzzle_sheet_index_fallback_keeps_index_plus_one_in_range(tab_count, expected):
     """An extra goes at index + 1, and Sheets refuses one past the end."""
