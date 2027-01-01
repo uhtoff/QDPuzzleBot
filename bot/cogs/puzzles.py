@@ -508,6 +508,11 @@ class Puzzles(commands.Cog):
         """What an answer prompt showed: re-checked under the lock afterwards."""
         return (puzzle.solved, puzzle.solution, puzzle.expected_answers)
 
+    async def cog_load(self):
+        # Awaited: extensions load before the dashboard opens and before Discord
+        # connects, so no priority can change before it is noted.
+        await self.priority_pins.seed()
+
     @commands.Cog.listener()
     async def on_ready(self):
         print(f"{type(self).__name__} Cog ready.")
@@ -523,8 +528,6 @@ class Puzzles(commands.Cog):
                 self.service.sync_all_sheet_files())
             self._reference_tabs_task = asyncio.get_running_loop().create_task(
                 self.service.record_reference_pages())
-            self._priority_pins_task = asyncio.get_running_loop().create_task(
-                self.priority_pins.seed())
 
     @commands.Cog.listener()
     async def on_guild_channel_delete(self, channel):

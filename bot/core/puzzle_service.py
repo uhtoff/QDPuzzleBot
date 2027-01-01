@@ -7113,10 +7113,9 @@ class PuzzleService:
             PuzzleJsonDb.set_priority(puzzle.id, None, kept=False)
             puzzle.priority, puzzle.priority_kept = None, False
             # A group given this target lends it what the group had been set to.
-            for gid in puzzle.tags:
-                group = TagGroupJsonDb.get_by_attr(id=gid)
-                if group is not None and group.target_puzzle_id == puzzle.id and group.priority:
-                    TagGroupJsonDb.set_priority(group.id, None)
+            group = TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id)
+            if group is not None and group.priority:
+                TagGroupJsonDb.set_priority(group.id, None)
             return
         shown = priority_facts.hunt_priorities(puzzle.hunt_id).puzzles.get(puzzle.id)
         if shown is not None and shown.floor is not None and rank(value) < rank(shown.floor):

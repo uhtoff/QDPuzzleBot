@@ -36,9 +36,15 @@ class PriorityPins:
         self._running: dict[int, asyncio.Task] = {}
 
     async def seed(self) -> None:
-        """Note what every active hunt's puzzles show now, at start-up: a later
-        change is only seen against something. A hunt already noted is left alone."""
-        for hunt, _ in await asyncio.to_thread(HuntJsonDb.get_all_active_with_guild):
+        """Note what every active hunt's puzzles show now, at start-up, before
+        anything can change them: a later change is only seen against something.
+        A hunt already noted is left alone. Never raises."""
+        try:
+            hunts = await asyncio.to_thread(HuntJsonDb.get_all_active_with_guild)
+        except Exception:
+            logger.exception("could not note the hunts' priorities")
+            return
+        for hunt, _ in hunts:
             try:
                 if hunt.id not in self._seen:
                     shown = await asyncio.to_thread(_shown, hunt.id)
@@ -58,6 +64,7 @@ class PriorityPins:
 
     async def _run(self, hunt_id: int) -> None:
         try:
+            await self.bot.wait_until_ready()       # the pins are read from its channels
             while hunt_id in self._again:
                 await asyncio.sleep(self.wait)
                 self._again.discard(hunt_id)

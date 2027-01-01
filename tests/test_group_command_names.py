@@ -43,6 +43,7 @@ async def _bot():
                        help_command=PuzzleHelpCommand())
     cog = Puzzles.__new__(Puzzles)
     cog.environment = {}
+    cog.priority_pins = MagicMock(seed=AsyncMock())     # cog_load reads the hunts through it
     await bot.add_cog(cog)
     return bot
 

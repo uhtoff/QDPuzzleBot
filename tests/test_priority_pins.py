@@ -16,7 +16,7 @@ def _pins(shown):
     def look(hunt_id):
         looks.append(hunt_id)
         return dict(shown)
-    pins = PriorityPins(MagicMock(), wait=0)
+    pins = PriorityPins(MagicMock(wait_until_ready=AsyncMock()), wait=0)
     with patch("bot.core.priority_pins._shown", look), \
          patch("bot.core.priority_pins.HuntJsonDb") as hdb, \
          patch("bot.core.priority_pins.PuzzleJsonDb") as pdb, \
@@ -102,6 +102,42 @@ async def test_a_failed_look_is_not_the_last():
             pins.board_changed(make_hunt(id=10))
             await _settle(pins)
         assert pins._running == {}
+
+
+async def test_the_hunts_are_noted_before_anything_can_change_them():
+    """Extensions load before the dashboard opens and before Discord connects
+    (bot.setup_hook); on_ready would be too late."""
+    from bot.cogs.puzzles import Puzzles
+    shown = {1: "medium"}
+    with _pins(shown) as pins:
+        cog = Puzzles.__new__(Puzzles)
+        cog.priority_pins = pins
+        await cog.cog_load()
+        shown[1] = "high"
+        pins.board_changed(make_hunt(id=10))
+        await _settle(pins)
+        assert pins.refreshed() == [1]
+
+
+async def test_a_change_before_discord_is_connected_waits_for_it():
+    shown, connected = {1: "medium"}, asyncio.Event()
+    with _pins(shown) as pins:
+        await pins.seed()
+        pins.bot.wait_until_ready.side_effect = connected.wait
+        shown[1] = "high"
+        pins.board_changed(make_hunt(id=10))
+        for _ in range(20):
+            await asyncio.sleep(0)
+        assert pins.looks == [10] and pins.refreshed() == []    # the note at start-up only
+        connected.set()
+        await _settle(pins)
+        assert pins.refreshed() == [1]
+
+
+async def test_a_failure_to_note_them_does_not_stop_the_bot():
+    with _pins({}) as pins, \
+         patch("bot.core.priority_pins.HuntJsonDb.get_all_active_with_guild", side_effect=RuntimeError("db")):
+        await pins.seed()
 
 
 async def test_the_notifier_passes_board_changes_on():

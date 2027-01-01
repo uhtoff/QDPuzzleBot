@@ -15,9 +15,9 @@ PLUM_G, OLIVE = 1, 2
 
 
 @contextlib.contextmanager
-def _world(*, plum="high", plum_solved=False, fig=None, plum_group=None):
+def _world(*, plum="high", plum_solved=False, fig=None, plum_group=None, plum_tags=(PLUM_G,)):
     """Fig feeds Plum Meta; Olive is a plain group."""
-    target = make_puzzle(id=PLUM, name="Plum Meta", is_target=True, solved=plum_solved, tags=[PLUM_G])
+    target = make_puzzle(id=PLUM, name="Plum Meta", is_target=True, solved=plum_solved, tags=list(plum_tags))
     feeder = make_puzzle(id=FIG, name="Fig", tags=[PLUM_G])
     target.priority, feeder.priority = plum, fig
     groups = {PLUM_G: make_round(id=PLUM_G, name="Plum", target_puzzle_id=PLUM),
@@ -36,7 +36,8 @@ def _world(*, plum="high", plum_solved=False, fig=None, plum_group=None):
          patch("bot.core.puzzle_service.TagGroupJsonDb") as tdb, \
          patch("bot.core.priority_facts.hunt_priorities", facts):
         pdb.get_by_attr.side_effect = lambda id: {PLUM: target, FIG: feeder}.get(id)
-        tdb.get_by_attr.side_effect = lambda id: groups.get(id)
+        tdb.get_by_attr.side_effect = lambda id=None, target_puzzle_id=None: (
+            groups.get(id) if id else next((g for g in groups.values() if g.target_puzzle_id == target_puzzle_id), None))
         yield svc, target, feeder, groups, pdb, tdb
 
 
@@ -105,8 +106,9 @@ async def test_follow_forgets_what_was_set():
     assert fig.priority is None
 
 
-async def test_follow_on_a_target_forgets_what_its_group_had_lent_it():
-    with _world(plum=None, plum_group="high") as (svc, plum, _f, _g, pdb, tdb):
+@pytest.mark.parametrize("tags", [(PLUM_G,), ()], ids=["tagged to it", "not tagged to it"])
+async def test_follow_on_a_target_forgets_what_its_group_had_lent_it(tags):
+    with _world(plum=None, plum_group="high", plum_tags=tags) as (svc, plum, _f, _g, pdb, tdb):
         await _set(svc, plum, "follow")
         pdb.set_priority.assert_called_once_with(PLUM, None, kept=False)
         tdb.set_priority.assert_called_once_with(PLUM_G, None)
