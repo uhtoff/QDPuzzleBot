@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pickerRows, linkPath, linkBody, linkedMessage, sharedPageNotice, dropRequestOnActivate, pickerMatchFields, needsConfirmFor, filterPuzzles, needsConfirm, pageMatchRequest, huntLabel, linkConflict, pickerView, pickerLoadNotice, pageOffers, correctionRequest, pickerActions, showGeneralRow, shouldLogFeedback, feedbackBody, linkResultNotice, linkHolders, linkConfirm, moveConflictNotice, pageHolders, unlinkBody, unlinkConfirm, unlinkNotice } from "../src/lib/linkPicker.js";
+import { kindBadge, pickerRows, linkPath, linkBody, linkedMessage, sharedPageNotice, dropRequestOnActivate, pickerMatchFields, needsConfirmFor, filterPuzzles, needsConfirm, pageMatchRequest, huntLabel, linkConflict, pickerView, pickerLoadNotice, pageOffers, correctionRequest, pickerActions, showGeneralRow, shouldLogFeedback, feedbackBody, linkResultNotice, linkHolders, linkConfirm, moveConflictNotice, pageHolders, unlinkBody, unlinkConfirm, unlinkNotice } from "../src/lib/linkPicker.js";
 
 describe("pageMatchRequest", () => {
   it("pathEncodesAndOmitsEmpty", () => {
@@ -430,5 +430,15 @@ describe("groups in the list (1.9)", () => {
     expect(linkedMessage(p, { clearIds: [3] })).toEqual({ puzzleId: 7, name: "A", sheetUrl: "s", clearPuzzleIds: [3] });
     expect(linkedMessage(g, { clearIds: [3] })).toEqual({ groupId: 8, name: "B", sheetUrl: null, clearGroupIds: [3] });
     expect(linkedMessage(g, null)).toEqual({ groupId: 8, name: "B", sheetUrl: null });
+  });
+});
+
+describe("kindBadge", () => {
+  it("names a group, and a puzzle's kind as the site does", () => {
+    expect(kindBadge({ group: true })).toBe("group");
+    expect(["meta", "metameta", "capstone", "runaround", "minimeta"].map((kind) => kindBadge({ kind }))).toEqual(["meta", "metameta", "capstone", "runaround", "minimeta"]);
+  });
+  it("gives an ordinary puzzle none, nor one from a dashboard that does not say, nor a kind it does not know", () => {
+    expect([{ kind: null }, {}, { kind: "toString" }, { kind: "x y" }].map(kindBadge)).toEqual([null, null, null, null]);
   });
 });

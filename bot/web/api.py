@@ -239,11 +239,13 @@ async def page_match_route():
         groups = page_match.rank_groups(
             groups_by_hunt.get(chosen_row["id"], []), title, page_url)
         snowflake = guilds_map.get(chosen_row["guild_id"], {}).get("guild_snowflake")
-        ranked = page_match.rank_puzzles(
-            await data.get_hunt_puzzles(chosen_row, snowflake), chosen_row, title, page_url)
+        hunt_puzzles = await data.get_hunt_puzzles(chosen_row, snowflake)
+        kinds = {p["id"]: page_match.puzzle_kind(p) for p in hunt_puzzles}
+        ranked = page_match.rank_puzzles(hunt_puzzles, chosen_row, title, page_url)
         puzzles = [{"id": r.id, "name": r.name, "url": r.url,
                     "url_is_guess": r.url_is_guess, "solved": r.solved,
-                    "sheet_url": r.sheet_url, "score": r.score} for r in ranked]
+                    "sheet_url": r.sheet_url, "score": r.score,
+                    "kind": kinds[r.id]} for r in ranked]
     return jsonify({
         "hunt": ({"uid": chosen_row["uid"], "name": chosen_row["name"],
                  "team": _team(chosen_row)} if chosen_row else None),

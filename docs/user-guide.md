@@ -837,7 +837,8 @@ the group's general chat shows there. Open the page on the hunt site, then do an
 - press **Alt+Shift+L**.
 
 The panel lists the hunt's puzzles and groups together under **Link this page to…**, with
-groups marked with a purple **GROUP** badge. Those with no address yet, or still on the bot's guess, come first,
+each marked as it is on the dashboard: **GROUP** for a group, and **META**, **CAPSTONE** and
+so on for those puzzles. Those with no address yet, or still on the bot's guess, come first,
 best title match first; those whose link was set by hand follow, marked *set*. Type in
 **Filter puzzles and groups** to narrow the list, then press **Make this its page** on the
 right one. Its chat shows at once. (If the list is for the wrong hunt, **Change hunt** under

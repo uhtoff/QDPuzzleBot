@@ -7,7 +7,7 @@ import { messagesPath, safeAvatarUrl } from "./lib/origin.js";
 import { paginate, rowBadge, rowMessage, rowText, rowTime } from "./lib/unreadList.js";
 import { apiGet, apiSend, getOrigin } from "./api.js";
 import { linkRequestFits, dropsLinkOnUpdate } from "./lib/linkRequest.js";
-import { linkPath, linkBody, linkedMessage, sharedPageNotice, dropRequestOnActivate, pickerMatchFields, filterPuzzles, linkConfirm, moveConflictNotice, pageHolders, unlinkBody, unlinkConfirm, unlinkNotice, pageMatchRequest, huntLabel, linkConflict, pickerView, pickerLoadNotice, pageOffers, correctionRequest, pickerActions, showGeneralRow, shouldLogFeedback, feedbackBody, linkResultNotice } from "./lib/linkPicker.js";
+import { linkPath, linkBody, linkedMessage, sharedPageNotice, dropRequestOnActivate, pickerMatchFields, filterPuzzles, linkConfirm, moveConflictNotice, pageHolders, unlinkBody, unlinkConfirm, unlinkNotice, pageMatchRequest, huntLabel, linkConflict, pickerView, pickerLoadNotice, pageOffers, correctionRequest, pickerActions, kindBadge, showGeneralRow, shouldLogFeedback, feedbackBody, linkResultNotice } from "./lib/linkPicker.js";
 import { updateHowTo, updateNotice } from "./lib/updateStatus.js";
 import { siteOrigin, PAGE_FEEDBACK_PATH } from "./lib/pageKeys.js";
 import { headLinks } from "./lib/headLinks.js";
@@ -362,11 +362,11 @@ function el(tag, cls, text) {
   return node;
 }
 
-// A name as the link list shows it: a group's has the dashboard's purple badge beside it, as its meta often
-// has the same name.
-function nameEl(tag, cls, text, group) {
+// A name as the link list shows it, with the dashboard's badge (kindBadge) beside it: a group and its meta
+// often have the same name.
+function nameEl(tag, cls, text, badge) {
   const node = el(tag, cls, text);
-  if (group) node.append(" ", el("span", "p-group", "group"));
+  if (badge) node.append(" ", el("span", `p-badge p-${badge}`, badge));
   return node;
 }
 
@@ -632,7 +632,7 @@ function renderPuzzleList(view) {
         const row = el("div", "p-row p-item");
         const actions = el("div", "p-actions");
         actions.append(button("p-act", "Remove its link", () => askUnlink(p)));
-        row.append(nameEl("span", "p-name", `This isn't ${p.name}'s page`, p.group), actions);
+        row.append(nameEl("span", "p-name", `This isn't ${p.name}'s page`, kindBadge(p)), actions);
         li.append(row);
         ul.append(li);
       }
@@ -641,7 +641,7 @@ function renderPuzzleList(view) {
       const li = el("li");
       // Name (and "group", "set") on the first line, the row's buttons together on the second.
       const row = el("div", "p-row p-item");
-      row.append(nameEl("span", "p-name", p.name, p.group));
+      row.append(nameEl("span", "p-name", p.name, kindBadge(p)));
       if (p.set) row.append(el("span", "p-tag", "set"));
       const actions = el("div", "p-actions");
       for (const action of pickerActions(linkReq)) {
@@ -869,7 +869,7 @@ function onLink(msg) {
   closePicker();
   if (msg.kind === "relink") {
     const text = el("span", "r-text", msg.linkedTo ? "Linked to " : "This page is linked");
-    if (msg.linkedTo) text.append(nameEl("b", null, msg.linkedTo, msg.linkedGroup));
+    if (msg.linkedTo) text.append(nameEl("b", null, msg.linkedTo, msg.linkedGroup ? "group" : null));
     relinkBar.replaceChildren(text, button(null, "Change", () => loadPicker(null)));
     relinkBar.hidden = false;
   } else {

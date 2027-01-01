@@ -126,6 +126,14 @@ def rank_groups(groups: list[dict], title: str, page_url: str) -> list[dict]:
     return out
 
 
+def puzzle_kind(puzzle: dict) -> "str | None":
+    """Which badge the board gives a puzzle (a get_hunt_puzzles dict): its
+    ``meta_kind``, "minimeta", or None. The dashboard's getKind (MetaBadge.tsx)."""
+    if puzzle.get("is_meta"):
+        return puzzle.get("meta_kind") or "meta"
+    return "minimeta" if puzzle.get("is_minimeta") else None
+
+
 def rank_puzzles(puzzles: list[dict], hunt: dict, title: str,
                  page_url: str) -> list[RankedPuzzle]:
     out: list[RankedPuzzle] = []

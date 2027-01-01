@@ -73,7 +73,7 @@ async def test_route_picks_hunt_and_ranks(make_env):
     assert [p["id"] for p in body["puzzles"]] == [1, 3, 2]
     assert [p["url_is_guess"] for p in body["puzzles"]] == [True, False, False]
     assert set(body["puzzles"][0]) == {"id", "name", "url", "url_is_guess",
-                                       "solved", "sheet_url", "score"}
+                                       "solved", "sheet_url", "score", "kind"}
     assert [p["score"] for p in body["puzzles"]] == [0.0, 0.5, 0.0]
     assert body["groups"] == []
 
@@ -245,3 +245,21 @@ async def test_route_finds_the_hunt_by_a_site_only_a_groups_link_is_on(make_env)
                       groups=[_grp(4, 2, "Fig", "https://rounds.ex/fig")])
     _, body = await _get(c, url="https://rounds.ex/other", title="t")
     assert body["hunt"]["uid"] == "B"
+
+
+@pytest.mark.asyncio
+async def test_each_puzzle_says_what_kind_it_is_as_the_board_badges_it(make_env):
+    """The same label the dashboard's MetaBadge picks (getKind)."""
+    a = _hunt("A", "Alpha", "https://alpha.ex/hunt/", 1)
+    rows = [{**_pz(1, "Apple", ""), "is_meta": False, "meta_kind": None, "is_minimeta": False},
+            {**_pz(2, "Plum", ""), "is_meta": True, "meta_kind": "meta", "is_minimeta": False},
+            {**_pz(3, "Cedar", ""), "is_meta": True, "meta_kind": "capstone", "is_minimeta": True},
+            {**_pz(4, "Minis", ""), "is_meta": False, "meta_kind": None, "is_minimeta": True},
+            {**_pz(5, "Run", ""), "is_meta": True, "meta_kind": "runaround", "is_minimeta": False},
+            {**_pz(6, "Top", ""), "is_meta": True, "meta_kind": "metameta", "is_minimeta": False},
+            {**_pz(7, "New", ""), "is_meta": True, "meta_kind": None, "is_minimeta": False}]
+    _, c = make_env([a], {"A": rows})
+    _, body = await _get(c, url="https://alpha.ex/hunt/x")
+    assert {p["name"]: p["kind"] for p in body["puzzles"]} == {
+        "Apple": None, "Plum": "meta", "Cedar": "capstone", "Minis": "minimeta",
+        "Run": "runaround", "Top": "metameta", "New": "meta"}

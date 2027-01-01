@@ -63,6 +63,11 @@ export function pickerRows(puzzles, groups) {
   return rows.sort((a, b) => a.set - b.set || b.score - a.score || !!a.solved - !!b.solved || (name(a) < name(b) ? -1 : name(a) > name(b) ? 1 : 0));
 }
 
+// The badge beside a row's name, as the dashboard has it: "group", or the puzzle's kind. Null for an ordinary
+// puzzle, and from a dashboard that does not send the kind.
+const KINDS = ["meta", "metameta", "capstone", "runaround", "minimeta"];
+export const kindBadge = (row) => (row.group ? "group" : KINDS.includes(row.kind) ? row.kind : null);
+
 export const linkPath = (row) => `/api/${row.group ? "groups" : "puzzles"}/${encodeURIComponent(row.id)}/link`;
 
 // The link request. `move` ({ clearIds }) is a confirmed move: the server also clears those rows' links.
