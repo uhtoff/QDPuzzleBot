@@ -192,6 +192,8 @@ _UNSTORED_SETTING_KEYS = {
                            "not by hand.",
         "chat_channel_id": "This is the group's general chat, kept by the bot: "
                            "`!reconcile` mends it.",
+        "url": "This is the group's page on the hunt site: set it from that page with "
+               "the Puzzle Chat extension.",
     },
 }
 

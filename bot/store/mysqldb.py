@@ -741,7 +741,7 @@ class MySQLTagGroupJsonDb(_MySQLBaseDb):
     # Each written only by its own setter, so a stale TagGroupData saved whole
     # can't revert them.
     SPECIAL_ATTR = ['expected_feeding_answers', 'expected_feeding_answers_confirmed',
-                    'google_sheet_id', 'chat_channel_id']
+                    'google_sheet_id', 'chat_channel_id', 'url']
     #: Told each channel id recorded as a group's chat. Set by the message
     #: bridge, which may have judged that channel nobody's a moment before.
     on_chat_stored: Optional[Callable[[int], None]] = None
@@ -753,6 +753,20 @@ class MySQLTagGroupJsonDb(_MySQLBaseDb):
                    (channel_id or None, group_id))
         if channel_id and self.on_chat_stored is not None:
             self.on_chat_stored(channel_id)
+
+    def set_url(self, group_id: int, url: str) -> None:
+        """Record (or clear, with '') the group's own page (migration 096). Its
+        own UPDATE (see SPECIAL_ATTR). Callers go through bot.core.group_link."""
+        self._exec("UPDATE `tag_group` SET `url` = %s WHERE `id` = %s",
+                   (url or None, group_id))
+
+    def find_by_name(self, hunt_id: int, name: str) -> Optional[TagGroupData]:
+        """The hunt's visible group called *name*, or None. The column collation
+        does the case/accent folding."""
+        row = self._fetch_one(
+            f"SELECT * FROM `{self.TABLE_NAME}` WHERE hunt_id = %s AND name = %s "
+            "AND COALESCE(`type`, '') <> 'Minimeta' ORDER BY id LIMIT 1", (hunt_id, name))
+        return TagGroupData.import_dict(row) if row else None
 
     def get_by_chat_channel(self, channel_id: int) -> Optional[TagGroupData]:
         """The group whose general chat is *channel_id*, or None."""
