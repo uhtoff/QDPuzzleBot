@@ -1177,7 +1177,7 @@ async def get_all_tag_groups(hunt_id):
         "SELECT tg.id, tg.name, tg.group_code, tg.type, tg.target_puzzle_id, "
         "tg.category_id, tg.priority, tg.expected_feeding_answers, "
         "tg.expected_feeding_answers_confirmed, tp.channel_id AS target_channel_id, "
-        "tg.google_sheet_id, sf.last_edit_at AS file_edit_at "
+        "tg.google_sheet_id, tg.url, sf.last_edit_at AS file_edit_at "
         "FROM tag_group tg LEFT JOIN puzzles tp ON tp.id = tg.target_puzzle_id "
         "LEFT JOIN sheet_files sf ON sf.hunt_id = tg.hunt_id "
         "AND sf.spreadsheet_id = tg.google_sheet_id AND sf.kind = 'group' "
@@ -1198,6 +1198,7 @@ async def get_all_tag_groups(hunt_id):
             "file_url": spreadsheet_link(r.get("google_sheet_id")),
             "file_edit_at": _iso(r.get("file_edit_at")) if r.get("google_sheet_id") else None,
             "file_groups": sharing.get(r.get("google_sheet_id"), []),
+            "page_url": r.get("url") or None,      # its own page on the hunt site
             "id": r["id"], "name": r["name"], "group_code": r["group_code"],
             "type": r["type"], "target_puzzle_id": r["target_puzzle_id"],
             "priority": r.get("priority"),      # as stored: see attach_priorities
@@ -1299,6 +1300,7 @@ def build_board(puzzles, rollups_by_tag_group=None, all_groups=None):
                 "priority_info": group_info.get(tag_group_id, {}).get("priority_info"),
                 "own_category": bool(group_info.get(tag_group_id, {}).get("own_category")),
                 "has_category": bool(group_info.get(tag_group_id, {}).get("has_category")),
+                "page_url": group_info.get(tag_group_id, {}).get("page_url"),
                 "file_url": group_info.get(tag_group_id, {}).get("file_url"),
                 "file_edit_at": group_info.get(tag_group_id, {}).get("file_edit_at"),
                 "file_groups": group_info.get(tag_group_id, {}).get("file_groups") or [],

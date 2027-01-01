@@ -227,6 +227,7 @@ def test_the_board_query_gives_each_group_its_file_its_last_edit_and_who_shares_
         TagGroupJsonDb.set_file(g, "SHARED90")
     SheetFilesDb.make_group(h, "SHARED90", first, False)
     SheetFilesDb.mark_edited("SHARED90", T0)
+    TagGroupJsonDb.set_url(second, "https://a.ex/big-top")
 
     by_id = {g["id"]: g for g in asyncio.run(data.get_all_tag_groups(h))}
 
@@ -237,6 +238,7 @@ def test_the_board_query_gives_each_group_its_file_its_last_edit_and_who_shares_
         assert by_id[g]["file_groups"] == ["Alley", "Big Top"]
     assert (by_id[none]["file_id"], by_id[none]["file_url"], by_id[none]["file_edit_at"],
             by_id[none]["file_groups"]) == ("", None, None, [])
+    assert (by_id[first]["page_url"], by_id[second]["page_url"]) == (None, "https://a.ex/big-top")
     # One row per group: the join to sheet_files must not multiply them.
     assert len(by_id) == 3
 

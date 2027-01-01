@@ -1408,6 +1408,7 @@ async def set_puzzle_feeds_nothing(puzzle_id):
 _SHARE_TASKS: set = set()   # strong refs so a background share isn't garbage-collected
 # Note announcements still posting to Discord (held so they are not collected mid-flight).
 _NOTE_TASKS: set = set()
+_PIN_TASKS: set = set()
 
 
 async def _share_link_in_background(cog, puzzle, user):
@@ -1554,12 +1555,20 @@ def _group_link_refusal(outcome):
     return jsonify(body), _GROUP_LINK_STATUS.get(outcome.error, 409)
 
 
+def _refresh_group_pins(cog, group_ids):
+    """The groups' chats link their page from the pin. Discord is slow, so the
+    reply does not wait for it."""
+    task = asyncio.create_task(cog.service.refresh_group_pins(group_ids))
+    _PIN_TASKS.add(task)
+    task.add_done_callback(_PIN_TASKS.discard)
+
+
 @actions_bp.route("/groups/<int:group_id>/link", methods=["POST"])
 @login_required
 async def set_group_link(group_id):
-    """Set, move or unlink a group's own page, from the chat extension. The body
-    is set_puzzle_link's, with clear_group_ids for a move. No role gate."""
-    ctx, _hunt_obj, _cog, _guild, err = await _route_ctx(_visible_hunt_for_tag_group(group_id))
+    """Set, move or unlink a group's own page, from the chat extension or the
+    board. The body is set_puzzle_link's, with clear_group_ids for a move. No role gate."""
+    ctx, _hunt_obj, cog, _guild, err = await _route_ctx(_visible_hunt_for_tag_group(group_id))
     if err:
         return err
     assert ctx is not None
@@ -1580,6 +1589,7 @@ async def set_group_link(group_id):
         if outcome.changed:
             await _audit("group_link_cleared", hunt_uid=uid, detail=f"group {group_id}: unlinked")
             _notify_board(uid, ctx["guild_snowflake"])
+            _refresh_group_pins(cog, [group_id])
         return jsonify({"ok": True})
 
     url = body.get("url")
@@ -1606,11 +1616,15 @@ async def set_group_link(group_id):
     if outcome.changed or outcome.group_ids:
         # The extension reloads its page table when a board changes.
         _notify_board(uid, ctx["guild_snowflake"])
+    pins = [group_id, *outcome.group_ids] if outcome.changed or outcome.group_ids else []
     if outcome.changed:
         for other_hunt, theirs in group_link.share(group_id):
+            pins.append(theirs.id)
             await _audit("group_link_shared", hunt_uid=other_hunt.uid,
                          detail=f"group {theirs.id}: from group {group_id}")
             await _notify_board_for_hunt_id(other_hunt.id)
+    if pins:
+        _refresh_group_pins(cog, pins)
     return jsonify({"ok": True})
 
 

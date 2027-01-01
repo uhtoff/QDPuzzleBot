@@ -413,6 +413,19 @@ else decides theirs. Raise a plain group above Medium and its puzzles can't be l
 *From Discord:* `!priority high` in a group's general chat sets the group's, and
 `!priority follow` undoes what was set by hand.
 
+### A group's own page
+
+A round often has a page of its own on the hunt site, apart from its meta's. On **By group**,
+the globe with a plus at the right of the group's header (**Set group page**) takes its address.
+The header then has a plain globe (**Group page**) that opens it, and a pencil to change or remove it.
+Two groups can't share a page: if another group has it, you are asked whether to move it.
+On a phone the header only opens the page; set it from a computer or from Discord.
+
+The link is also in the pinned message of the group's [general chat](#the-idea), and with
+Puzzle Chat the page [shows that chat](#link-a-page-to-its-puzzle).
+
+*From Discord:* `!link https://hunt.example/rounds/plum` in the group's general chat.
+
 ### Notes
 
 Notes are at the bottom of the drawer: type in *Add a note…* and click **Add note** (or
@@ -2035,7 +2048,7 @@ slash commands, which autocomplete as you type.
 | Set the priority or type | `!priority high` (`!priority follow` to [follow what it feeds](#what-priority-a-puzzle-has) again; in a group's general chat it sets the group's) · `!type crossword` |
 | Add a note | `!note some text` (`!notes` lists them, `!erase_note 2` removes one) |
 | Log a clue | `!clue some fact` (attach an image for a picture clue) |
-| Fix the puzzle's link | `!link https://hunt.example/puzzles/actual-page` |
+| Fix the puzzle's link | `!link https://hunt.example/puzzles/actual-page` (in a group's general chat it sets the [group's own page](#a-groups-own-page)) |
 | Start or find the voice channel | `!voice` (or `!vc`) |
 | Add a scratch sheet | `!add_sheet grid-copy` (`!list_sheets` lists them) |
 | Add a ready-made sheet, such as a crossword | `!add_template crossword` |

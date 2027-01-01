@@ -29,7 +29,7 @@ EXPECTED_PUSH_METHODS = {
     "place_given_answer", "unplace_given_answer", "clear_given_placements",
     "set_given_feeds_nothing", "set_given_expected",
     "remove_answer", "delete_minis", "remove_sheet", "rename_group", "rename_puzzle",
-    "set_expected_answers", "set_expected_feeding_answers", "set_feeds_nothing", "set_group_priority", "set_hunt_role", "set_puzzle_url", "solve", "sync_file_tabs", "tag_with_edge", "unsolve",
+    "set_expected_answers", "set_expected_feeding_answers", "set_feeds_nothing", "set_group_priority", "set_group_url", "set_hunt_role", "set_puzzle_url", "solve", "sync_file_tabs", "tag_with_edge", "unsolve",
     "unplace_answer", "untag_from", "update_hunt_settings", "update_puzzle_field",
 }
 

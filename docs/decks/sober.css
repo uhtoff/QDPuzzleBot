@@ -1,0 +1,81 @@
+/* ===========================================
+   THE PLAIN LOOK: the organiser and admin decks.
+   Same night blue and lamp yellow as the solver deck, so the three belong together,
+   but no bulbs, tickets or shadowed lettering: these two are for reading as well as hearing.
+   =========================================== */
+.slide {
+    font-family: var(--font-body); color: var(--cream);
+    transition: opacity .35s ease, visibility .35s;
+    background: linear-gradient(#0c1130, #11163a);
+}
+.slide::before { content: ""; position: absolute; left: 0; top: 0; width: 14px; height: 100%; background: var(--bulb); }
+.slide.warnslide::before { background: var(--red); }
+.c { position: absolute; inset: 0; padding: 74px 100px 96px 124px; display: flex; flex-direction: column; }
+
+/* ---- Type ---- */
+.sec { font: 700 24px/1 var(--font-body); letter-spacing: .2em; text-transform: uppercase; color: var(--bulb); }
+.sec i { font-style: normal; color: rgba(255, 243, 214, .5); margin-right: 14px; }
+h2 { margin-top: 22px; font: 700 68px/1.12 var(--font-body); letter-spacing: -.01em; color: #fff; max-width: 1640px; }
+.lede { margin-top: 22px; font-size: 38px; line-height: 1.32; color: var(--soft); max-width: 1560px; }
+.ui { color: var(--bulb); font-weight: 700; }
+code { font: 700 .88em/1.2 ui-monospace, Menlo, Consolas, monospace; color: #fff; background: rgba(255, 243, 214, .12); padding: 2px 10px; border-radius: 8px; white-space: nowrap; }
+
+/* ---- NEW: what has arrived since Christmas. Before a point, in a card's heading, or beside the
+   section name when the whole slide is new. ---- */
+.nw { display: inline-block; font: 700 .56em/1 var(--font-body); letter-spacing: .16em; text-transform: uppercase; color: var(--ink); background: var(--bulb);
+    padding: .42em .6em .34em; border-radius: 6px; vertical-align: .2em; margin-right: .7em; white-space: nowrap; }
+.sec .nw { font-size: 20px; margin: 0 0 0 26px; vertical-align: 0; padding: 6px 12px 5px; }
+.foot .nw, .note .nw { margin: 0 .35em; }
+
+/* ---- The body: points, with a picture beside them when there is one ---- */
+.two { display: flex; gap: 64px; align-items: flex-start; margin-top: 36px; flex: 1; min-height: 0; }
+.two > .txt { flex: 1; min-width: 0; }
+.two > .shot { flex: none; }
+.pts { list-style: none; margin-top: 34px; }
+.two .pts { margin-top: 0; }
+.pts li { position: relative; padding-left: 44px; font-size: 38px; line-height: 1.3; color: var(--soft); }
+.pts li + li { margin-top: 26px; }
+.pts li::before { content: ""; position: absolute; left: 0; top: 17px; width: 18px; height: 18px; background: var(--bulb); }
+.pts li b { color: #fff; }
+.pts.tight li { font-size: 33px; } .pts.tight li + li { margin-top: 19px; }
+.pts.tight li::before { top: 14px; width: 16px; height: 16px; }
+.frame { border: 3px solid rgba(255, 243, 214, .55); border-radius: 12px; overflow: hidden; background: #fff; line-height: 0; position: relative; box-shadow: 0 20px 50px rgba(0, 0, 0, .45); }
+.frame img { display: block; width: 100%; height: auto; max-height: none; }
+.ring { position: absolute; border: 6px solid var(--red); border-radius: 999px; box-shadow: 0 0 0 4px rgba(229, 56, 59, .22); }
+.cap { margin-top: 14px; font-size: 24px; line-height: 1.3; color: rgba(255, 243, 214, .6); }
+
+/* ---- Cards: a few things of the same kind, side by side ---- */
+.cards { display: grid; gap: 26px; margin-top: 38px; }
+.cards.n3 { grid-template-columns: repeat(3, 1fr); } .cards.n4 { grid-template-columns: repeat(4, 1fr); } .cards.n5 { grid-template-columns: repeat(5, 1fr); }
+.card { background: rgba(255, 243, 214, .07); border: 2px solid rgba(255, 243, 214, .2); border-top: 6px solid var(--bulb); border-radius: 12px; padding: 24px 26px 28px; }
+.card h3 { font: 700 38px/1.15 var(--font-body); color: #fff; }
+.card p { margin-top: 14px; font-size: 31px; line-height: 1.3; color: var(--soft); }
+.card .n { font: 700 24px/1 var(--font-body); letter-spacing: .16em; color: var(--bulb); margin-bottom: 14px; }
+.card.red { border-top-color: var(--red); } .card.teal { border-top-color: var(--teal); } .card.cream { border-top-color: var(--cream); }
+
+/* ---- What to type in Discord: always the last thing on a slide ---- */
+.cmdline { margin-top: auto; padding-top: 20px; border-top: 2px solid rgba(255, 243, 214, .2); font-size: 30px; line-height: 1.6; color: var(--soft); }
+.cmdline > b { font: 700 22px/1 var(--font-body); letter-spacing: .18em; text-transform: uppercase; color: var(--teal); margin-right: 18px; white-space: nowrap; }
+.cmdline code { margin: 0 4px; }
+.note { margin-top: 32px; padding-left: 26px; border-left: 6px solid var(--teal); font-size: 34px; line-height: 1.32; color: var(--cream); max-width: 1600px; }
+.note.red { border-left-color: var(--red); }
+
+/* ---- Tables: a command, where to type it, what it does ---- */
+.tbl { margin-top: 36px; width: 100%; border-collapse: collapse; }
+.tbl th { text-align: left; font: 700 22px/1 var(--font-body); letter-spacing: .18em; text-transform: uppercase; color: var(--bulb); padding: 0 24px 14px 0; border-bottom: 2px solid rgba(255, 243, 214, .3); }
+.tbl td { font-size: 33px; line-height: 1.28; color: var(--soft); padding: 18px 24px 18px 0; border-bottom: 1px solid rgba(255, 243, 214, .16); vertical-align: top; }
+.tbl td:first-child { white-space: nowrap; color: #fff; }
+.tbl td b { color: #fff; }
+
+/* ---- The title and the last slide ---- */
+.title .kicker { font: 700 28px/1 var(--font-body); letter-spacing: .3em; text-transform: uppercase; color: var(--bulb); }
+.title h1 { margin-top: 34px; font: 400 112px/1.06 var(--font-display); color: var(--cream); }
+.title .sub { margin-top: 38px; font-size: 42px; line-height: 1.3; color: var(--soft); max-width: 1400px; }
+.title .foot { position: absolute; left: 124px; bottom: 92px; font-size: 28px; color: rgba(255, 243, 214, .6); }
+.pg { position: absolute; right: 64px; bottom: 40px; font: 500 24px/1 var(--font-body); letter-spacing: .1em; color: rgba(255, 243, 214, .5); }
+.who { position: absolute; left: 124px; bottom: 40px; font: 500 24px/1 var(--font-body); letter-spacing: .1em; color: rgba(255, 243, 214, .4); }
+
+/* ---- Entrances: one quiet fade, nothing to click through ---- */
+.reveal { opacity: 0; transition: opacity .5s ease; }
+.slide.visible .reveal { opacity: 1; }
+.step { opacity: 0; transition: opacity .4s ease; } .step.on { opacity: 1; }

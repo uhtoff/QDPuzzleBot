@@ -277,6 +277,8 @@ export interface BoardGroup {
   /** A target group with a Discord category of its own (false for a meta made
    *  in place, and for target-less groups). Drives Extract vs Fold in Arrange. */
   own_category?: boolean;
+  /** Its own page on the hunt site, apart from its target's link; null for none. */
+  page_url?: string | null;
   /** The group's file: its link, when a person last edited it, and the names
    *  of every group whose file it is (this one included), oldest first. */
   file_url?: string | null;

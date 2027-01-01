@@ -633,6 +633,21 @@ export function useSetPuzzleLink(uid: string) {
   });
 }
 
+/** A group's own page on the hunt site. *expected* is the link on screen: the server refuses
+ *  if it has changed since. *clearIds* are the groups a confirmed move takes the page from.
+ *  An empty *url* removes the link. */
+export function useSetGroupLink(uid: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ groupId, url, expected, clearIds }:
+      { groupId: number; url: string; expected: string; clearIds?: number[] }) =>
+      apiSend<{ ok: boolean }>(`/api/groups/${groupId}/link`, "POST", url === ""
+        ? { unlink: true, expected_url: expected }
+        : { url, expected_url: expected, ...(clearIds ? { clear_group_ids: clearIds, confirm_move: true } : {}) }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
+  });
+}
+
 export function useConvertToMeta(uid: string) {
   const qc = useQueryClient();
   return useMutation({

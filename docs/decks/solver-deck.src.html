@@ -1,0 +1,940 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>One night at the Midnight Carnival: Puzzbot for solvers</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Karla:ital,wght@0,400;0,500;0,700;1,500&family=Ultra&display=swap" rel="stylesheet">
+<style>
+/* ===========================================
+   THEME: change these to change the whole look
+   =========================================== */
+:root {
+    --stage-bg: #070a1c;
+    --slide-bg: #0d1230;
+    --bulb: #ffd56b;      /* marquee yellow */
+    --red: #e5383b;       /* ticket red */
+    --cream: #fff3d6;
+    --teal: #3dd6c4;
+    --ink: #1a1030;       /* text on a ticket */
+    --soft: rgba(255, 243, 214, .82);
+    --font-display: 'Ultra', Georgia, serif;
+    --font-body: 'Karla', system-ui, sans-serif;
+    --ease: cubic-bezier(.16, 1, .3, 1);
+    --notes-h: 0px;       /* set by the script while the notes are open */
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+/* ===========================================
+   FIXED 16:9 STAGE (viewport-base.css, in full)
+   Slides are authored at 1920x1080 and scaled as a whole.
+   =========================================== */
+html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: var(--stage-bg, #000); }
+.deck-viewport { position: fixed; inset: 0; overflow: hidden; background: var(--stage-bg, #000); }
+.deck-stage { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; overflow: hidden;
+    transform-origin: 0 0; background: var(--slide-bg, #fff); }
+.slide { position: absolute; inset: 0; width: 1920px; height: 1080px; overflow: hidden; display: block;
+    visibility: hidden; opacity: 0; pointer-events: none; background: var(--slide-bg, #fff); }
+.slide.active, .slide.visible { visibility: visible; opacity: 1; pointer-events: auto; z-index: 1; }
+img, video, canvas, svg { max-width: 100%; max-height: 100%; }
+.deck-controls { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 1000; }
+@media print {
+    html, body { width: 1920px; height: auto; overflow: visible; background: #fff; }
+    .deck-viewport { position: static; overflow: visible; background: #fff; }
+    .deck-stage { position: static; width: auto; height: auto; transform: none !important; background: none; }
+    .slide { position: relative; display: block !important; visibility: visible !important; opacity: 1 !important;
+        pointer-events: auto !important; width: 1920px; height: 1080px; break-after: page; page-break-after: always; }
+    .slide:last-child { break-after: auto; page-break-after: auto; }
+    .deck-controls, .notes-panel, .edit-hotzone, .edit-toggle { display: none !important; }
+    .reveal, .step { opacity: 1 !important; transform: none !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.2s !important; }
+}
+
+/* ===========================================
+   THE NIGHT SKY: every slide's background
+   =========================================== */
+.slide {
+    font-family: var(--font-body); color: var(--cream);
+    transition: opacity .45s ease, visibility .45s;
+    background:
+        radial-gradient(ellipse 900px 520px at 50% 30%, rgba(255, 213, 107, .13), transparent 70%),
+        radial-gradient(ellipse 1400px 500px at 50% 112%, rgba(229, 56, 59, .28), transparent 70%),
+        radial-gradient(circle at 12% 18%, #fff 0 1.5px, transparent 2.5px) 0 0/310px 270px,
+        radial-gradient(circle at 64% 42%, rgba(255, 255, 255, .7) 0 1.2px, transparent 2.2px) 0 0/230px 190px,
+        radial-gradient(circle at 84% 76%, rgba(255, 255, 255, .5) 0 1px, transparent 2px) 0 0/170px 210px,
+        linear-gradient(#0a0e27, #141a44 70%, #1c1440);
+}
+.c { position: absolute; inset: 0; padding: 150px 130px 110px; display: flex; flex-direction: column; }
+.c.mid { justify-content: center; }
+.c.ctr { align-items: center; text-align: center; }
+
+/* ===========================================
+   TYPE
+   =========================================== */
+h1, h2 { font-family: var(--font-display); font-weight: 400; color: var(--cream); line-height: 1.08;
+    text-shadow: 0 5px 0 var(--red), 0 10px 0 #7d1416, 0 0 60px rgba(255, 213, 107, .3); }
+h2 { font-size: 84px; max-width: 1500px; }
+h2.big { font-size: 118px; max-width: 1560px; }
+h2.quote { font-size: 80px; }
+.say { margin-top: 38px; font-size: 46px; line-height: 1.3; color: var(--soft); max-width: 1400px; }
+.say.big { font-size: 54px; }
+.ui { color: var(--bulb); font-weight: 700; white-space: nowrap; }
+.fix { margin-top: 56px; padding-left: 34px; border-left: 8px solid var(--teal); font-size: 52px; line-height: 1.3; color: var(--cream); max-width: 1450px; }
+.todo { background: var(--bulb); color: var(--ink); font-weight: 700; padding: 0 14px; border-radius: 8px; }  /* something still to fill in */
+
+/* ===========================================
+   SLIDE FURNITURE: section stub, page number, NEW burst
+   =========================================== */
+.stub { position: absolute; left: 130px; top: 56px; height: 58px; padding: 0 30px 0 24px; display: flex; align-items: center; gap: 16px;
+    font: 700 24px/1 var(--font-body); letter-spacing: .22em; text-transform: uppercase; color: var(--ink); background: var(--bulb);
+    transform: rotate(-2deg);
+    -webkit-mask: radial-gradient(circle 10px at 0 50%, transparent 98%, #000) left/51% 100% no-repeat, radial-gradient(circle 10px at 100% 50%, transparent 98%, #000) right/51% 100% no-repeat;
+            mask: radial-gradient(circle 10px at 0 50%, transparent 98%, #000) left/51% 100% no-repeat, radial-gradient(circle 10px at 100% 50%, transparent 98%, #000) right/51% 100% no-repeat; }
+.stub i { font: 400 28px/1 var(--font-display); font-style: normal; padding-right: 16px; border-right: 3px dashed currentColor; }
+.stub.p2 { background: var(--cream); }
+.stub.p3 { background: var(--red); color: var(--cream); }
+.stub.px { background: var(--teal); }
+.pg { position: absolute; right: 70px; bottom: 46px; font: 500 26px/1 var(--font-body); letter-spacing: .1em; color: rgba(255, 243, 214, .55); }
+.new { position: absolute; right: 150px; top: 120px; width: 190px; height: 190px; display: flex; align-items: center; justify-content: center;
+    font: 400 50px/1 var(--font-display); color: var(--red); background: var(--bulb); transform: rotate(12deg);
+    clip-path: polygon(50% 0, 61% 14%, 79% 7%, 82% 26%, 100% 31%, 90% 48%, 100% 66%, 82% 72%, 80% 92%, 62% 85%, 50% 100%, 38% 85%, 20% 92%, 18% 72%, 0 66%, 10% 48%, 0 31%, 18% 26%, 21% 7%, 39% 14%);
+    animation: wobble 3s ease-in-out infinite; }
+.new.inline { position: static; display: inline-flex; width: 130px; height: 130px; font-size: 34px; vertical-align: middle; margin-right: 18px; }
+@keyframes wobble { 0%, 100% { transform: rotate(12deg) scale(1); } 50% { transform: rotate(7deg) scale(1.06); } }
+
+/* ===========================================
+   PICTURES: the guide's screenshots in a lit frame
+   =========================================== */
+.frame { border: 8px solid var(--cream); border-radius: 18px; overflow: hidden; background: #fff; line-height: 0; position: relative;
+    box-shadow: 0 0 0 3px var(--bulb), 0 0 70px rgba(255, 213, 107, .28), 0 30px 60px rgba(0, 0, 0, .5); }
+.frame img { display: block; width: 100%; height: auto; max-height: none; }
+.ring { position: absolute; border: 7px solid var(--red); border-radius: 999px; box-shadow: 0 0 0 5px rgba(229, 56, 59, .25), 0 0 30px rgba(229, 56, 59, .7);
+    animation: pulse 1.6s ease-in-out infinite; }
+@keyframes pulse { 50% { transform: scale(1.12); } }
+.cols { display: flex; gap: 90px; align-items: center; flex: 1; min-height: 0; }
+.cols > .txt { flex: 1; }
+.keys { display: flex; gap: 40px; margin-top: 44px; }
+.keys div { flex: 1; font-size: 36px; line-height: 1.25; color: var(--soft); padding-top: 18px; border-top: 5px solid var(--bulb); }
+.keys b { display: block; color: var(--cream); font-size: 40px; }
+
+/* ===========================================
+   ENTRANCES: .reveal comes in when its slide is shown, .step on the next key press
+   =========================================== */
+.reveal { opacity: 0; transform: translateY(34px); transition: opacity .7s var(--ease), transform .7s var(--ease); }
+.slide.visible .reveal { opacity: 1; transform: none; }
+.slide.visible .reveal.d1 { transition-delay: .15s; } .slide.visible .reveal.d2 { transition-delay: .35s; }
+.slide.visible .reveal.d3 { transition-delay: .55s; } .slide.visible .reveal.d4 { transition-delay: .75s; }
+.step { opacity: 0; transform: translateY(30px) scale(.97); transition: opacity .5s var(--ease), transform .5s var(--ease); }
+.step.on { opacity: 1; transform: none; }
+
+/* ===========================================
+   SLIDE 1 AND 20: the marquee sign and the three tickets
+   =========================================== */
+.sign { position: absolute; left: 210px; top: 120px; width: 1500px; height: 520px; border-radius: 44px;
+    background: linear-gradient(#1a2158, #121742); border: 6px solid var(--bulb);
+    box-shadow: 0 0 0 14px #0d1230, 0 0 0 18px rgba(255, 213, 107, .35), 0 0 120px rgba(255, 213, 107, .28), inset 0 0 80px rgba(0, 0, 0, .5); }
+.bulbs { position: absolute; inset: -40px; pointer-events: none; }
+.bulbs i { position: absolute; width: 22px; height: 22px; margin: -11px; border-radius: 50%; background: var(--bulb);
+    box-shadow: 0 0 14px 5px rgba(255, 213, 107, .75); animation: twinkle 1.6s infinite; }
+@keyframes twinkle { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+.sign .kicker { position: absolute; left: 0; right: 0; top: 66px; text-align: center; font: 700 30px/1 var(--font-body); letter-spacing: .42em; text-transform: uppercase; color: var(--teal); }
+.sign h1 { position: absolute; left: 0; right: 0; top: 168px; text-align: center; font-size: 146px; line-height: 1; }
+.sign .sub { position: absolute; left: 0; right: 0; top: 390px; text-align: center; font: 500 42px/1 var(--font-body); color: var(--soft); }
+.sign.close h1 { top: 110px; font-size: 104px; line-height: 1.22; }
+.sign.close .sub { top: 420px; }
+.tickets { position: absolute; left: 0; right: 0; top: 730px; display: flex; justify-content: center; gap: 50px; }
+.tickets.hi { position: static; margin-top: 70px; }
+.ticket { position: relative; width: 500px; height: 200px; color: var(--ink); display: flex; align-items: center; background: var(--bulb);
+    -webkit-mask: radial-gradient(circle 22px at 0 50%, transparent 98%, #000) left/51% 100% no-repeat, radial-gradient(circle 22px at 100% 50%, transparent 98%, #000) right/51% 100% no-repeat;
+            mask: radial-gradient(circle 22px at 0 50%, transparent 98%, #000) left/51% 100% no-repeat, radial-gradient(circle 22px at 100% 50%, transparent 98%, #000) right/51% 100% no-repeat;
+    opacity: 0; transform: translateY(-120px) rotate(10deg); transition: opacity .6s var(--ease), transform .8s cubic-bezier(.2, 1.25, .4, 1); }
+.slide.visible .ticket { opacity: 1; transform: rotate(var(--r)); }
+.ticket:nth-child(1) { --r: -4deg; transition-delay: .5s; }
+.ticket:nth-child(2) { --r: 1.5deg; background: var(--cream); transition-delay: .7s; margin-top: 18px; }
+.ticket:nth-child(3) { --r: 4deg; background: var(--red); color: var(--cream); transition-delay: .9s; }
+.ticket .no { width: 112px; height: 100%; display: flex; align-items: center; justify-content: center; border-right: 4px dashed currentColor; font: 400 64px/1 var(--font-display); opacity: .9; }
+.ticket .t { padding-left: 34px; }
+.ticket .t small { display: block; font: 700 20px/1 var(--font-body); letter-spacing: .3em; text-transform: uppercase; opacity: .7; }
+.ticket .t b { display: block; margin-top: 12px; font: 400 56px/1 var(--font-display); }
+.who { position: absolute; left: 70px; bottom: 46px; font: 500 26px/1 var(--font-body); letter-spacing: .1em; color: rgba(255, 243, 214, .55); }
+
+/* ===========================================
+   SLIDE 2: a browser's worth of tabs, and a light hunting along them
+   =========================================== */
+.tabstrip { position: absolute; left: 0; right: 0; top: 150px; height: 64px; display: flex; gap: 5px; padding: 0 60px; border-bottom: 4px solid rgba(255, 243, 214, .25); }
+.tabstrip i { flex: 1; border-radius: 14px 14px 0 0; background: rgba(255, 243, 214, .10); animation: hunt 4.2s linear infinite; }
+@keyframes hunt { 0%, 6%, 100% { background: rgba(255, 243, 214, .10); } 3% { background: var(--bulb); box-shadow: 0 0 30px rgba(255, 213, 107, .8); } }
+
+/* ===========================================
+   SLIDE 13: what the bot does, one line at a time
+   =========================================== */
+.does { margin-top: 50px; list-style: none; }
+.does li { font-size: 58px; line-height: 1.5; color: var(--cream); padding-left: 84px; text-indent: -84px; }
+.does li::before { content: "★"; color: var(--bulb); margin-right: 26px; }
+.does li.pc { margin-top: 34px; color: var(--teal); line-height: 1.25; }
+.does li.pc::before { color: var(--teal); }
+
+/* ===========================================
+   COMMANDS: what you would type in Discord
+   =========================================== */
+.cmds { margin-top: 70px; display: flex; flex-wrap: wrap; gap: 30px; }
+.cmds code { font: 700 50px/1 ui-monospace, Menlo, Consolas, monospace; color: var(--ink); background: var(--cream); padding: 26px 36px; border-radius: 16px;
+    box-shadow: 0 12px 0 rgba(0, 0, 0, .35); }
+.cmds code:nth-child(2) { background: var(--bulb); transform: rotate(-1.5deg); } .cmds code:nth-child(3) { transform: rotate(1deg); } .cmds code:nth-child(4) { background: var(--teal); transform: rotate(-1deg); }
+
+/* ===========================================
+   SLIDE 14: the bot's own line, as a chat message
+   =========================================== */
+.msg { margin-top: 60px; display: flex; gap: 34px; align-items: flex-start; background: #1a1a1e; border-radius: 26px; padding: 44px 50px; max-width: 1660px;
+    box-shadow: 0 30px 60px rgba(0, 0, 0, .45); }
+.msg .av { flex: none; width: 116px; height: 116px; max-width: none; max-height: none; }   /* the bot's own picture, from a screenshot of Discord */
+.msg .nm { font: 500 38px/1 'gg sans', 'Noto Sans', 'Helvetica Neue', Arial, sans-serif; color: #a84300; }
+.msg .nm span { margin-left: 14px; font-size: 20px; letter-spacing: .08em; background: #5865f2; color: #fff; padding: 4px 9px; border-radius: 6px; vertical-align: middle; }
+.msg p { margin-top: 18px; font: 500 50px/1.25 var(--font-body); color: #fff; }
+
+/* ===========================================
+   SLIDE 15: one puzzle in four steps
+   =========================================== */
+.path { display: flex; gap: 34px; margin-top: 70px; }
+.path .card { flex: 1; background: linear-gradient(#1a2158, #121742); border: 4px solid var(--bulb); border-radius: 26px; padding: 34px 34px 40px; min-height: 420px; }
+.path .card .n { font: 400 70px/1 var(--font-display); color: var(--bulb); }
+.path .card h3 { margin-top: 22px; font: 700 42px/1.15 var(--font-body); color: var(--cream); }
+.path .card p { margin-top: 18px; font-size: 36px; line-height: 1.3; color: var(--soft); }
+.path .card code { font: 700 30px/1.3 ui-monospace, Menlo, Consolas, monospace; color: var(--teal); }
+
+/* ===========================================
+   SLIDE 19: three things to do
+   =========================================== */
+.todo3 { margin-top: 64px; display: flex; flex-direction: column; gap: 44px; }
+.todo3 div { display: flex; align-items: center; gap: 40px; font-size: 58px; line-height: 1.2; }
+.todo3 div > i { flex: none; width: 110px; height: 110px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+    font: 400 58px/1 var(--font-display); font-style: normal; color: var(--ink); background: var(--bulb); }
+.todo3 div:nth-child(2) > i { background: var(--cream); } .todo3 div:nth-child(3) > i { background: var(--red); color: var(--cream); }
+
+/* ===========================================
+   OUTSIDE THE STAGE: controls, the notes panel, edit mode
+   =========================================== */
+.deck-controls { display: flex; gap: 6px; padding: 6px; border-radius: 999px; background: rgba(13, 18, 48, .78); backdrop-filter: blur(6px);
+    opacity: .35; transition: opacity .25s; bottom: 12px; white-space: nowrap; font: 500 15px/1 system-ui, sans-serif; }
+body.notes-on .deck-controls { opacity: .9; }
+.deck-controls:hover, .deck-controls:focus-within { opacity: 1; }
+.deck-controls button { all: unset; cursor: pointer; padding: 10px 16px; border-radius: 999px; color: #fff3d6; }
+.deck-controls button:hover, .deck-controls button:focus-visible { background: rgba(255, 213, 107, .25); }
+.deck-controls button[aria-pressed="true"] { background: #ffd56b; color: #1a1030; }
+.notes-panel { position: fixed; left: 0; right: 0; bottom: 0; height: var(--notes-h); display: none; overflow: auto; z-index: 900;
+    background: #10132b; color: #f3ecdc; border-top: 3px solid #ffd56b; padding: 18px max(20px, calc((100vw - 1000px) / 2)) 70px;
+    font: 400 19px/1.55 'Karla', system-ui, sans-serif; }
+body.notes-on .notes-panel { display: block; }
+.notes-panel h4 { font: 700 13px/1 system-ui, sans-serif; letter-spacing: .16em; text-transform: uppercase; color: #ffd56b; margin-bottom: 10px; }
+.notes-panel p { margin: 0 0 .7em; }
+.notes-panel p.ask { color: #b9c2e8; } .notes-panel p.ask b { color: #3dd6c4; }
+.notes-panel .todo { color: #1a1030; }
+.notes { display: none; }   /* each slide's notes live in the slide and are copied into the panel */
+.edit-hotzone { position: fixed; top: 0; left: 0; width: 80px; height: 80px; z-index: 10000; cursor: pointer; }
+.edit-toggle { position: fixed; top: 16px; left: 16px; z-index: 10001; border: 0; border-radius: 999px; padding: 10px 16px; font: 600 15px/1 system-ui, sans-serif;
+    background: #ffd56b; color: #1a1030; cursor: pointer; opacity: 0; pointer-events: none; transition: opacity .3s ease; }
+.edit-toggle.show, .edit-toggle.active { opacity: 1; pointer-events: auto; }
+body.editing [contenteditable="true"] { outline: 2px dashed rgba(61, 214, 196, .7); outline-offset: 6px; }
+</style>
+</head>
+<body>
+<div class="deck-viewport">
+<main class="deck-stage" id="deckStage">
+
+<!-- ===== 1. TITLE ===== -->
+<section class="slide">
+    <div class="sign">
+        <div class="bulbs"></div>
+        <div class="kicker">Puzzbot for solvers</div>
+        <h1 style="font-size:104px;top:150px;line-height:1.12">One night at the<br>Midnight Carnival</h1>
+        <div class="sub" style="top:412px">What the dashboard and Puzzle Chat get up to while you solve.</div>
+    </div>
+    <div class="tickets">
+        <div class="ticket"><div class="no">1</div><div class="t"><small>Admit one</small><b style="font-size:46px">Dashboard</b></div></div>
+        <div class="ticket"><div class="no">2</div><div class="t"><small>Admit one</small><b style="font-size:42px">Puzzle Chat</b></div></div>
+        <div class="ticket"><div class="no">3</div><div class="t"><small>Admit one</small><b style="font-size:46px">Discord</b></div></div>
+    </div>
+    <aside class="notes">
+        <p>This is about twenty minutes on what the dashboard and its browser extension, Puzzle Chat, do during a hunt. Some of it is easy to go a whole weekend without noticing.</p>
+        <p>The hunt in the pictures is made up. It&rsquo;s called the Midnight Carnival, so nothing here spoils anything real. We&rsquo;ll follow one team through one night of it.</p>
+        <p>Anything that is new since the last hunt is marked.</p>
+    </aside>
+</section>
+
+<!-- ===== 3. A ROUND UNLOCKS: several puzzles at once ===== -->
+<section class="slide">
+    <div class="stub"><i>1</i>A round unlocks</div>
+    <div class="c" style="padding-top:130px;padding-bottom:70px">
+        <div class="cols">
+            <div class="txt">
+                <h2 class="reveal">Six new puzzles.<br>One paste.</h2>
+                <p class="say reveal d2">New puzzle, on the board. Then Add several at once: one name per line, up to twenty.</p>
+            </div>
+            <div style="width:800px;flex:none;display:flex;flex-direction:column;gap:34px">
+                <div class="frame reveal d2"><img src="img/toolbar.webp" alt="The board's buttons: Close solved tabs, New puzzle, New group">
+                    <span class="ring" style="left:43%;top:14%;width:28%;height:72%"></span></div>
+                <div class="frame reveal d3"><img src="img/modal.webp" alt="The New puzzle window, with the link Add several at once under the name box">
+                    <span class="ring" style="left:1.5%;top:44.5%;width:44%;height:12%"></span></div>
+            </div>
+        </div>
+    </div>
+    <aside class="notes">
+        <p>A round unlocks and there are six new puzzles. You don&rsquo;t add them one at a time.</p>
+        <p>New puzzle is on the board, top right, next to New group. Click it, then Add several at once. Or just paste a list of names into the box. One name per line, up to twenty.</p>
+        <p>Pick the meta they belong to, and the bot makes each one its Discord channel and its sheet while you get on with something else. Names that already exist are skipped, and it tells you which.</p>
+        <p class="ask"><b>If asked:</b> in Discord it is <code>!p Puzzle Name</code>, typed in the round&rsquo;s channel.</p>
+    </aside>
+</section>
+
+<!-- ===== 4. WHICH ONE: priority (new) ===== -->
+<section class="slide">
+    <div class="stub"><i>2</i>Which one?</div>
+    <div class="new" aria-label="New since the last hunt">NEW</div>
+    <div class="c mid">
+        <h2 class="reveal" style="max-width:none">Set the meta&rsquo;s priority.<br>Its puzzles follow.</h2>
+        <div class="frame reveal d2" style="margin-top:56px"><img src="img/midway.webp" alt="The Midway group's header, marked High">
+            <span class="ring" style="left:82.6%;top:9%;width:7%;height:30%"></span></div>
+        <p class="say big reveal d3">No going through them one at a time.</p>
+    </div>
+    <aside class="notes">
+        <p>Six new puzzles. Which one do you take? This is new since last time: a puzzle&rsquo;s priority follows its meta.</p>
+        <p>Somebody sets the priority on a meta, and everything feeding it takes the same. The Midway here has been set to High, so every unsolved puzzle feeding it is High too. Nobody had to go through them one at a time.</p>
+        <p>The groups on the board are then listed in priority order, highest at the top. A group is usually a round.</p>
+        <p>You can still push a single puzzle higher than its meta. You can&rsquo;t push it lower. And once everything a puzzle feeds is solved, it drops to Low by itself.</p>
+        <p class="ask"><b>If asked:</b> click the badge on a group&rsquo;s header to change the group&rsquo;s priority. In Discord it is <code>!priority high</code> in the group&rsquo;s general chat.</p>
+    </aside>
+</section>
+
+<!-- ===== 5. WHO IS ON IT: reading a row ===== -->
+<section class="slide">
+    <div class="stub"><i>3</i>Who&rsquo;s on it?</div>
+    <div class="c mid">
+        <h2 class="reveal" style="max-width:none;font-size:60px">Each row shows who is on a puzzle,<br>and how long since anyone touched it.</h2>
+        <div class="frame reveal d2" style="margin-top:56px"><img src="img/rows.webp" alt="Three puzzle rows: Cotton Candy Colours in progress with two people in voice, Guess Your Weight stuck, Duck Pond needing extraction"></div>
+        <div class="keys reveal d3">
+            <div><b>Headphones</b>people in voice on it, right now</div>
+            <div><b>Blue bars</b>how busy its chat has been</div>
+            <div><b>Orange bars</b>somebody typing in its sheet</div>
+        </div>
+    </div>
+    <aside class="notes">
+        <p>The row also tells you whether a puzzle needs another person.</p>
+        <p>Headphones mean people are in voice on it right now: two of them, on Cotton Candy Colours. The little bar chart is the puzzle&rsquo;s whole life so far. Blue bars are chat. Orange bars are somebody typing in the sheet.</p>
+        <p>So look at the middle one, Guess Your Weight. It&rsquo;s marked Stuck, it was busy for a while, and nothing has happened for 34 minutes. That is the one that wants a fresh pair of eyes. Cotton Candy Colours has two people on it and was active a minute ago. Leave them to it.</p>
+        <p class="ask"><b>If asked:</b> there is also a person icon, counting teammates who have that puzzle in front of them right now.</p>
+    </aside>
+</section>
+
+<!-- ===== 6. WHAT WE KNOW: the puzzle's drawer ===== -->
+<section class="slide">
+    <div class="stub"><i>4</i>What do we know?</div>
+    <div class="c mid">
+        <h2 class="reveal" style="max-width:none;font-size:62px">Everything about a puzzle is in its drawer.<br>Open it from the end of its row.</h2>
+        <div class="frame reveal d2" style="position:absolute;left:1390px;top:276px;width:400px"><img src="img/drawericon.webp" alt="The icons at the end of a puzzle's row, with the last one, which opens the drawer, ringed">
+            <span class="ring" style="left:73%;top:8%;width:21%;height:84%"></span></div>
+        <div style="display:flex;gap:40px;margin-top:46px;align-items:center">
+            <div class="frame reveal d2" style="width:590px;flex:none"><img src="img/drawertop.webp" alt="The top of a puzzle's drawer: Work on this puzzle, Join voice, status, priority, type, link and Mark solved"></div>
+            <div class="frame reveal d2" style="width:590px;flex:none"><img src="img/drawerend.webp" alt="Further down the same drawer: the puzzle's images, its extra sheets and its notes"></div>
+            <div class="keys reveal d3" style="flex-direction:column;gap:30px;margin-top:60px">
+                <div><b>Before you start</b>read the notes</div>
+                <div><b>While you work</b>voice, pictures, another sheet</div>
+                <div><b>When you stop</b>status, or solved</div>
+            </div>
+        </div>
+    </div>
+    <aside class="notes">
+        <p>You&rsquo;ve picked one. Before you start, have a look at what people already know about it. The icon at the far right of its row opens the puzzle&rsquo;s drawer. The two pictures are the top and the bottom of the same one.</p>
+        <p>Read the notes first, at the bottom. Somebody has already worked out that this grid is six by six, and which corner to start from. That could save you half an hour.</p>
+        <p>While you&rsquo;re working, Join voice takes you to the people already on it. If nobody is, the same place makes the puzzle a voice channel. Pictures of the puzzle live here, and if you want a scratch sheet, add one under Sheets, so the next person can find it.</p>
+        <p>Status, priority and the puzzle&rsquo;s link are here too, and so is Mark solved. We&rsquo;ll come back to several of these.</p>
+        <p class="ask"><b>If asked:</b> while a drawer is open, the address in your browser is a link straight to that puzzle. In Discord, the puzzle&rsquo;s pinned message has its links, and <code>!notes</code> lists its notes.</p>
+    </aside>
+</section>
+
+<!-- ===== 7. GETTING IN: Work on this puzzle, and what Puzzle Chat is ===== -->
+<section class="slide">
+    <div class="stub"><i>5</i>Getting in</div>
+    <div class="c" style="padding-top:130px;padding-bottom:70px">
+        <div class="cols">
+            <div class="txt">
+                <h2 class="reveal">One click: the sheet in front, its chat beside it.</h2>
+                <p class="say reveal d2">The blue button on every row: <span class="ui">Work on this puzzle</span>.</p>
+                <p class="say reveal d3" style="color:var(--teal)">That panel is Puzzle Chat, the dashboard&rsquo;s browser extension. Chrome, or Firefox on a desktop.</p>
+            </div>
+            <div class="frame reveal d2" style="width:440px;flex:none"><img src="img/panel.webp" alt="The Puzzle Chat panel showing a puzzle's chat and the list of chats with new messages"></div>
+        </div>
+    </div>
+    <aside class="notes">
+        <p>Every row has a blue button: Work on this puzzle. It&rsquo;s the triangle near the right-hand end, and there is one at the top of the drawer too.</p>
+        <p>It brings that puzzle&rsquo;s sheet to the front, opening it if it has to, and puts the puzzle&rsquo;s Discord chat in a panel beside it.</p>
+        <p>That panel is Puzzle Chat. It&rsquo;s a browser extension, for Chrome or for Firefox on a desktop, and the button only appears once it&rsquo;s installed. A lot of what&rsquo;s coming depends on it, which is why the last slide is about getting it.</p>
+        <p class="ask"><b>If asked:</b> it never reads what is in your sheets or pages, only the addresses of your tabs, to work out which puzzle you are on. In Firefox the button takes you to the sheet and you open the sidebar yourself.</p>
+    </aside>
+</section>
+
+<!-- ===== 8. MEANWHILE: the unread list ===== -->
+<section class="slide">
+    <div class="stub"><i>6</i>Meanwhile</div>
+    <div class="c" style="padding-top:130px;padding-bottom:70px">
+        <div class="cols">
+            <div class="txt">
+                <h2 class="reveal" style="font-size:68px">Someone needs you in another puzzle. You don&rsquo;t need to leave your sheet.</h2>
+                <p class="say reveal d3" style="display:flex;align-items:center;gap:26px"><span class="new inline" style="flex:none;margin:0" aria-label="New since the last hunt">NEW</span><span>Each group has a general chat, and it is in the list too.</span></p>
+            </div>
+            <div class="frame reveal d2" style="width:700px;flex:none"><img src="img/unread.webp" alt="The panel's unread list: new in 3 chats, 7 unread"></div>
+        </div>
+    </div>
+    <aside class="notes">
+        <p>You&rsquo;re working on Cotton Candy Colours and something comes up in Duck Pond. At the top of the panel is a bar counting every chat in the hunt with something new in it. Click it, click Duck Pond, and you&rsquo;re reading Duck Pond&rsquo;s chat without leaving your own sheet. That is what the picture shows.</p>
+        <p>You can answer from there too. Type in the box at the bottom, press Enter, and it lands in that puzzle&rsquo;s Discord channel under your name.</p>
+        <p>New since last time: each group now has a general chat of its own, for talk about the round as a whole. It&rsquo;s in that list as well.</p>
+        <p class="ask"><b>If asked:</b> the number on the extension&rsquo;s toolbar button counts new messages in the puzzles you have open in tabs.</p>
+    </aside>
+</section>
+
+<!-- ===== 9. ON THE SHEET: Anonymous Animal ===== -->
+<section class="slide">
+    <div class="stub"><i>7</i>On the sheet</div>
+    <div class="c mid">
+        <h2 class="big reveal" style="font-size:80px;max-width:none">Who is the Anonymous Animal<br>in your sheet? Probably you.</h2>
+        <p class="fix reveal d3">Your picture, top right of the dashboard: <span class="ui">Link Google account</span>.</p>
+        <p class="say reveal d4">Optional. You never need a Google account to use the sheets.</p>
+    </div>
+    <aside class="notes">
+        <p>A small one. If there&rsquo;s an Anonymous Animal typing in your sheet and nobody can work out who it is: that&rsquo;s what Google calls anyone it can&rsquo;t put a name to, and it may well be you.</p>
+        <p>Click your picture at the top right of the dashboard and choose Link Google account. After that your own name is on your cursor.</p>
+        <p>It&rsquo;s optional. You never need a Google account to edit the sheets, and the bot only gets your email address.</p>
+        <p class="ask"><b>If asked:</b> Google emails you a standard &ldquo;you shared some account data&rdquo; notice the first time. Nothing needs doing about it. If the menu has no such item, linking is not switched on for that server.</p>
+    </aside>
+</section>
+
+<!-- ===== 10. ALL PICTURES: mark up, jigsaw, overlay ===== -->
+<section class="slide">
+    <div class="stub"><i>8</i>All pictures</div>
+    <div class="new" aria-label="New since the last hunt">NEW</div>
+    <div class="c mid">
+        <h2 class="reveal" style="max-width:none;font-size:66px">Puzzle full of pictures?<br>The tools are in its drawer.</h2>
+        <div class="reveal d2" style="display:flex;gap:44px;margin-top:50px">
+            <div style="flex:1">
+                <div class="frame"><img src="img/markup.webp" alt="A colour grid with a red line, a blue arrow labelled start here and a star drawn on it"></div>
+                <div class="keys" style="margin-top:30px"><div><b>Mark up</b>Draw on it together. Everyone sees it live.</div></div>
+            </div>
+            <div style="flex:1">
+                <div class="frame"><img src="img/jigsaw.webp" alt="A jigsaw board with four pictures on it, one being moved"></div>
+                <div class="keys" style="margin-top:30px"><div><b>Jigsaw</b>Fit screenshots together, on one shared board.</div></div>
+            </div>
+            <div style="flex:1">
+                <div class="frame"><img src="img/overlay.webp" alt="A letter grid, half see-through, laid over a map of the carnival"></div>
+                <div class="keys" style="margin-top:30px"><div><b>Overlay</b>Lay one picture over another and see through it.</div></div>
+            </div>
+        </div>
+    </div>
+    <aside class="notes">
+        <p>Some puzzles are all pictures, and the tools for them are new since last time. You don&rsquo;t have to take them away into some other program and work on them alone.</p>
+        <p>Open the puzzle&rsquo;s drawer and paste a screenshot. It joins the puzzle&rsquo;s images. Click it and you can draw on it: pen, arrows, text, and stamps for logic puzzles. Two people can draw on the same picture at once, and each sees the other&rsquo;s marks appear.</p>
+        <p>If the puzzle comes in bits, press New jigsaw, beside the pictures. Pick the pieces and everybody gets the same board. Drag them, turn them, and lock one when it fits, so nobody knocks it.</p>
+        <p>Overlay is for laying one picture over another: a grid on a map, or two versions of a picture to find what changed. That one is yours alone until you press Save to puzzle.</p>
+        <p>When you want people to look, Post to Discord in the mark-up window sends the picture, with your marks on it, to the puzzle&rsquo;s channel.</p>
+        <p class="ask"><b>If asked:</b> jigsaw pieces can come straight from a folder or a zip on your computer. To spot the difference in Overlay, set Blend to Difference: whatever matches goes black. Overlay needs a mouse and keyboard.</p>
+    </aside>
+</section>
+
+<!-- ===== 11. ON THE HUNT SITE: the chat follows you ===== -->
+<section class="slide">
+    <div class="stub"><i>9</i>On the hunt site</div>
+    <div class="c" style="padding-top:130px;padding-bottom:70px">
+        <div class="cols">
+            <div class="txt">
+                <h2 class="reveal" style="font-size:72px">On the hunt&rsquo;s own site, the chat follows you.</h2>
+                <p class="say reveal d2">Say <span class="ui">Allow</span> once. After that, every puzzle&rsquo;s page shows that puzzle&rsquo;s chat.</p>
+            </div>
+            <div class="frame reveal d2" style="width:720px;flex:none"><img src="img/allow.webp" alt="The panel asking: show chat on every page of this site? Allow, or Not now"></div>
+        </div>
+    </div>
+    <aside class="notes">
+        <p>The panel follows you onto the hunt&rsquo;s own website as well. The first time it meets the site, it asks whether to show chat on every page there.</p>
+        <p>Say Allow, once. From then on a puzzle&rsquo;s page, its PDF and its solution page all show that puzzle&rsquo;s chat, however you got there.</p>
+        <p>It goes by the addresses of your tabs on that site. It never reads what is on the page.</p>
+        <p class="ask"><b>If asked:</b> if it shows the wrong puzzle&rsquo;s chat, there is a link just under the panel&rsquo;s heading, &ldquo;Not this puzzle?&rdquo;. Press it and pick the right one.</p>
+    </aside>
+</section>
+
+<!-- ===== 12. WRONG LINK: fix it from the page ===== -->
+<section class="slide">
+    <div class="stub"><i>10</i>Wrong link</div>
+    <div class="c" style="padding-top:130px;padding-bottom:70px">
+        <div class="cols">
+            <div class="txt">
+                <h2 class="reveal" style="font-size:70px">The bot guessed a puzzle&rsquo;s link wrong? Fix it from the page.</h2>
+                <p class="say reveal d2">Toolbar button, find the puzzle, <span class="ui">Make this its page</span>. Fixed for everyone.</p>
+            </div>
+            <div class="frame reveal d2" style="width:640px;flex:none"><img src="img/link.webp" alt="The panel's list headed Link this page to, with a Make this its page button under each puzzle"></div>
+        </div>
+    </div>
+    <aside class="notes">
+        <p>The bot guesses each puzzle&rsquo;s address on the hunt site from its name. Sometimes it guesses wrong, and the puzzle&rsquo;s link on the board goes nowhere.</p>
+        <p>You can fix that from the page itself. Open the puzzle&rsquo;s real page, press the extension&rsquo;s button in the browser toolbar, and find the puzzle in the list. Make this its page.</p>
+        <p>That fixes the link for the whole team. On a hunt that several teams share, the other teams&rsquo; copy of that puzzle gets it too.</p>
+        <p class="ask"><b>If asked:</b> the same thing is on the right-click menu, as &ldquo;Link this page to&hellip;&rdquo;, and on Alt+Shift+L. Without the extension, paste the address beside Link in the puzzle&rsquo;s drawer.</p>
+    </aside>
+</section>
+
+<!-- ===== 13. SOMETHING ODD: the Evidence board ===== -->
+<section class="slide">
+    <div class="stub"><i>11</i>Something odd</div>
+    <div class="c mid">
+        <h2 class="reveal" style="max-width:none;font-size:58px">Given extra information, seen a pattern,<br>or just spotted something that doesn&rsquo;t fit?<br>Put it in Evidence, not just in chat.</h2>
+        <div class="frame reveal d2" style="width:1500px;flex:none;margin:44px auto 0"><img src="img/evidence.webp" alt="The Evidence table: each clue has the puzzle it came from, a picture, a note, and the puzzle it is for. One has no target puzzle yet.">
+            <span class="ring" style="left:76.8%;top:73%;width:22.2%;height:22%"></span></div>
+        <div class="keys reveal d3" style="margin-top:44px">
+            <div><b>Log it</b>type it, or paste a screenshot</div>
+            <div><b>Source</b>the puzzle you found it in</div>
+            <div><b>Target Puzzle</b>the one it helps, if you know</div>
+        </div>
+    </div>
+    <aside class="notes">
+        <p>Providence have warned us that we&rsquo;ll need a good way of telling each other what we find. This is ours, and it only works if all of us use it.</p>
+        <p>It might be extra information the hunt has given you, a pattern you&rsquo;ve seen across a few puzzles, or just something in Sword Swallower that doesn&rsquo;t fit. Say it in chat and it has scrolled away in ten minutes, and the person who needs it may never have been in that channel.</p>
+        <p>So open Evidence, at the top of the board. Pick the puzzle you found it in, say what you saw, or just paste a screenshot, and press Log clue. You don&rsquo;t need to know what it is for. The one with the ring round it is that clue, and it has no target yet, and that is fine. Log it anyway.</p>
+        <p>Then it works the other way round. When you&rsquo;re stuck, or starting a meta, look through Evidence. If you can see where a clue belongs, set its Target Puzzle. A clue for a meta then shows up in that meta&rsquo;s sheet too.</p>
+        <p>Once the target puzzle is solved, its clues drop off the list by themselves, so what is left is what nobody has used yet.</p>
+        <p class="ask"><b>If asked:</b> in Discord it is <code>!clue what you saw</code>, in the puzzle&rsquo;s channel, with a picture attached if you have one. Evidence is for what other puzzles may need. What you tried on your own puzzle goes in its notes.</p>
+    </aside>
+</section>
+
+<!-- ===== 14. CALLING IT A NIGHT: status and notes ===== -->
+<section class="slide">
+    <div class="stub"><i>12</i>Calling it a night</div>
+    <div class="c" style="padding-top:130px;padding-bottom:70px">
+        <div class="cols">
+            <div class="txt">
+                <h2 class="reveal">Going to bed? Leave it so someone can pick it up.</h2>
+                <p class="say reveal d2">A status and a note, in the puzzle&rsquo;s drawer.</p>
+            </div>
+            <div style="width:760px;flex:none;display:flex;flex-direction:column;gap:34px">
+                <div class="frame reveal d2"><img src="img/status.webp" alt="The drawer's Status, Priority and Type rows"></div>
+                <div class="frame reveal d3"><img src="img/notes.webp" alt="Two notes left on a puzzle"></div>
+            </div>
+        </div>
+    </div>
+    <aside class="notes">
+        <p>It gets late and you&rsquo;re stopping. Open the puzzle&rsquo;s drawer again before you go.</p>
+        <p>Set the status to what&rsquo;s true: Stuck, Needs Extraction, Needs Submission. Then add a note saying what you tried and what you&rsquo;d try next.</p>
+        <p>The status is what the rest of the team sees on the board and in Discord, so it is how a puzzle gets its next person. The note is what stops them repeating your last hour.</p>
+        <p class="ask"><b>If asked:</b> while a drawer is open, the address in your browser is a link straight to that puzzle. Paste it into chat to send someone there.</p>
+    </aside>
+</section>
+
+<!-- ===== 15. SOLVED: what nobody has to do ===== -->
+<section class="slide">
+    <div class="stub"><i>13</i>Solved</div>
+    <div class="c" style="padding-top:130px;padding-bottom:70px">
+        <div class="cols">
+            <div class="txt">
+                <h2 class="reveal" style="font-size:76px">Two answers? Partial for the first, Solve for the last.</h2>
+                <p class="say reveal d3">A slash is part of the answer. AC/DC typed in the box is one answer, not two.</p>
+            </div>
+            <div class="frame reveal d2" style="width:620px;flex:none"><img src="img/solve.webp" alt="The solve window for The Two-Headed Coin: HEADS recorded, TAILS typed in the Answer box, with Solve, Partial and Add answer buttons"></div>
+        </div>
+    </div>
+    <aside class="notes">
+        <p>Somebody cracks one. The tick on its row opens this window. Type the answer, press Enter, done.</p>
+        <p>The part people miss is a puzzle with more than one answer. The Two-Headed Coin here has two. Type the first and press Partial: it is recorded and the puzzle stays open. Type the last one and press Solve.</p>
+        <p>Enter them one at a time. A slash is part of an answer, so AC/DC typed in the box is one answer.</p>
+        <p>If you know how many answers there are, open Advanced and set Expected answers. Then the window counts them for you: one of two.</p>
+        <p class="ask"><b>If asked:</b> in Discord it is <code>!partial ANSWER</code>, then <code>!s ANSWER</code>, and <code>!answers 2</code> sets the count. Each answer can go to a different meta.</p>
+    </aside>
+</section>
+
+<section class="slide">
+    <div class="stub"><i>13</i>Solved</div>
+    <div class="c mid">
+        <h2 class="reveal" style="max-width:none">Solved. Here is what nobody has to do.</h2>
+        <ul class="does">
+            <li class="step">Copy the answer into the meta&rsquo;s table.</li>
+            <li class="step">Tell the people working on the meta.</li>
+            <li class="step">Tidy the channel away.</li>
+        </ul>
+    </div>
+    <aside class="notes">
+        <p>Once it is solved, here is what nobody has to do afterwards. <em>(Press the arrow for each line.)</em></p>
+        <p>Nobody copies the answer into the meta&rsquo;s sheet. It is in the meta&rsquo;s table already.</p>
+        <p>Nobody has to tell the people working on the meta. One line turns up in the meta&rsquo;s channel saying which puzzle was solved and what the answer is. Nobody is pinged.</p>
+        <p>And nobody tidies up. The puzzle&rsquo;s channel drops into the solved section, and everyone with the board open sees a notice saying who solved what.</p>
+        <p class="ask"><b>If asked:</b> typed it wrong? Open the solve window again and use the pencil on the answer. The puzzle&rsquo;s voice channel closes fifteen minutes after the solve.</p>
+    </aside>
+</section>
+
+<!-- ===== 16. BACKSOLVED ===== -->
+<section class="slide">
+    <div class="stub"><i>13</i>Solved</div>
+    <div class="c mid">
+        <h2 class="reveal">Backsolved it?<br>The bot has opinions.</h2>
+        <div class="msg reveal d3">
+            <img class="av" src="img/bot.webp" alt="">
+            <div><div class="nm">PuzzleHuntBot<span>APP</span></div>
+            <p>Somewhere, a puzzle sits unread and a little hurt.</p></div>
+        </div>
+    </div>
+    <aside class="notes">
+        <p>If you got the answer by working backwards from the meta, there&rsquo;s a Backsolved switch in the solve window, just under the answer box. Switch it on before you press Solve.</p>
+        <p>It counts exactly the same as any other solve. But the bot will have something to say about it. That is one of its real lines.</p>
+        <p>Another is: &ldquo;Reading the puzzle is optional, apparently.&rdquo;</p>
+    </aside>
+</section>
+
+<!-- ===== 17. THE META: an answer waiting to be placed ===== -->
+<section class="slide">
+    <div class="stub"><i>14</i>The meta</div>
+    <div class="c" style="padding-top:130px;padding-bottom:70px">
+        <div class="cols" style="gap:70px">
+            <div class="txt">
+                <h2 class="reveal" style="font-size:78px">The meta looks one answer short. It may not be.</h2>
+                <p class="say reveal d2" style="font-size:42px">An answer that could go to two metas waits until someone says which.</p>
+                <p class="say reveal d3" style="font-size:42px;color:var(--teal)">Organisers do most of the placing. Know where it goes? <span class="ui">Matching</span>: tap the answer, tap the meta.</p>
+            </div>
+            <div class="frame reveal d2" style="width:800px;flex:none"><img src="img/matching.webp" alt="The Matching panel: a list of answers beside a table of metas with how many answers each has, expects and needs"></div>
+        </div>
+    </div>
+    <aside class="notes">
+        <p>Sometimes a meta looks one answer short when the puzzle was solved an hour ago.</p>
+        <p>The usual reason: that puzzle was tagged to two metas, or to none. The bot can&rsquo;t know which meta an answer is for, so it holds the answer back until someone says. In the picture, The Two-Headed Coin has two answers, and one has gone to each meta.</p>
+        <p>We&rsquo;ll have organisers doing most of the arranging, so you don&rsquo;t need to learn this screen. What&rsquo;s worth knowing is that it happens. Tell an organiser. Or, if you know where the answer goes, open Matching on the board, tap the answer, then tap the meta.</p>
+        <p class="ask"><b>If asked:</b> the line above the list says how many answers are still unassigned. In Discord it is <code>!feeds</code> with the meta&rsquo;s code and the answer.</p>
+    </aside>
+</section>
+
+<!-- ===== 18. THE META: the Meta Matching tab ===== -->
+<section class="slide">
+    <div class="stub"><i>14</i>The meta</div>
+    <div class="c mid">
+        <h2 class="reveal" style="max-width:none">The Meta Matching tab is there<br>to be scribbled on.</h2>
+        <div class="keys reveal d3" style="margin-top:70px">
+            <div><b>The Notes column</b>is yours. A note stays with its row.</div>
+            <div><b>Your own columns</b>go after Notes, never in between.</div>
+            <div><b>Where it is</b>Meta Matching, at the top of the board, when the hunt has one.</div>
+        </div>
+    </div>
+    <aside class="notes">
+        <p>One place that is for everybody. When a hunt has a Meta Matching tab, it&rsquo;s the first tab of the hunt&rsquo;s spreadsheet, and there&rsquo;s a link to it at the top of the board.</p>
+        <p>It lists every meta and every answer, and the bot keeps it up to date. Both tables have a Notes column, and that column is yours. Write what you think a meta wants, which answers look as if they go together, anything that helps. A note stays with its row whatever the bot does.</p>
+        <p>You can add columns of your own as well, as long as they go after Notes. Don&rsquo;t put one in between the bot&rsquo;s columns: it fills those in by position and would write over yours.</p>
+        <p class="ask"><b>If asked:</b> working a meta and want its answers as a list? On the board, the group&rsquo;s header has &ldquo;View aggregated answers&rdquo;, with a Copy to clipboard button.</p>
+    </aside>
+</section>
+
+<!-- ===== 19. TIDYING UP: Close solved tabs ===== -->
+<section class="slide">
+    <div class="tabstrip" aria-hidden="true"></div>
+    <div class="stub" style="top:250px"><i>15</i>Tidying up</div>
+    <div class="c mid" style="padding-top:260px">
+        <h2 class="big reveal">Thirty tabs later,<br>one button.</h2>
+        <p class="say big reveal d3"><span class="ui">Close solved tabs</span>, at the top of the board.</p>
+    </div>
+    <aside class="notes">
+        <p>By now your browser looks like that. At the top of the board there is a button, Close solved tabs.</p>
+        <p>It shuts the sheet and the hunt-site page of every puzzle that has been solved, and leaves everything else alone.</p>
+        <p>Puzzle Chat also stops the pile growing in the first place. Open a sheet you already have open, and it takes you to the tab you&rsquo;ve got.</p>
+        <p class="ask"><b>If asked:</b> going the other way, each group&rsquo;s header has &ldquo;Open group as a tab group&rdquo;, which opens all of that group&rsquo;s sheets in one named group of tabs.</p>
+    </aside>
+</section>
+
+<!-- ===== 20. IN DISCORD: commands ===== -->
+<section class="slide">
+    <div class="stub p2"><i>★</i>In Discord</div>
+    <div class="c mid">
+        <h2 class="reveal" style="max-width:none">Rather type? Nearly all of it<br>is a command too.</h2>
+        <div class="cmds reveal d3">
+            <code>!p Calliope Organ</code><code>!status stuck</code><code>!note the order is by hue</code><code>!s MALLARD</code>
+        </div>
+    </div>
+    <aside class="notes">
+        <p>If you&rsquo;d rather stay in Discord: anything you can do on the dashboard, you can usually also type as a command, in the puzzle&rsquo;s channel.</p>
+        <p>Those are four of them: add a puzzle, set its status, leave a note, solve it. The user guide gives the command beside each thing it describes.</p>
+        <p>The one place commands don&rsquo;t work is the Puzzle Chat panel. Type them in Discord itself.</p>
+    </aside>
+</section>
+
+<!-- ===== 21. CLOSE: get Puzzle Chat ===== -->
+<section class="slide">
+    <div class="sign close">
+        <div class="bulbs"></div>
+        <h1 style="top:120px">Before the hunt:<br>get Puzzle Chat.</h1>
+        <div class="sub">The link is in the <b style="color:var(--bulb)">User guide</b>, at the top of the dashboard.</div>
+    </div>
+    <div class="tickets">
+        <div class="ticket"><div class="no">1</div><div class="t"><small>On its Options page</small><b style="font-size:46px">Click Save</b></div></div>
+        <div class="ticket"><div class="no">2</div><div class="t"><small>Dashboard tabs</small><b style="font-size:46px">Reload</b></div></div>
+        <div class="ticket"><div class="no">3</div><div class="t"><small>Try it in</small><b style="font-size:30px;font-family:var(--font-body);font-weight:700">Midnight Carnival</b></div></div>
+    </div>
+    <aside class="notes">
+        <p>So, one thing to do before the hunt: install Puzzle Chat. The link is in the user guide, at the top of the dashboard, under &ldquo;Get Puzzle Chat&rdquo;.</p>
+        <p>Two things catch people. The first time it runs, it opens its Options page: click Save there and say yes to the browser&rsquo;s question. Then reload any dashboard tab you already had open. If the blue buttons aren&rsquo;t on the board, it is one of those two.</p>
+        <p>The Midnight Carnival hunt from these slides is real. It is there to try all of this in before it matters.</p>
+        <p>Everything else is in the user guide. Thank you.</p>
+        <p class="ask"><b>If asked:</b> the Chrome version won&rsquo;t turn up in a store search, so use the guide&rsquo;s link. Firefox needs version 140 or later, on a desktop. On a phone the dashboard works, but Puzzle Chat does not.</p>
+    </aside>
+</section>
+
+</main>
+</div>
+
+<!-- Outside the stage: controls, notes, edit mode -->
+<nav class="deck-controls" aria-label="Slide controls">
+    <button id="prevBtn" title="Previous (left arrow)" aria-label="Previous slide">&lsaquo;</button>
+    <button id="countBtn" title="Slide number" aria-live="polite">1 / 17</button>
+    <button id="nextBtn" title="Next (right arrow or space)" aria-label="Next slide">&rsaquo;</button>
+    <button id="notesBtn" title="Speaker notes under the slide (N)" aria-pressed="false">Notes</button>
+    <button id="presenterBtn" title="Notes in a window of their own, for presenting over a screen share (P)">Notes window</button>
+</nav>
+<section class="notes-panel" id="notesPanel" aria-label="Speaker notes"><h4 id="notesHead">What to say</h4><div id="notesBody"></div></section>
+<div class="edit-hotzone"></div>
+<button class="edit-toggle" id="editToggle" title="Edit the text (E). Ctrl+S saves a copy.">Edit text</button>
+
+<script>
+/* ===========================================
+   SLIDE PRESENTATION CONTROLLER
+   Keys: arrows / space / PageUp / PageDown move, N shows the notes under the slide,
+   P opens the notes in a window of their own (share only the slides window and nobody else sees them),
+   E switches text editing on, Ctrl+S saves an edited copy. Swipe and wheel also move.
+   A slide can hold .step elements: each press shows the next one before moving on.
+   =========================================== */
+class SlidePresentation {
+    constructor() {
+        this.slides = [...document.querySelectorAll('.slide')];
+        this.stage = document.getElementById('deckStage');
+        this.current = 0;
+        this.notesOn = false;
+        this.addFurniture();
+        this.bindKeys(); this.bindTouch(); this.bindWheel(); this.bindButtons();
+        window.addEventListener('resize', () => this.fit());
+        window.addEventListener('hashchange', () => this.show(this.fromHash(), false));
+        // On a phone held upright there is empty space under the slide: put the notes in it.
+        if (window.innerHeight > window.innerWidth * 1.2) this.toggleNotes(true);
+        this.show(this.fromHash(), false);
+    }
+    fromHash() { const n = parseInt(location.hash.slice(1), 10); return Number.isFinite(n) ? n - 1 : 0; }
+
+    /* Page numbers, the bulbs round each sign, and the tabs on slide 2. */
+    addFurniture() {
+        this.slides.forEach((s, i) => {
+            if (i > 0) { const pg = document.createElement('div'); pg.className = 'pg'; pg.textContent = `${i + 1} / ${this.slides.length}`; s.appendChild(pg); }
+        });
+        document.querySelectorAll('.bulbs').forEach(box => {
+            const W = 1580, H = 600, gap = 66, pts = [];
+            for (let x = gap / 2; x < W; x += gap) pts.push([x, 0]);
+            for (let y = gap / 2; y < H; y += gap) pts.push([W, y]);
+            for (let x = W - gap / 2; x > 0; x -= gap) pts.push([x, H]);
+            for (let y = H - gap / 2; y > 0; y -= gap) pts.push([0, y]);
+            pts.forEach(([x, y], i) => { const b = document.createElement('i'); b.style.left = x + 'px'; b.style.top = y + 'px'; b.style.animationDelay = (i % 4 * 0.4) + 's'; box.appendChild(b); });
+        });
+        const strip = document.querySelector('.tabstrip');
+        for (let i = 0; i < 38; i++) { const t = document.createElement('i'); t.style.animationDelay = ((i * 7) % 38) * 0.11 + 's'; strip.appendChild(t); }
+    }
+
+    /* Scale the 1920x1080 stage into the space above the notes panel. */
+    fit() {
+        const portrait = window.innerHeight > window.innerWidth * 1.2;
+        let notesH = 0;
+        if (this.notesOn) notesH = portrait ? window.innerHeight - Math.round(window.innerWidth * 9 / 16) : Math.round(window.innerHeight * 0.3);
+        document.documentElement.style.setProperty('--notes-h', notesH + 'px');
+        const h = window.innerHeight - notesH;
+        const f = Math.min(window.innerWidth / 1920, h / 1080);
+        const x = (window.innerWidth - 1920 * f) / 2, y = (h - 1080 * f) / 2;
+        this.stage.style.transform = `translate(${x}px, ${y}px) scale(${f})`;
+    }
+
+    show(index, keepSteps) {
+        this.current = Math.max(0, Math.min(index, this.slides.length - 1));
+        this.slides.forEach((s, i) => { s.classList.toggle('active', i === this.current); s.classList.toggle('visible', i === this.current); });
+        const s = this.slides[this.current];
+        if (!keepSteps) s.querySelectorAll('.step').forEach(el => el.classList.remove('on'));
+        document.getElementById('countBtn').textContent = `${this.current + 1} / ${this.slides.length}`;
+        const notes = s.querySelector('.notes');
+        document.getElementById('notesHead').textContent = `What to say · slide ${this.current + 1}`;
+        document.getElementById('notesBody').innerHTML = notes ? notes.innerHTML : '';
+        document.getElementById('notesPanel').scrollTop = 0;
+        if (location.hash !== '#' + (this.current + 1)) history.replaceState(null, '', '#' + (this.current + 1));
+        this.fit();
+        this.syncPresenter();
+    }
+    next() {
+        const hidden = this.slides[this.current].querySelector('.step:not(.on)');
+        if (hidden) { hidden.classList.add('on'); this.syncPresenter(); return; }
+        if (this.current < this.slides.length - 1) this.show(this.current + 1);
+    }
+    prev() {
+        const shown = [...this.slides[this.current].querySelectorAll('.step.on')];
+        if (shown.length) { shown[shown.length - 1].classList.remove('on'); this.syncPresenter(); return; }
+        if (this.current > 0) { this.show(this.current - 1, true); this.slides[this.current].querySelectorAll('.step').forEach(el => el.classList.add('on')); this.syncPresenter(); }
+    }
+    toggleNotes(on) {
+        this.notesOn = on === undefined ? !this.notesOn : on;
+        document.body.classList.toggle('notes-on', this.notesOn);
+        document.getElementById('notesBtn').setAttribute('aria-pressed', String(this.notesOn));
+        this.fit();
+    }
+
+    bindKeys() {
+        document.addEventListener('keydown', e => {
+            if (e.target.isContentEditable) return;
+            if (['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter'].includes(e.key)) { e.preventDefault(); this.next(); }
+            else if (['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace'].includes(e.key)) { e.preventDefault(); this.prev(); }
+            else if (e.key === 'Home') this.show(0);
+            else if (e.key === 'End') this.show(this.slides.length - 1);
+            else if (e.key === 'n' || e.key === 'N') this.toggleNotes();
+            else if ((e.key === 'p' || e.key === 'P') && !e.ctrlKey && !e.metaKey) this.openPresenter();
+        });
+    }
+    bindTouch() {
+        let x0 = null, y0 = null;
+        const vp = document.querySelector('.deck-viewport');
+        vp.addEventListener('touchstart', e => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
+        vp.addEventListener('touchend', e => {
+            if (x0 === null || document.body.classList.contains('editing')) return;
+            const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0;
+            if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) (dx < 0 ? this.next() : this.prev());
+            else if (Math.abs(dx) < 10 && Math.abs(dy) < 10) (e.changedTouches[0].clientX > window.innerWidth / 3 ? this.next() : this.prev());
+            x0 = null;
+        });
+    }
+    bindWheel() {
+        let last = 0;
+        document.querySelector('.deck-viewport').addEventListener('wheel', e => {
+            const now = Date.now(); if (now - last < 500 || Math.abs(e.deltaY) < 20) return; last = now;
+            (e.deltaY > 0 ? this.next() : this.prev());
+        }, { passive: true });
+    }
+    bindButtons() {
+        document.getElementById('prevBtn').addEventListener('click', () => this.prev());
+        document.getElementById('nextBtn').addEventListener('click', () => this.next());
+        document.getElementById('notesBtn').addEventListener('click', () => this.toggleNotes());
+        document.getElementById('presenterBtn').addEventListener('click', () => this.openPresenter());
+    }
+
+    /* ---- The notes in a window of their own ----
+       For presenting over a screen share: share the slides window only, and keep this one to
+       yourself. It is an empty window this page writes into, so it works from a file on disk
+       as well as from a web address. The arrow keys work in either window. */
+    openPresenter() {
+        if (this.pw && !this.pw.closed) { this.pw.focus(); return; }
+        const w = window.open('', 'carnivalNotes', 'width=560,height=820');
+        if (!w) { alert('The browser stopped the notes window opening. Allow pop-ups for this page and press P again.'); return; }
+        this.pw = w; this.pwSlide = -1;
+        w.document.open();
+        w.document.write(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Notes: One night at the Midnight Carnival</title>
+<style>
+    * { box-sizing: border-box; margin: 0; }
+    html { font-size: 21px; }
+    body { display: flex; flex-direction: column; height: 100vh; font: 1rem/1.5 system-ui, sans-serif; color: #fff3d6; background: #0d1230; }
+    header { display: flex; align-items: center; gap: 10px; padding: 10px 14px; background: #070a1c; border-bottom: 1px solid rgba(255, 213, 107, .3); }
+    #where { flex: 1; font-weight: 700; color: #ffd56b; }
+    #clock { font-variant-numeric: tabular-nums; cursor: pointer; padding: 2px 8px; border-radius: 6px; }
+    #clock:hover { background: rgba(255, 255, 255, .1); }
+    button { font: 700 .8rem/1 system-ui, sans-serif; padding: 8px 12px; color: #1a1030; background: #ffd56b; border: 0; border-radius: 8px; cursor: pointer; }
+    button.quiet { background: rgba(255, 255, 255, .14); color: #fff3d6; }
+    main { flex: 1; overflow: auto; padding: 18px 20px; }
+    main p { margin: 0 0 .8em; }
+    main p.ask { color: #b9c2e8; } main p.ask b { color: #3dd6c4; }
+    main code { font-size: .92em; padding: 1px 5px; border-radius: 4px; background: rgba(255, 255, 255, .12); }
+    main em { color: #ffd56b; }
+    footer { padding: 10px 14px; background: #070a1c; border-top: 1px solid rgba(255, 213, 107, .3); font-size: .85rem; color: #b9c2e8; }
+    footer b { color: #fff3d6; }
+</style></head><body>
+<header><span id="where"></span><span id="clock" title="Time since this window opened. Click to start it again.">0:00</span>
+    <button class="quiet" id="smaller" title="Smaller text">A&minus;</button><button class="quiet" id="bigger" title="Bigger text">A+</button>
+    <button id="back" title="Back (left arrow)">&lsaquo;</button><button id="on" title="On (right arrow or space)">&rsaquo;</button></header>
+<main id="body"></main>
+<footer id="next"></footer>
+</body></html>`);
+        w.document.close();
+        const d = w.document, deck = this;
+        d.getElementById('on').addEventListener('click', () => deck.next());
+        d.getElementById('back').addEventListener('click', () => deck.prev());
+        let size = 21;
+        const resize = by => { size = Math.max(14, Math.min(40, size + by)); d.documentElement.style.fontSize = size + 'px'; };
+        d.getElementById('bigger').addEventListener('click', () => resize(2));
+        d.getElementById('smaller').addEventListener('click', () => resize(-2));
+        d.addEventListener('keydown', e => {
+            if (['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter'].includes(e.key)) { e.preventDefault(); deck.next(); }
+            else if (['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace'].includes(e.key)) { e.preventDefault(); deck.prev(); }
+            else if (e.key === 'Home') deck.show(0);
+            else if (e.key === 'End') deck.show(deck.slides.length - 1);
+        });
+        let began = Date.now();
+        const clock = d.getElementById('clock');
+        const tick = () => { const s = Math.floor((Date.now() - began) / 1000); clock.textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+        clock.addEventListener('click', () => { began = Date.now(); tick(); });
+        w.setInterval(tick, 1000);
+        window.addEventListener('beforeunload', () => { if (!w.closed) w.close(); });
+        this.syncPresenter();
+    }
+    syncPresenter() {
+        const w = this.pw;
+        if (!w || w.closed) return;
+        const d = w.document, s = this.slides[this.current];
+        const title = el => { const h = el.querySelector('h1, h2'); if (!h) return ''; const t = document.createElement('div'); t.innerHTML = h.innerHTML.replace(/<br\s*\/?>/gi, ' '); return t.textContent.replace(/\s+/g, ' ').trim(); };
+        d.getElementById('where').textContent = `Slide ${this.current + 1} of ${this.slides.length}`;
+        if (this.pwSlide !== this.current) {
+            const notes = s.querySelector('.notes');
+            d.getElementById('body').innerHTML = notes ? notes.innerHTML : '<p>(Nothing to say on this slide.)</p>';
+            d.getElementById('body').scrollTop = 0;
+            this.pwSlide = this.current;
+        }
+        const left = s.querySelectorAll('.step:not(.on)').length, nxt = this.slides[this.current + 1];
+        d.getElementById('next').innerHTML = left ? `<b>Still to show on this slide:</b> ${left} more ${left > 1 ? 'lines' : 'line'}`
+            : nxt ? `<b>Next slide:</b> ${title(nxt).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))}` : '<b>That was the last slide.</b>';
+    }
+}
+const deck = new SlidePresentation();
+
+/* ===========================================
+   EDIT MODE
+   Press E (or hover the top-left corner) to make the slide text editable.
+   Edits are kept in the page until you close it; Ctrl+S downloads a copy with them in.
+   =========================================== */
+const editor = {
+    isActive: false,
+    targets: () => document.querySelectorAll('.slide h1, .slide h2, .slide h3, .slide p, .slide li, .slide .sub, .slide .kicker, .slide .keys div, .slide .ticket b, .slide .todo3 span'),
+    toggleEditMode() {
+        this.isActive = !this.isActive;
+        document.body.classList.toggle('editing', this.isActive);
+        this.targets().forEach(el => el.contentEditable = this.isActive ? 'true' : 'false');
+        editToggle.classList.toggle('active', this.isActive);
+        editToggle.textContent = this.isActive ? 'Editing: Ctrl+S saves a copy, E stops' : 'Edit text';
+    },
+    save() {
+        const doc = document.documentElement.cloneNode(true);
+        doc.querySelectorAll('[contenteditable]').forEach(el => el.removeAttribute('contenteditable'));
+        doc.querySelectorAll('.pg, .bulbs i, .tabstrip i').forEach(el => el.remove());
+        doc.querySelectorAll('.slide').forEach(el => el.classList.remove('active', 'visible'));
+        doc.querySelectorAll('.step.on').forEach(el => el.classList.remove('on'));
+        doc.querySelector('body').className = '';
+        doc.querySelector('#notesBody').innerHTML = '';
+        doc.querySelector('.edit-toggle').className = 'edit-toggle';
+        doc.querySelector('.edit-toggle').textContent = 'Edit text';
+        const blob = new Blob(['<!DOCTYPE html>\n' + doc.outerHTML], { type: 'text/html' });
+        const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'one-night-at-the-carnival.html'; a.click();
+        URL.revokeObjectURL(a.href);
+    }
+};
+const editToggle = document.getElementById('editToggle');
+const hotzone = document.querySelector('.edit-hotzone');
+let hideTimeout = null;
+const hideSoon = () => { hideTimeout = setTimeout(() => { if (!editor.isActive) editToggle.classList.remove('show'); }, 400); };
+editToggle.addEventListener('click', () => editor.toggleEditMode());
+hotzone.addEventListener('mouseenter', () => { clearTimeout(hideTimeout); editToggle.classList.add('show'); });
+hotzone.addEventListener('mouseleave', hideSoon);
+editToggle.addEventListener('mouseenter', () => clearTimeout(hideTimeout));
+editToggle.addEventListener('mouseleave', hideSoon);
+hotzone.addEventListener('click', () => editor.toggleEditMode());
+document.addEventListener('keydown', e => {
+    if ((e.key === 'e' || e.key === 'E') && !e.target.isContentEditable && !e.ctrlKey && !e.metaKey) editor.toggleEditMode();
+    if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) { e.preventDefault(); editor.save(); }
+});
+</script>
+</body>
+</html>

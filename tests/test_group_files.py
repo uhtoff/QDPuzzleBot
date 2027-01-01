@@ -745,7 +745,7 @@ def test_a_board_group_carries_its_file_and_every_group_in_it():
     from bot.web import data
     all_groups = [
         {"id": 7, "name": "Sideshow Alley", "group_code": "AAAAAA", "type": "Metapuzzle",
-         "target_puzzle_id": 100, "file_id": "SHARED", "file_url": "URL",
+         "target_puzzle_id": 100, "file_id": "SHARED", "file_url": "URL", "page_url": "PAGE",
          "file_edit_at": "2026-12-25T10:00:00+00:00",
          "file_groups": ["Sideshow Alley", "Big Top"]},
         {"id": 9, "name": "No file", "group_code": "BBBBBB", "type": "Metapuzzle",
@@ -758,6 +758,7 @@ def test_a_board_group_carries_its_file_and_every_group_in_it():
         "URL", "2026-12-25T10:00:00+00:00", ["Sideshow Alley", "Big Top"])
     assert (board[9]["file_url"], board[9]["file_edit_at"], board[9]["file_groups"]) == (
         None, None, [])
+    assert (board[7]["page_url"], board[9]["page_url"]) == ("PAGE", None)
 
 
 @pytest.mark.asyncio
