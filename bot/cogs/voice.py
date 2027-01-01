@@ -27,9 +27,10 @@ def _puzzle_for(channel):
 
 
 def _hunt_for(channel):
-    """The hunt owning *channel*: a puzzle channel, the hunt's own channel, or any
-    channel in one of its groups' categories. (The Puzzles cog's per-command
-    environment is private to that cog, so this repeats its three lookups.)
+    """The hunt owning *channel*: a puzzle channel, the hunt's own channel, a
+    group's general chat, or any channel in one of its groups' categories.
+    (The Puzzles cog's per-command environment is private to that cog, so this
+    repeats its lookups.)
     Solved/overflow group categories are not resolved (only a group's own category)."""
     puzzle = _puzzle_for(channel)
     if puzzle is not None:
@@ -37,12 +38,11 @@ def _hunt_for(channel):
     hunt = HuntJsonDb.get_by_attr(channel_id=channel.id)
     if hunt is not None:
         return hunt
+    group = TagGroupJsonDb.get_by_chat_channel(channel.id)
     category = getattr(channel, "category", None)
-    if category is not None:
+    if group is None and category is not None:
         group = TagGroupJsonDb.get_by_attr(category_id=category.id)
-        if group is not None:
-            return HuntJsonDb.get_by_attr(id=group.hunt_id)
-    return None
+    return HuntJsonDb.get_by_attr(id=group.hunt_id) if group is not None else None
 
 
 class Voice(commands.Cog):

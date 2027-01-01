@@ -173,11 +173,11 @@ async def test_refresh_group_info_updates_group_pin():
     bot.get_cog.return_value = cog
     guild = MagicMock()
     channel = MagicMock()
-    guild.get_channel_or_thread.return_value = channel
+    guild.get_channel.side_effect = {300: channel}.get   # the stored id only
     n = DiscordNotifier(bot)
     tag_group = make_round(id=5, category_id=222)
-    with patch("bot.core.category_layout.group_chat_channel", return_value=None), \
-         patch("bot.store.GuildSettingsDb") as gsdb:
+    tag_group.chat_channel_id = 300
+    with patch("bot.store.GuildSettingsDb") as gsdb:
         gsdb.get.return_value = MagicMock()
         await n.refresh_group_info(guild, make_hunt(), tag_group)
     cog.send_initial_group_channel_messages.assert_awaited_once()
@@ -201,11 +201,12 @@ def test_group_info_channel_skips_a_chatless_bare_groups_category():
     category = MagicMock(spec=discord.CategoryChannel)
     guild = MagicMock()
     guild.get_channel_or_thread.return_value = category
-    with patch("bot.core.category_layout.group_chat_channel", return_value=None):
-        assert group_info_channel(guild, group) is None
+    assert group_info_channel(guild, group) is None
 
 
 def test_group_info_channel_returns_a_channel_home_groups_channel():
+    """A channel-home Group's channel is its chat once stored; unstored, the
+    home id alone no longer names one."""
     import discord
     from bot.core.notifier import group_info_channel
     from tests.conftest import make_round
@@ -214,5 +215,7 @@ def test_group_info_channel_returns_a_channel_home_groups_channel():
     channel = MagicMock(spec=discord.TextChannel)
     guild = MagicMock()
     guild.get_channel_or_thread.return_value = channel
-    with patch("bot.core.category_layout.group_chat_channel", return_value=None):
-        assert group_info_channel(guild, group) is channel
+    guild.get_channel.side_effect = {555: channel}.get
+    assert group_info_channel(guild, group) is None
+    group.chat_channel_id = 555
+    assert group_info_channel(guild, group) is channel

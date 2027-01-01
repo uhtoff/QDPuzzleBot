@@ -87,6 +87,8 @@ async def test_web_create_tag_group_cleans_up_meta_puzzle_on_late_failure():
     ref_cat.clone = AsyncMock(return_value=new_cat)
     new_cat.edit = AsyncMock()
     new_cat.delete = AsyncMock()
+    chat = MagicMock(id=444, position=3, delete=AsyncMock())
+    guild.create_text_channel = AsyncMock(return_value=chat)
 
     hunt = _hunt()
     hunt.category_id = 1
@@ -96,6 +98,7 @@ async def test_web_create_tag_group_cleans_up_meta_puzzle_on_late_failure():
     cleanup_mock = AsyncMock()
 
     with patch("bot.core.puzzle_service.TagGroupJsonDb") as rdb, \
+         patch("bot.core.group_chat.TagGroupJsonDb"), \
          patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
          patch("bot.core.puzzle_service.get_or_create_channel",
                AsyncMock(return_value=(MagicMock(id=333), True))), \
@@ -130,6 +133,7 @@ async def test_web_create_tag_group_cleans_up_meta_puzzle_on_late_failure():
     rdb.delete.assert_called_once_with(5)
     cleanup_mock.assert_awaited_once()
     assert cleanup_mock.await_args.args[1] is created_puzzle
+    chat.delete.assert_awaited_once()
 
 
 # NOTE: the former test_bang_create_puzzle_cleans_up_on_channel_failure was removed in

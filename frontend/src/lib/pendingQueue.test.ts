@@ -15,11 +15,11 @@ const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve()
 const op = (answerId: number): PendingOp => ({ kind: "clearAnswer", puzzleId: 1, answerId });
 
 function setup() {
-  const sends: ReturnType<typeof deferred<{ sheet_warning?: string }>>[] = [];
+  const sends: ReturnType<typeof deferred<{ warning?: string }>>[] = [];
   const refetches: ReturnType<typeof deferred<boolean>>[] = [];
   const sent: PendingOp[] = [];
   const deps = {
-    send: vi.fn((o: PendingOp) => { sent.push(o); const d = deferred<{ sheet_warning?: string }>(); sends.push(d); return d.promise; }),
+    send: vi.fn((o: PendingOp) => { sent.push(o); const d = deferred<{ warning?: string }>(); sends.push(d); return d.promise; }),
     refetch: vi.fn(() => { const d = deferred<boolean>(); refetches.push(d); return d.promise; }),
     onChange: vi.fn(),
     onError: vi.fn(),
@@ -78,11 +78,11 @@ describe("PendingQueue", () => {
     expect(deps.onError).toHaveBeenCalledWith(op(1), "Error: boom");
   });
 
-  it("forwards sheet_warning", async () => {
+  it("forwards warning", async () => {
     const { q, deps, sends } = setup();
     q.enqueue(op(1));
     await flush();
-    sends[0].resolve({ sheet_warning: "sheet slow" });
+    sends[0].resolve({ warning: "sheet slow" });
     await flush();
     expect(deps.onWarning).toHaveBeenCalledWith("sheet slow");
   });

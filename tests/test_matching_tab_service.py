@@ -174,8 +174,8 @@ async def test_ensure_failure_stores_nothing_and_next_refresh_retries(PuzzleDb, 
 async def test_orphan_scan_skips_the_matching_tab_and_reserved_titles():
     from bot.core.puzzle_service import PuzzleService
     assert {"Meta Matching", "Unassigned Feeders (old)"} <= PuzzleService.RESERVED_TAB_TITLES
-    hunt = _hunt(matching_sheet_page_id=77, unassigned_sheet_page_id=None,
-                 evidence_sheet_page_id=None)
+    hunt = _hunt(google_sheet_id="SS", matching_sheet_page_id=77,
+                 unassigned_sheet_page_id=None, evidence_sheet_page_id=None)
     g = MagicMock()
     g.get_spreadsheet_id = MagicMock(return_value="SS")
     g.sheet_list = AsyncMock(return_value={"sheets": [
@@ -184,9 +184,10 @@ async def test_orphan_scan_skips_the_matching_tab_and_reserved_titles():
     ]})
     report = MagicMock()
     svc = _svc(g)
-    with patch("bot.core.puzzle_service.SheetsJsonDb") as S:
-        S.get_by_hunt.return_value = []
-        await svc._collect_orphan_tabs(hunt, [], report)
+    with patch("bot.core.puzzle_service.SheetsJsonDb") as S, \
+            patch("bot.core.puzzle_service.PuzzleJsonDb") as P:
+        S.get_by_hunt.return_value = P.get_all_from_hunt.return_value = []
+        await svc._collect_orphan_tabs(hunt, report, {"77", "78"})
     report.add_orphan_tab.assert_called_once_with(78, "Stray")
 
 

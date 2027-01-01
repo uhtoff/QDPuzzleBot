@@ -17,13 +17,19 @@ PART_DISCORD = "discord"
 PART_SHEETS = "sheets"
 RECONCILE_PARTS = (PART_ALL, PART_DISCORD, PART_SHEETS)
 
+# Kinds of action that change nothing: they ask someone to look. The dashboard
+# keeps the same list (ReconcilePanel.tsx).
+NEEDS_A_PERSON = ("group_chat_unclear", "round_category_broken")
+
 
 @dataclass
 class ReconcileAction:
     kind: str          # e.g. "channel_create", "channel_relink", "channel_move",
                        # "channel_rename", "tab_create", "tab_rename",
                        # "round_category_broken", "category_order"; files mode: "file_create",
-                       # "file_move", "file_rename"
+                       # "file_move", "file_rename"; group chats:
+                       # "group_chat_create", "group_chat_rename",
+                       # "group_chat_move", "group_chat_unclear"
     target: str        # human label (puzzle/round name)
     detail: str = ""   # extra context for the report line
 
@@ -38,6 +44,13 @@ class ReconcileReport:
     # are not the reference spreadsheet). Reported only -- never deleted, and
     # not orphans (has_orphans ignores them), so `apply orphans` leaves them.
     stray_files: List[Tuple[str, str]] = field(default_factory=list)      # (file_id, name)
+    # The orphan delete (delete_orphans) takes what it deletes off the two orphan
+    # lists above, so what stays there is still there. It also takes off channels and
+    # tabs that turned out to be in use by then, and records them here; and whether it
+    # stopped because it could not read what is in use.
+    in_use_channels: List[Tuple[int, str]] = field(default_factory=list)  # (channel_id, name)
+    in_use_tabs: List[Tuple[int, str]] = field(default_factory=list)      # (sheet_id, title)
+    in_use_unknown: bool = False
     # The half the run did (RECONCILE_PARTS), so the report can say so.
     part: str = PART_ALL
 

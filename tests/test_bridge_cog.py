@@ -1,5 +1,9 @@
 """Bridge cog: kind tagging, puzzle-channel gate, and worker DB ops."""
-from unittest.mock import MagicMock, patch
+import asyncio
+from contextlib import contextmanager
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
 
 
 def _make_cog():
@@ -44,14 +48,16 @@ async def test_on_message_gate_drops_non_puzzle_channel():
     # 777 is unknown -> lazy DB lookup says "not a puzzle channel"; dropped + negative-cached.
     # (The hunt lookup is new: an unknown channel is also checked against hunts.)
     with patch.object(cog, "_lookup_puzzle_channel", return_value=False) as look, \
-         patch.object(cog, "_lookup_hunt_channel", return_value=False) as hunt_look:
+         patch.object(cog, "_lookup_hunt_channel", return_value=False) as hunt_look, \
+         patch.object(cog, "_lookup_group_channel", return_value=False) as group_look:
         await cog.on_message(_msg(mid=1, cid=777, author_id=1, is_bot=False, content="hi"))
         # A second message is served from the negative cache: no further lookups.
         await cog.on_message(_msg(mid=2, cid=777, author_id=1, is_bot=False, content="again"))
     assert cog._queue.empty()
     look.assert_called_once_with(777)
     hunt_look.assert_called_once_with(777)
-    assert 777 in cog._non_puzzle_channels
+    group_look.assert_called_once_with(777)
+    assert 777 in cog._unmirrored_channels
 
 
 async def test_on_message_lazily_tracks_new_puzzle_channel():
@@ -311,7 +317,8 @@ async def test_on_message_lazily_tracks_a_new_hunts_general_channel():
     _hunt_channels yet, so the lazy lookup must find it on the first message."""
     cog = _make_cog()
     with patch.object(cog, "_lookup_puzzle_channel", return_value=False), \
-         patch.object(cog, "_lookup_hunt_channel", side_effect=lambda cid: cid == 300) as look:
+         patch.object(cog, "_lookup_hunt_channel", side_effect=lambda cid: cid == 300) as look, \
+         patch.object(cog, "_lookup_group_channel", return_value=False):
         await cog.on_message(_msg(mid=5, cid=300, author_id=1, is_bot=False, content="hi"))
         await cog.on_message(_msg(mid=6, cid=301, author_id=1, is_bot=False, content="no"))
         await cog.on_message(_msg(mid=7, cid=300, author_id=1, is_bot=False, content="again"))
@@ -319,3 +326,159 @@ async def test_on_message_lazily_tracks_a_new_hunts_general_channel():
     assert cog._queue.empty()
     assert 300 in cog._hunt_channels and 301 not in cog._hunt_channels
     assert [c.args for c in look.call_args_list] == [(300,), (301,)]
+
+
+# --- Group general chats -------------------------------------------------------
+
+@contextmanager
+def _lookups(cog, *, chats=()):
+    """The three lazy lookups faked: only *chats* are any group's."""
+    with patch.object(cog, "_lookup_puzzle_channel", return_value=False) as puzzle, \
+         patch.object(cog, "_lookup_hunt_channel", return_value=False) as hunt, \
+         patch.object(cog, "_lookup_group_channel",
+                      side_effect=lambda cid: cid in chats) as group:
+        yield puzzle, hunt, group
+
+
+def _queued(cog):
+    return [cog._queue.get_nowait()["id"] for _ in range(cog._queue.qsize())]
+
+
+async def test_the_first_message_in_a_chat_made_a_moment_ago_is_mirrored():
+    cog = _make_cog()
+    with _lookups(cog, chats={500}) as (_, _, group):
+        await cog.on_message(_msg(mid=1, cid=500, author_id=1, is_bot=False, content="hi"))
+        await cog.on_message(_msg(mid=2, cid=500, author_id=1, is_bot=False, content="again"))
+    assert _queued(cog) == [1, 2]
+    group.assert_called_once_with(500)
+
+
+async def test_messages_arriving_while_a_new_chat_is_looked_up_are_all_mirrored():
+    cog = _make_cog()
+    with _lookups(cog, chats={500}) as (puzzle, hunt, group):
+        await asyncio.gather(*(
+            cog.on_message(_msg(mid=i, cid=500, author_id=1, is_bot=False, content="x"))
+            for i in (1, 2, 3)))
+    assert _queued(cog) == [1, 2, 3]
+    assert (puzzle.call_count, hunt.call_count, group.call_count) == (1, 1, 1)
+
+
+async def test_a_failed_lookup_loses_only_the_message_that_made_it():
+    """Messages waiting on a shared lookup that fails look for themselves, and a
+    failure is not remembered as "nobody's channel"."""
+    cog = _make_cog()
+    with _lookups(cog, chats={500}) as (puzzle, _, _):
+        puzzle.side_effect = [RuntimeError("db"), RuntimeError("db"), False, False]
+        with pytest.raises(RuntimeError):
+            await cog.on_message(_msg(mid=1, cid=500, author_id=1, is_bot=False, content="x"))
+        assert 500 not in cog._unmirrored_channels
+        results = await asyncio.gather(*(
+            cog.on_message(_msg(mid=i, cid=500, author_id=1, is_bot=False, content="x"))
+            for i in (2, 3, 4)), return_exceptions=True)
+    assert [type(r) for r in results] == [RuntimeError, type(None), type(None)]
+    assert sorted(_queued(cog)) == [3, 4]
+    assert 500 not in cog._unmirrored_channels
+
+
+async def test_an_unrelated_channel_costs_one_group_lookup_per_refresh():
+    cog = _make_cog()
+    with _lookups(cog) as (_, _, group):
+        await asyncio.gather(*(
+            cog.on_message(_msg(mid=i, cid=777, author_id=1, is_bot=False, content="x"))
+            for i in (1, 2, 3)))
+        await cog.on_message(_msg(mid=4, cid=777, author_id=1, is_bot=False, content="x"))
+        assert group.call_count == 1
+        await _one_refresh(cog)
+        await cog.on_message(_msg(mid=5, cid=777, author_id=1, is_bot=False, content="x"))
+        await cog.on_message(_msg(mid=6, cid=777, author_id=1, is_bot=False, content="x"))
+        assert group.call_count == 2
+    assert cog._queue.empty()
+
+
+async def _one_refresh(cog):
+    """One pass of the refresh loop, with nothing stored to load."""
+    with patch.object(cog, "_load_puzzle_channels", return_value=set()), \
+         patch.object(cog, "_load_hunt_channels", return_value=set()), \
+         patch.object(cog, "_load_group_channels", return_value=set()), \
+         patch("bot.cogs.bridge.asyncio.sleep",
+               AsyncMock(side_effect=[None, asyncio.CancelledError])):
+        with pytest.raises(asyncio.CancelledError):
+            await cog._refresh_loop()
+
+
+async def test_the_refresh_reloads_the_chats():
+    cog = _make_cog()
+    with patch.object(cog, "_load_puzzle_channels", return_value=set()), \
+         patch.object(cog, "_load_hunt_channels", return_value=set()), \
+         patch.object(cog, "_load_group_channels", return_value={500}), \
+         patch("bot.cogs.bridge.asyncio.sleep",
+               AsyncMock(side_effect=[None, asyncio.CancelledError])):
+        with pytest.raises(asyncio.CancelledError):
+            await cog._refresh_loop()
+    with _lookups(cog) as (puzzle, _, group):
+        await cog.on_message(_msg(mid=1, cid=500, author_id=1, is_bot=False, content="hi"))
+    assert _queued(cog) == [1]
+    puzzle.assert_not_called()
+    group.assert_not_called()
+
+
+async def test_a_chat_recorded_after_its_channel_was_judged_unrelated_is_mirrored_at_once():
+    """!reconcile, the start-up adoption or a fold can record a channel that
+    spoke, and was found to be nothing, a moment before."""
+    from bot.store.mysqldb import MySQLTagGroupJsonDb
+    groups = MySQLTagGroupJsonDb(mydb=MagicMock())
+    cog = _make_cog()
+    cog._worker = None
+    with patch("bot.cogs.bridge.TagGroupJsonDb", groups), \
+         patch("bot.cogs.bridge.config") as config, \
+         patch("bot.cogs.bridge.aiohttp.ClientSession", return_value=AsyncMock()), \
+         patch.object(cog, "_load_puzzle_channels", return_value=set()), \
+         patch.object(cog, "_load_hunt_channels", return_value=set()), \
+         patch.object(cog, "_load_group_channels", return_value=set()), \
+         patch.object(cog, "_drain", AsyncMock()), \
+         _lookups(cog) as (_, _, group):
+        config.web_bridge_enabled = True
+        await cog.cog_load()
+        await cog.on_message(_msg(mid=1, cid=500, author_id=1, is_bot=False, content="before"))
+        assert cog._queue.empty()
+        groups.set_chat_channel(9, 500)
+        await cog.on_message(_msg(mid=2, cid=500, author_id=1, is_bot=False, content="after"))
+        assert _queued(cog) == [2]
+        group.assert_called_once_with(500)      # no second lookup to get there
+        await cog.cog_unload()
+    assert groups.on_chat_stored is None
+
+
+async def test_worker_keeps_first_bot_embed_in_a_group_chat():
+    """A chat is mirrored from its first message: it may be an old channel with
+    history, so its first bot embed is not a new puzzle's welcome."""
+    cog = _make_cog()
+    with _lookups(cog, chats={500}):
+        await cog.on_message(_msg(mid=1, cid=500, author_id=999, is_bot=True, content=""))
+    rec = {**cog._queue.get_nowait(), "embeds": '[{"title": "Plum"}]'}
+    with patch("bot.cogs.bridge.MessageDb") as db:
+        db.channel_has_messages.return_value = False
+        await cog._handle(rec)
+    db.write.assert_called_once()
+
+
+@pytest.mark.parametrize("method, row, expected", [
+    ("_load_group_channels", [{"chat_channel_id": 500}], {500}),
+    ("_lookup_group_channel", {"1": 1}, True),
+])
+def test_group_chat_reads_go_through_bridge_channels_conn(method, row, expected):
+    from bot.cogs.bridge import MessageBridge
+    import bot.store as store
+
+    dedicated = MagicMock()
+    cursor = dedicated.dict_cursor.return_value
+    cursor.fetchall.return_value = row
+    cursor.fetchone.return_value = row
+    shared_mydb = MagicMock()
+    with patch.object(store, "bridge_channels_conn", dedicated), \
+         patch.object(store, "mydb", shared_mydb):
+        args = () if method == "_load_group_channels" else (500,)
+        assert getattr(MessageBridge, method)(*args) == expected
+    sql = cursor.execute.call_args.args[0]
+    assert "FROM tag_group" in sql and "chat_channel_id" in sql
+    shared_mydb.dict_cursor.assert_not_called()

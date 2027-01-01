@@ -6,9 +6,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { Page, Route, WebSocketRoute } from "@playwright/test";
-import { buildFixtures, FIXED_NOW, HUNT_UID, ORIGIN } from "../../ops/guide-screenshots/fixtures.mjs";
+import { applyPriorities, buildFixtures, FIXED_NOW, HUNT_UID, ORIGIN } from "../../ops/guide-screenshots/fixtures.mjs";
 import { givenKey } from "../src/lib/given";
-import type { EvidenceItem, GivenAnswer, HuntDetail, MediaMark, MiniPuzzle, Puzzle, PuzzleImage } from "../src/types";
+import type { BoardGroup, EvidenceItem, GivenAnswer, HuntDetail, MediaMark, MiniPuzzle, PriorityInfo, Puzzle, PuzzleImage } from "../src/types";
 import { DIST } from "./global-setup";
 
 export { HUNT_UID, ORIGIN };
@@ -56,7 +56,8 @@ export const EVIDENCE: EvidenceItem[] = [
 
 /** The routes a test can fail or hold. */
 export type RouteKey = "placement" | "answer_placement" | "feeds_nothing" | "given_expected" | "edit" | "remove" | "rebuild" | "evidence"
-  | "mark_create" | "mark_edit" | "mark_delete" | "media_upload" | "sheet_move" | "sheet_own" | "collect";
+  | "mark_create" | "mark_edit" | "mark_delete" | "media_upload" | "sheet_move" | "sheet_own" | "collect" | "change_type"
+  | "convert_preview" | "convert" | "change_preview" | "puzzle_edit" | "group_priority";
 export interface Sent { method: string; path: string; body: unknown }
 interface Failure { status: number; body: unknown }
 interface Hold { key: RouteKey; arrived: Promise<void>; release: () => void; markArrived: () => void; gate: Promise<void> }
@@ -72,7 +73,11 @@ const PUSHES_BOARD: ReadonlySet<RouteKey> = new Set(["placement", "answer_placem
   "evidence",
   // The sheet moves: after_block_move pushes the board once the tabs have new addresses, and a
   // collect pushes it as each sheet lands and again at the end.
-  "sheet_move", "sheet_own", "collect"]);
+  "sheet_move", "sheet_own", "collect",
+  // convert_tag_group_type, convert_to_puzzle.
+  "change_type", "convert",
+  // PATCH /puzzles/<id> and set_group_priority.
+  "puzzle_edit", "group_priority"]);
 
 export class FakeApi {
   readonly detail: HuntDetail;
@@ -82,6 +87,11 @@ export class FakeApi {
   readonly requests: Sent[] = [];
   /** /api requests nothing here answers: a test fails if any is left at its end. */
   readonly unmocked: string[] = [];
+  /** What the server would say of a group about to become a plain Group (the preview's fields);
+   *  `fails`: that request fails. */
+  readonly changeType = { can_delete: true, target_chat_used: false, fails: false };
+  /** What the convert-to-feeder preview says of the group's general chat. */
+  readonly convert = { chat_used: false };
   rebuildReply: unknown = { ok: true, problems: [] };
   /** Board events sent: the page's own writes echoed, and `fromOutside` pushes. */
   boardPushes = 0;
@@ -121,6 +131,9 @@ export class FakeApi {
     this.eachCopy(SWORD, (p) => {
       p.given_answers = [{ id: 3000, answer: "SCIMITAR", position: 1, feeds_nothing: false, placed_on: [] }];
     });
+    for (const g of this.detail.board) for (const top of g.puzzles) for (const p of [top, ...top.mini_puzzles]) {
+      this.ownPriority.puzzles.set(p.id, p.priority_info?.own ?? null);
+    }
     // A files hunt: every puzzle starts in a file of its own (sheet engine stage 4).
     for (const g of this.detail.board) for (const p of g.puzzles) p.sheet_file = { kind: "own", file_id: `file-${p.id}`, groups: [] };
   }
@@ -356,6 +369,9 @@ export class FakeApi {
   /** Hand-added tabs nobody has registered (GET/POST /hunts/<uid>/unregistered-tabs). */
   unregisteredTabs: { spreadsheet_id: string; page_id: string; title: string; place: string; url: string; puzzle_id: number | null }[] = [];
 
+  /** The site's puzzle templates (GET /sheet-templates); none unless a test sets them. */
+  templates: { id: string; name: string }[] = [];
+
   /** Set: the answer to every unlink or delete of a sheet. */
   sheetRefusal: Reply | null = null;
 
@@ -370,6 +386,25 @@ export class FakeApi {
     if (b.puzzle_id === null) this.detail.hunt_sheets.push(sheet);
     else this.eachCopy(b.puzzle_id as number, (p) => { p.sheets = [...p.sheets, sheet]; });
     return json({ ok: true, moved: false, original_left: false, sheet });
+  }
+
+  /** What was set by hand; what shows is worked out from it after each change. */
+  private readonly ownPriority = { puzzles: new Map<number, string | null>(), groups: new Map<number, string | null>() };
+  /** _set_priority / set_group_priority: a value below what holds it up is refused. */
+  private setPriority(own: Map<number, string | null>, id: number, at: { priority?: string | null; priority_info?: PriorityInfo | null }, value: string): Reply {
+    if (at.priority === "solved") return json({ error: "puzzle_solved", message: "It is solved." }, 409);
+    const order = ["low", "medium", "high", "very high"];
+    const floor = at.priority_info?.floor;
+    if (value !== "follow" && floor && order.indexOf(value) < order.indexOf(floor)) {
+      return json({ error: "priority_too_low", message: "That is lower than what it feeds." }, 409);
+    }
+    own.set(id, value === "follow" ? null : value);
+    this.refreshPriorities();
+    return json({ ok: true });
+  }
+  /** After a test changes the board by hand: what everything shows now. */
+  refreshPriorities() {
+    applyPriorities(this.detail.board, this.ownPriority.puzzles, this.ownPriority.groups);
   }
 
   /** A picture the fake hunt holds: given bytes, or named by an evidence item or puzzle image. */
@@ -418,6 +453,7 @@ export class FakeApi {
       if (p === "/api/hunts") return json(fx.hunts);
       if (p === `/api/hunts/${HUNT_UID}`) return json(this.detail);
       if (p === `/api/hunts/${HUNT_UID}/unregistered-tabs`) return json({ tabs: clone(this.unregisteredTabs), unread: [] });
+      if (p === "/api/sheet-templates") return json({ templates: clone(this.templates) });
       if (p === "/api/guilds") return json({ guilds: fx.guilds });
       if (p === "/api/evidence") return json(clone(this.evidence));
       if (/^\/api\/hunts\/[^/]+\/canvases$/.test(p)) return json({ canvases: [] });
@@ -431,11 +467,35 @@ export class FakeApi {
       if ((m = p.match(/^\/api\/media\/(\d+)$/)) && this.media.has(+m[1])) return { status: 200, body: null, png: this.media.get(+m[1]) };
       if (/^\/api\/channels\/\d+\/messages$/.test(p)) return json({ messages: [] });
       if (/^\/api\/rollups\/\d+\/answers$/.test(p)) return json({ mode: "round", answers: [] });
+      if ((m = p.match(/^\/api\/tag_groups\/(\d+)\/change-type\/preview$/)) && this.group(+m[1])) {
+        if (this.changeType.fails) return json({ error: "internal" }, 500);
+        const g = this.group(+m[1])!;
+        const target = g.puzzles.find((x) => x.id === g.target_puzzle_id);
+        const can_delete = target != null && this.changeType.can_delete;
+        const kept = this.keptTarget(g);
+        return json({ target: target ? { id: target.id, name: target.name } : null, can_delete,
+          kept: kept ? { id: kept.id, name: kept.name } : null,
+          target_chat_used: can_delete && this.changeType.target_chat_used });
+      }
+      if (/^\/api\/puzzles\/\d+\/convert-to-feeder\/preview$/.test(p)) {
+        return json({ orphan_count: 0, orphan_feeders: [], chat_used: this.convert.chat_used });
+      }
       if (/^\/api\/avatars\/\w+\.svg$/.test(p)) return { status: 404, body: {} };
       return null;
     }
+    if (method === "POST" && (m = p.match(/^\/api\/puzzles\/(\d+)\/convert-to-feeder$/))) {
+      this.detail.board = this.detail.board.filter((g) => g.target_puzzle_id !== +m![1]);
+      return json({ ok: true, orphaned: 0 });
+    }
     if (method === "POST" && p === `/api/hunts/${HUNT_UID}/unregistered-tabs`) return this.registerTab(b);
     // Deleting a sheet and unlinking one: off the list either way (the tab itself is not faked).
+    if (method === "POST" && (m = p.match(/^\/api\/puzzles\/(\d+)\/sheets$/)) && "template" in b) {
+      const t = this.templates.find((x) => x.id === b.template);
+      if (!t) return json({ error: "template_not_found" }, 409);
+      const sheet = { id: 950 + Number(t.id), name: t.name, page_id: t.id, url: `https://docs.google.com/spreadsheets/d/x/edit#gid=${t.id}` };
+      this.eachCopy(+m[1], (pz) => { pz.sheets = [...pz.sheets, sheet]; });
+      return json({ ok: true, sheet });
+    }
     if ((m = p.match(/^\/api\/(puzzles|hunts)\/([\w-]+)\/sheets\/(\d+)(\/unlink)?$/)) && method === (m[4] ? "POST" : "DELETE")) {
       if (this.sheetRefusal) return this.sheetRefusal;
       const keep = (x: { id: number }) => x.id !== +m![3];
@@ -475,6 +535,17 @@ export class FakeApi {
         if (b.on) a.placed_on = [];
       });
       return json(this.givenState(+m[1]));
+    }
+    // Only the priority of a puzzle edit is faked.
+    if ((m = p.match(/^\/api\/puzzles\/(\d+)$/)) && method === "PATCH" && typeof b.priority === "string") {
+      return this.setPriority(this.ownPriority.puzzles, +m[1], this.puzzle(+m[1]), b.priority);
+    }
+    if ((m = p.match(/^\/api\/tag_groups\/(\d+)\/priority$/)) && method === "POST" && typeof b.priority === "string") {
+      const g = this.group(+m[1]);
+      if (!g) return json({ error: "group_not_found" }, 404);
+      return g.target_puzzle_id
+        ? this.setPriority(this.ownPriority.puzzles, g.target_puzzle_id, g, b.priority)
+        : this.setPriority(this.ownPriority.groups, g.tag_group_id, g, b.priority);
     }
     if ((m = p.match(/^\/api\/puzzles\/(\d+)\/given_expected$/)) && method === "POST") {
       const count = b.count;
@@ -565,12 +636,49 @@ export class FakeApi {
       for (const pz of moving) this.moveSheetInto(pz.id, g.tag_group_id, file!.fileId);
       return json({ ok: true, started: true, sheets: moving.length, group: g.name }, 202);
     }
+    if ((m = p.match(/^\/api\/tag_groups\/(\d+)\/change-type$/)) && method === "POST") {
+      // change_group_type. To a plain Group the target is kept in the group, or deleted; from
+      // one, the kept puzzle becomes the target unless a new one is asked for (not faked
+      // further than the type: no puzzle is made).
+      if (!this.detail.hunt.can_manage) return json({ error: "forbidden" }, 403);
+      const g = this.group(+m[1]);
+      if (!g) return json({ error: "round_not_found" }, 404);
+      if (b.type !== "Group") {
+        if (g.target_puzzle_id) return null;
+        const kept = b.new_target ? undefined : this.keptTarget(g);
+        if (b.kept_puzzle_id != null && kept?.id !== b.kept_puzzle_id) return json({ error: "choice_changed" }, 409);
+        g.group_type = b.type as string;
+        if (kept) g.target_puzzle_id = kept.id;
+        // A new puzzle is only named in the reply, as the group's name is what it gets.
+        const target = kept ? { id: kept.id, name: kept.name, new: false } : { id: 9999, name: g.name, new: true };
+        return json({ ok: true, summary: "", target });
+      }
+      const onTarget = b.on_target ?? "keep";
+      if (onTarget !== "keep" && onTarget !== "delete") return json({ error: "invalid_on_target" }, 400);
+      const target = g.target_puzzle_id;
+      if (onTarget === "delete") {
+        if (typeof b.expected_target_id !== "number") return json({ error: "invalid_expected_target_id" }, 400);
+        if (b.expected_target_id !== target) return json({ error: "target_changed" }, 409);
+        if (!this.changeType.can_delete) return json({ error: "no_category_keep_only" }, 400);
+        for (const o of this.detail.board) o.puzzles = o.puzzles.filter((x) => x.id !== target);
+      }
+      g.group_type = "Group";
+      g.target_puzzle_id = 0;
+      return json({ ok: true, summary: "", ...(onTarget === "delete" ? { deleted: true } : {}) });
+    }
     if ((m = p.match(/^\/api\/puzzles\/(\d+)\/given_matching\/rebuild$/)) && method === "POST") {
       if (!this.detail.hunt.can_manage) return json({ error: "forbidden" }, 403);
       if ((this.puzzle(+m[1]).given_answers ?? []).length === 0) return json({ error: "no_given_answers" }, 400);
       return json(this.rebuildReply);
     }
     return null;
+  }
+
+  /** PuzzleService.kept_target_for: a plain group's member with its name. */
+  private keptTarget(g: BoardGroup) {
+    if (g.target_puzzle_id) return undefined;
+    const same = (n: string) => [g.name, `${g.name} - meta`].some((w) => n.localeCompare(w, undefined, { sensitivity: "base" }) === 0);
+    return g.puzzles.find((x) => same(x.name));
   }
 
   /** create_mark / update_mark / delete_mark, for pieces (the kind these tests draw), with
@@ -688,7 +796,12 @@ export class FakeApi {
 }
 
 function routeKey(method: string, p: string): RouteKey | null {
+  if (/^\/api\/puzzles\/\d+\/convert-to-feeder\/preview$/.test(p)) return "convert_preview";
+  if (/^\/api\/tag_groups\/\d+\/change-type\/preview$/.test(p)) return "change_preview";
   if (method === "GET") return null;
+  if (method === "PATCH" && /^\/api\/puzzles\/\d+$/.test(p)) return "puzzle_edit";
+  if (/^\/api\/tag_groups\/\d+\/priority$/.test(p)) return "group_priority";
+  if (/^\/api\/puzzles\/\d+\/convert-to-feeder$/.test(p)) return "convert";
   if (method === "POST" && /^\/api\/hunts\/[^/]+\/media$/.test(p)) return "media_upload";
   if (/\/given\/\d+\/placement$/.test(p)) return "placement";
   if (/\/answers\/\d+\/placement$/.test(p)) return "answer_placement";
@@ -700,6 +813,7 @@ function routeKey(method: string, p: string): RouteKey | null {
   if (/^\/api\/puzzles\/\d+\/sheet\/move$/.test(p)) return "sheet_move";
   if (/^\/api\/puzzles\/\d+\/sheet\/own$/.test(p)) return "sheet_own";
   if (/^\/api\/tag_groups\/\d+\/collect-sheets$/.test(p)) return "collect";
+  if (/^\/api\/tag_groups\/\d+\/change-type$/.test(p)) return "change_type";
   if (/^\/api\/media\/\d+\/markup$/.test(p) && method === "POST") return "mark_create";
   if (/^\/api\/media\/\d+\/markup\/\d+$/.test(p)) return method === "DELETE" ? "mark_delete" : "mark_edit";
   return null;

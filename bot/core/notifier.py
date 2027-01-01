@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from discord.ext.commands import AutoShardedBot, Bot
 
     from bot.cogs.puzzles import Puzzles
+    from bot.core.priority_pins import PriorityPins
     from bot.store import PuzzleData, TagGroupData
 
 logger = logging.getLogger(__name__)
@@ -109,20 +110,10 @@ class Notifier(abc.ABC):
 
 
 def group_info_channel(guild, tag_group):
-    """The channel holding a group chat's pinned welcome (a bare Group's, or the
-    chat a targeted group kept), or None if it has none."""
-    from bot.core import category_layout
-    channel = category_layout.group_chat_channel(guild, tag_group)
-    if channel is None and not tag_group.has_target:
-        # A channel-home Group: category_id IS its channel. Never for a
-        # targeted group, whose channel home is the target's own channel.
-        channel = guild.get_channel_or_thread(getattr(tag_group, "category_id", 0))
-        import discord
-        if isinstance(channel, discord.CategoryChannel):
-            # A chatless bare Group: category_id names its category, which
-            # holds no pin to refresh.
-            return None
-    return channel
+    """The channel holding a group's pinned welcome (its chat), or None if it
+    has none."""
+    from bot.core import group_chat
+    return group_chat.channel(guild, tag_group)
 
 
 # ------------------------------------------------------------------ null
@@ -158,14 +149,18 @@ class NullNotifier(Notifier):
 class DiscordNotifier(Notifier):
     """Sends Discord messages via the cog's ctx-free render helpers."""
 
-    def __init__(self, bot: "Bot | AutoShardedBot"):
+    def __init__(self, bot: "Bot | AutoShardedBot", priority_pins: "Optional[PriorityPins]" = None):
+        """*priority_pins*: given to the one notifier that hears every board change."""
         self.bot = bot
+        self.priority_pins = priority_pins
 
     def _cog(self) -> "Puzzles | None":
         return cast("Puzzles | None", self.bot.get_cog("Puzzles"))
 
     async def board_changed(self, hunt=None, solved=None) -> None:
-        return None
+        """Nothing is posted; puzzles whose priority this changed get their pins redone."""
+        if self.priority_pins is not None:
+            self.priority_pins.board_changed(hunt)
 
     async def feeder_answer_changed(self, guild, puzzle, targets, kind, old, new, *,
                                     answer=None) -> None:

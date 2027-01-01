@@ -62,15 +62,15 @@ export function notifySuccess(msg: string): void {
   notifications.show({ message: msg, color: "green" });
 }
 
-export function showSheetWarning(data: unknown): void {
+export function showWarning(data: unknown): void {
   if (
     data &&
     typeof data === "object" &&
-    "sheet_warning" in data &&
-    (data as Record<string, unknown>).sheet_warning
+    "warning" in data &&
+    (data as Record<string, unknown>).warning
   ) {
     notifications.show({
-      message: String((data as Record<string, unknown>).sheet_warning),
+      message: String((data as Record<string, unknown>).warning),
       color: "yellow",
       autoClose: 8000,
     });

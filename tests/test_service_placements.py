@@ -1207,3 +1207,29 @@ async def test_a_failed_first_meta_move_does_not_fail_the_tag(patched):
                new=AsyncMock(side_effect=RuntimeError("boom"))):
         await svc.tag_with_edge(p, GROUPS[G1], "feeds", guild=guild, move_channel=True)
     assert p.has_edge(G1, "feeds")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("by_answer", [False, True])
+@pytest.mark.parametrize("own_category", [True, False])
+async def test_a_meta_that_feeds_another_keeps_its_channel_in_its_own_category(
+        patched, own_category, by_answer):
+    """User, 2027-01-01: `!feeds Grove` on Plum took its channel away from the
+    puzzles that feed it. A meta with no category of its own has nothing to stay
+    in, and still moves."""
+    svc, _ = _service()
+    m = make_puzzle(id=201, name="Meta One", channel_id=555, is_target=True, solved=by_answer)
+    m.answers = [_ans(1, "A")] if by_answer else []
+    m.add_edge(G1, "target")
+    guild, _ch = _guild_holding(m)
+    patched["TagGroupJsonDb"].get_by_attr.side_effect = (
+        lambda id=None, target_puzzle_id=None: GROUPS[G1] if target_puzzle_id == m.id else GROUPS.get(id))
+    with _move_patch() as mv, patch(
+            "bot.core.puzzle_service.category_layout.primary_category",
+            side_effect=lambda _guild, g: "CATEGORY" if own_category and g is GROUPS[G1] else None):
+        if by_answer:
+            await svc.place_answer(m, GROUPS[G2], 1, only=False, guild=guild)
+        else:
+            await svc.tag_with_edge(m, GROUPS[G2], "feeds", guild=guild, move_channel=True)
+    assert m.has_edge(G2, "feeds")
+    assert mv.await_count == (0 if own_category else 1)

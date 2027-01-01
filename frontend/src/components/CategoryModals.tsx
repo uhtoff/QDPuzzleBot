@@ -8,6 +8,7 @@ import {
 } from "../api";
 import type { BoardGroup } from "../types";
 import { trackInToast } from "../lib/progressToast";
+import { showWarning } from "../util";
 import { isRealGroup } from "../lib/placements";
 import { sheetsFoldCarries } from "../lib/groupFile";
 
@@ -73,7 +74,7 @@ export function ExtractCategoryModal({
             };
       },
       failed: (reason) => `Couldn't move "${group.name}" into its own category: ${reason}`,
-    });
+    }).then(showWarning);
   }
 
   return (
@@ -94,7 +95,8 @@ export function ExtractCategoryModal({
             <>
               <Text size="sm">
                 This creates a new Discord category named after <b>{group.name}</b>, with the same
-                permissions as the hunt's own category, and moves these channels into it:
+                permissions as the hunt's own category, with a general chat for the group (the one it
+                has, or a new one), and moves these channels into it:
               </Text>
               <NameList items={p.moving} />
               {p.staying.length > 0 && (
@@ -221,7 +223,7 @@ export function FoldCategoryModal({
         }
         return `Couldn't fold "${group.name}" into "${into}"'s category: ${reason}`;
       },
-    });
+    }).then(showWarning);
   }
 
   return (
@@ -229,7 +231,8 @@ export function FoldCategoryModal({
       <Stack gap="sm">
         <Text size="sm">
           This deletes <b>{group.name}</b>'s own Discord category and moves all of its channels
-          into the category of the group you pick. The group itself and its puzzles are unchanged,
+          into the category of the group you pick. Its general chat moves too if anybody has posted
+          in it; an unused one is deleted. The group itself and its puzzles are unchanged,
           only where the channels sit in Discord. It frees one of the server's category slots.
         </Text>
         <Select

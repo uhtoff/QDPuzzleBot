@@ -34,7 +34,7 @@ def test_cog_before_invoke_sets_guild_and_hunt():
             P.get_by_attr.return_value = puzzle
             H.get_by_attr.return_value = hunt
             T.get_by_attr.return_value = None
-            cog._tag_group_for_channel = MagicMock(return_value=None)
+            cog._category_group = MagicMock(return_value=None)
             await cog.cog_before_invoke(ctx)
         return usage.current_labels()
 

@@ -145,8 +145,8 @@ def test_reserved_channel_ids_covers_puzzles_hunt_general_and_group_chat():
     groups = [SimpleNamespace(id=5, category_id=600, has_target=False),
               SimpleNamespace(id=6, category_id=0, has_target=True)]
     puzzles = [_puzzle(channel_id=222), _puzzle(channel_id=None)]
-    with patch.object(ps.category_layout, "group_chat_channel",
-                      side_effect=lambda g, grp, **kw: chat if grp.id == 5 else None):
+    with patch.object(ps.group_chat, "channel",
+                      side_effect=lambda g, grp: chat if grp.id == 5 else None):
         ids = PuzzleService._reserved_channel_ids(
             MagicMock(), make_hunt(id=1, channel_id=111), puzzles, groups)
     assert {111, 222, 333}.issubset(ids)
@@ -212,13 +212,6 @@ async def test_create_ask_without_clash_creates_normally():
     cat = _cat(900, ("tide", 5))
     svc, gsheet, guild, goc = _create_env(cat)
     await _create(svc, guild, goc, cat, "ask")
-    assert goc.await_args.kwargs["channel_name"] == "general"
-
-
-async def test_create_adopt_keeps_the_name_for_group_promotion():
-    cat = _cat(900, ("general", 111))
-    svc, gsheet, guild, goc = _create_env(cat)
-    await _create(svc, guild, goc, cat, "adopt")
     assert goc.await_args.kwargs["channel_name"] == "general"
 
 

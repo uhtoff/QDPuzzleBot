@@ -69,6 +69,9 @@ class HuntData:
     matching_sheet_page_id: Optional[int] = None
     matching_metas_table_id: Optional[int] = None
     matching_feeders_table_id: Optional[int] = None
+    # The REFERENCE tab of the hunt's spreadsheet (migration 097); None = not
+    # found yet, and 0 is a real tab id. Written only by set_reference_page.
+    reference_sheet_page_id: Optional[int] = None
 
     def __hash__(self):
         return self.id

@@ -199,13 +199,21 @@ live as people work.
 ### By group
 
 This view groups puzzles under their meta, mirroring the Discord categories. Each
-group's header shows its code, its answer once solved, and how many feeders are solved.
+group's header shows its code, its answer once solved, and how far along it is: the answers
+in so far out of the number the meta expects (`9/10 answers`, or `9/10?` if that number is a
+guess), or, until an expected number is set, how many of its feeders are solved. You set
+that number in the **Expect** column of **Matching**.
 A puzzle that is not solved yet has a light blue row. A solved one has a plain row, a grey
 name and its answer in bold, and sinks to the bottom of its group; solved groups fold away
 (click a header to fold or unfold any group, or **Collapse all** at the end of the filter
 row; your choices are remembered for that hunt). Puzzles that
 aren't in a group yet are under **Unassigned Feeders**, and answers that feed no meta are
 under **Feeds Nothing**.
+
+Groups are in order of [priority](#what-priority-a-puzzle-has), highest first, and then oldest
+first within each kind (runarounds, metas of metas, metas, capstones, plain groups). Unassigned
+Feeders and Feeds Nothing come after them, and solved groups last. **Arrange** uses the same
+order, with Unassigned first.
 
 ![Board by group](img/userguide/03-board-by-group.png)
 
@@ -347,14 +355,36 @@ dashboard, in the puzzle's pinned message in Discord and on its sheet.
 - **Status:** *Unstarted, In Progress, Stuck, Needs Extraction, Needs Submission*; once a
   puzzle is solved, *Solved* or *Backsolved*. (*Unsolved* and *Partially Solved* also
   appear, set by solving and unsolving, not by you.)
-- **Priority:** *Low, Medium, High, Very High*. When a metapuzzle is solved, the unsolved
-  puzzles feeding it go to *Low*, unless they also feed one that is still open or expect more
-  answers than they have metapuzzles to feed. A puzzle added to a solved metapuzzle goes to
-  *Low* the same way. You can raise it again.
+- **Priority:** *Low, Medium, High, Very High*: how much the team needs the answer. See
+  [below](#what-priority-a-puzzle-has).
 - **Type:** any label you like, such as `crossword` or `image quiz`.
 
 *From Discord:* `!status stuck`, `!priority high`, `!type crossword` in the puzzle's
 channel.
+
+#### What priority a puzzle has
+
+Most puzzles need nobody to set one: **a puzzle follows what it feeds.** Set a metapuzzle to
+High and every unsolved puzzle feeding it is High too, and so are the puzzles feeding those.
+
+- You can set a puzzle **higher** than what it feeds, never lower. In the list, what is too low
+  is grey, with the reason: *No lower: Plum Meta is High*.
+- A puzzle somebody set by hand keeps that, unless what it feeds goes higher. To let it follow
+  again, pick **Not set by hand** in the same list.
+- When everything a puzzle feeds is solved it goes to *Low*, unless it expects more answers than
+  it has metapuzzles to feed. You can raise it again. If the metapuzzle is reopened, the old
+  priority comes back.
+- A solved puzzle's priority is *Solved*. It can't be changed; unsolving brings the old one back.
+- A puzzle that only *informs* a capstone follows it if that is the only group it is in. A mini
+  follows its puzzle.
+
+**A group has a priority too**, shown at the right of its header on **By group**: click it to
+change it. For a group with a metapuzzle it *is* the metapuzzle's, so changing either changes
+both. A plain group has its own, *Medium* to start, which the puzzles in it follow if nothing
+else decides theirs. Raise a plain group above Medium and its puzzles can't be lower than it.
+
+*From Discord:* `!priority high` in a group's general chat sets the group's, and
+`!priority follow` undoes what was set by hand.
 
 ### Notes
 
@@ -389,6 +419,11 @@ all the same conversation.
 
 Capturing messages for the viewer and the panel is something an admin turns on when the
 bot is deployed; until then the viewer has no history to show.
+
+A [group's general chat](#the-idea) is a Discord channel too, for talk about the group as a
+whole. You can read and reply to it in Puzzle Chat's [unread list](#the-unread-list); the
+dashboard's chat viewer is for puzzles only. Messages are captured from when the bot
+started capturing that chat, so for an older group the earlier talk is in Discord only.
 
 ### Voice
 
@@ -429,6 +464,11 @@ Need a scratch sheet, a grid copy, a second workspace? In the puzzle's drawer, u
 **Sheets**, type a name (optional) and click **Add**. Each extra sheet is listed there with
 a link. Extra sheets can be added while the puzzle is unsolved.
 
+For some types of puzzle there is a ready-made sheet: crosswords, acrostics, marching bands
+and more. Click **Add a template** under **Sheets** and pick one. A copy is added to the
+puzzle's spreadsheet, right after its own tab, and listed with its other sheets. If you don't
+see the button, this site has no templates set up.
+
 Organisers have two buttons beside each one, and they do the same whoever made the tab:
 
 - **Unlink** takes it off the list. The tab stays in Google Sheets, and can be registered
@@ -452,7 +492,8 @@ which puzzle it is for) go under **Hunt working sheets**, in the hunt info line 
 of the board, with the same two buttons.
 
 *From Discord:* `!add_sheet grid-copy` in the puzzle's channel (anywhere else in the hunt
-it makes a hunt working sheet); `!list_sheets` lists them with their numbers. Organisers:
+it makes a hunt working sheet); `!add_template acrostic` adds a template, and with no name
+offers them all; `!list_sheets` lists the sheets with their numbers. Organisers:
 `!unlink_sheet 2` takes number 2 off the list and keeps its tab; `!remove_sheet 2` deletes
 the tab, without asking first.
 
@@ -593,7 +634,8 @@ new version adds and how to update straight away.
 
 <img src="img/userguide/26-panel-update.png" alt="The update notice in the panel" width="400">
 
-This guide describes version **1.8.0**. A few things are worth setting once in the
+This guide describes version **1.9.0**; an older copy has no group pages and no **Reference
+sheet** icon. A few things are worth setting once in the
 extension's **Options** (right-click the toolbar button → Options, or your browser's
 extensions page):
 
@@ -616,7 +658,8 @@ Once open (and, in Chrome, pinned) the panel follows the tab you are looking at:
 | The hunt board on the dashboard | the hunt's general channel; while a puzzle's drawer is open, that puzzle's chat |
 | The hunt's own spreadsheet (Reference, Meta Matching) | the hunt's general channel |
 | A puzzle's page on the hunt site | that puzzle's chat, once the page is known to be that puzzle's (see below) |
-| Anything else | "This page isn't linked to a puzzle", with the unread bar still on top |
+| A group's own page on the hunt site | that group's [general chat](#the-idea), once the page is linked to the group, even if it is also a puzzle's page |
+| Anything else | "This page isn't linked to a puzzle or a group", with the unread bar still on top |
 
 A page on the hunt site is known to be a puzzle's when you opened it from the dashboard
 (the **Puzzle page** icon or **Open puzzle as a tab group**), when you have
@@ -624,8 +667,9 @@ A page on the hunt site is known to be a puzzle's when you opened it from the da
 [allowed the hunt's site](#chat-on-the-puzzles-own-pages), which covers every page however
 you got there.
 
-The panel's header has the same three icons wherever you are: **Spreadsheet**, **Discord**
-and **Puzzle page** (the puzzle piece), each shown when the puzzle has one. They belong to
+The panel's header has the same icons wherever you are: **Spreadsheet**, **Discord**,
+**Puzzle page** (the puzzle piece; **Group page** on a group's chat) and **Reference sheet**
+(the book: the hunt's Reference tab), each shown when there is one. The first three belong to
 the chat the panel is showing: while you [read another puzzle's chat](#the-unread-list),
 they go to that puzzle, not the one in your tab. Each switches to a tab already showing it and only
 opens a new tab when there is none (Ctrl+click or middle-click always opens a new one).
@@ -656,19 +700,24 @@ with Discord's APP tag.
 ### The unread list
 
 A bar at the top of the panel counts the hunt's chats with new messages ("New in 4
-puzzles · 9 unread"). Click it to unfold the list: every puzzle and the general channel,
-not only ones you have open, newest first, five to a page, with a count, the latest
-message and how long ago. Click the bar again to fold it away.
+chats · 9 unread"). Click it to unfold the list: every puzzle, each group's
+[general chat](#the-idea) (listed as "Plum (general)") and the hunt's general channel, not
+only ones you have open, newest first, five to a page, with a count, the latest message and
+how long ago. Click the bar again to fold it away.
 
 - **A puzzle that has just been solved** shows a tick and "Solved: ANSWER (who solved
   it)", and stays listed for ten minutes after the solve; messages arriving after the
   solve show on a third line.
 - **Click a row** to read that chat in the panel without leaving your tab. A bar says
   you're looking at a different chat: **← Back to** returns to your tab's puzzle, **Go to
-  puzzle ↗** goes to the one you're reading. The header's icons are that puzzle's too, so
-  **Spreadsheet**, **Discord** and **Puzzle page** open the chat you're reading.
+  puzzle ↗** (**Go to its tab ↗** for a general chat) goes to the one you're reading. The
+  header's **Spreadsheet**, **Discord** and **Puzzle page** icons are that puzzle's too.
 
   <img src="img/userguide/25-panel-peek.png" alt="Reading another puzzle's chat" width="400">
+- **A group's general chat** reads and replies like any other. It has no sheet of its own;
+  its header shows **Discord**, **Reference sheet** and, once the group has a page,
+  **Group page**. Going to it (**Go to its tab ↗**, or **↗** on its row) opens the hunt
+  board, as for the hunt's general channel.
 - **Ctrl/⌘-click, middle-click or ↗** on a row goes straight to the puzzle's tab, opening
   its sheet if needed.
 - **Mark all read** clears the list (with **Undo** for a few seconds).
@@ -769,34 +818,41 @@ If the panel can't decide between several puzzles it asks "Which puzzle is this 
 with **Choose a puzzle**, which opens the same list.
 
 **When the page is a puzzle's link by mistake.** A page that is exactly some puzzle's
-link always shows that puzzle, so the list there starts with **This isn't X's page** →
+link always shows that puzzle, so the list there starts with **Linked here: X** →
 **Remove its link** instead. After a confirmation that puzzle is left with no link, and
 the page goes back to matching by its words or id. Or press **Make this its page** on the
-right puzzle to move the link straight to it.
+right puzzle to move the link straight to it. On a group's page the button under the heading
+is **Not this group?**, and the same list lets you remove the group's link.
 
 <img src="img/userguide/22c-panel-remove-link.png" alt="Removing a wrong link" width="400">
 
 ### Link a page to its puzzle
 
 If the bot guessed a puzzle's address wrongly, or the puzzle has no address yet, fix it
-from the page itself. Open the puzzle's page on the hunt site, then do any one of these:
+from the page itself. A group can have a page too: link a round's own page to the group, and
+the group's general chat shows there. Open the page on the hunt site, then do any one of these:
 
 - press the extension's toolbar button,
-- right-click the page and choose **This is the page for…**, or
+- right-click the page and choose **Link this page to…**, or
 - press **Alt+Shift+L**.
 
-The panel lists the hunt's puzzles under **This is the page for…**. Puzzles with no
-address yet, or still on the bot's guess, come first, best title match first; puzzles
-whose link was set by hand follow, marked *set*. Type in **Filter
-puzzles** to narrow the list, then press **Make this its page** on the right puzzle. (If
-the list is for the wrong hunt, **Change** beside the hunt's name picks another.)
+The panel lists the hunt's puzzles and groups together under **Link this page to…**, with
+each marked as it is on the dashboard: **GROUP** for a group, and **META**, **CAPSTONE** and
+so on for those puzzles. Those with no address yet, or still on the bot's guess, come first,
+best title match first; those whose link was set by hand follow, marked *set*. Type in
+**Filter puzzles and groups** to narrow the list, then press **Make this its page** on the
+right one. Its chat shows at once. (If the list is for the wrong hunt, **Change hunt** under
+the hunt's name picks another.)
 
 <img src="img/userguide/21-panel-link-page.png" alt="Linking a page to its puzzle" width="400">
 
-- If that puzzle already has a hand-set link, the panel asks whether to **Replace** it.
+- If that puzzle or group already has a hand-set link, the panel asks whether to **Replace** it.
 - If the address is already another puzzle's link (or several puzzles'), the panel asks
   whether to move it: the puzzle you picked gets the link and the others' links are
-  cleared. Cancel leaves everything as it was. Clearing does not reach other teams.
+  cleared. Cancel leaves everything as it was. Clearing does not reach other teams. The same
+  goes for a group and another group's page.
+- One page can be a puzzle's and a group's at once, and linking one leaves the other alone.
+  It shows the group's general chat; the puzzle's chat is still on its sheet.
 - If the panel says the link saved but the puzzle's sheet still shows the old one, choose
   the puzzle again to update the sheet.
 
@@ -804,12 +860,13 @@ the list is for the wrong hunt, **Change** beside the hunt's name picks another.
 link points to, without opening it first. The link then opens in a new tab beside the
 page, with the puzzle's chat on the new tab.
 
-On a page the extension already knows, pressing the toolbar button offers **Link this page
-to a different puzzle** instead.
+On a page that is already linked, pressing the toolbar button says what it is
+("Linked to Duck Pond") with **Change** beside it, which opens the list.
 
 **Other teams get your links.** On a hunt that several teams share, the link also reaches
 the other teams' puzzle of the same name when theirs has no address or is still the bot's
-guess. A puzzle another team creates later picks up the link. Once a team's puzzle has a
+guess, and the other teams' group of the same name when theirs has none. A puzzle or group
+another team creates later picks up the link. Once a team's puzzle has a
 link, another team's change never replaces it, so if you correct a link you shared, the
 other teams keep the earlier one until they fix it.
 
@@ -843,12 +900,12 @@ tab as usual, so you can keep several puzzles open side by side.
 
 Pages on sites you haven't allowed that you opened from Discord or the sheet stay open. A
 window is never left empty, and a page you told the panel belongs to a different puzzle is
-kept.
+kept. So is a group's page, even when it is also a solved puzzle's.
 
 ### If you are in more than one hunt
 
 The extension follows one hunt at a time for the whole browser: the hunt whose board you
-last looked at (or the one you chose in the **This is the page for…** list). On that
+last looked at (or the one you chose in the **Link this page to…** list). On that
 hunt's own site only its chat is shown, and the unread list is that hunt's whenever your
 tab isn't a puzzle of another. To switch hunts, open the other hunt's board.
 
@@ -862,7 +919,7 @@ tab isn't a puzzle of another. To switch hunts, open the other hunt's board.
   to puzzles inside your browser and not sent anywhere.
 - A page's address and title are sent to the dashboard when you ask to link it (the
   toolbar button, **Alt+Shift+L** or the right-click item, on a page that isn't a sheet or
-  the dashboard: they are sent to build the list of puzzles, even if you then cancel) and
+  the dashboard: they are sent to build the list of puzzles and groups, even if you then cancel) and
   when you correct a match with **Not this puzzle?**.
 
 It never reads the contents of a sheet or a page. The full policy is the **Privacy** link
@@ -876,6 +933,11 @@ at the top of the dashboard.
 
 - A **group** is a set of puzzles that belong together: a round, usually. Each group has
   its own Discord category and a 6-character **code** (shown on the board, e.g. `SULXHX`).
+- A group with a category of its own also has a **general chat**, named after it
+  (`#plum-general`), for talk about the group as a whole. A meta has a second channel of
+  its own, so talk about the meta stays apart. A puzzle made into a meta where it sits,
+  inside another group's category, has only its own channel until it is
+  [extracted](#discord-categories).
 - Most groups have a **meta**: the puzzle that the others' answers go into. A puzzle that
   contributes its answer **feeds** the meta.
 - A **capstone** is a meta fed by *information* rather than answers; puzzles **inform**
@@ -1637,6 +1699,10 @@ ordinary formulas between a target puzzle and the puzzles that feed it.
 - A group gets its spreadsheet when it is made. A group with a target puzzle: the target
   gets a spreadsheet of its own, which is the group's file. A group with no target gets a
   spreadsheet with one tab, a notes tab named after the group, which stays first.
+- The spreadsheet has the group's name, so that is what its browser tab says. If the
+  target puzzle has the same name, it says what kind of group it is as well: "Plum's Meta
+  Sheet", "Cedar's Capstone Sheet". One that several groups share has their names ("Plum
+  and Big Top"). Within a few seconds it follows a rename or a change of type.
 - When you make a group with a target you can put the target's sheet in **another group's
   spreadsheet** instead, so a cluster of groups is one file: in the dashboard's new-group
   dialog, **Its target puzzle's sheet**; from Discord, `!mp Big Top sheet=Plum`. The new
@@ -1829,6 +1895,10 @@ usually also type as a command.
 
 - Each hunt is a set of **categories**: one for the hunt, with its main channel, and one
   per group.
+- Each group's category is headed by its **general chat**, `#<group>-general`, above the
+  meta's channel. Renaming the group renames the chat; if the name is taken it gets a number
+  (`#plum-general-1`). The group's welcome is pinned there, and the meta's in the meta's own
+  channel.
 - Every puzzle gets **its own text channel** in its group's category. Meta channels carry
   an emoji (🧩 metapuzzle, 🧩🧩 a meta of metas, 👑 capstone, 🏃 runaround).
 - Solved puzzles sink below a `———solved———` divider in their category.
@@ -1878,12 +1948,13 @@ slash commands, which autocomplete as you type.
 | Record one answer of several | `!partial ANSWER` |
 | Undo a solve | `!unsolve` |
 | Set the status | `!status stuck` (*Unstarted, In Progress, Stuck, Needs Extraction* or *Needs Submission* on an unsolved puzzle; *Solved* or *Backsolved* on a solved one; capitals don't matter) |
-| Set the priority or type | `!priority high` · `!type crossword` |
+| Set the priority or type | `!priority high` (`!priority follow` to [follow what it feeds](#what-priority-a-puzzle-has) again; in a group's general chat it sets the group's) · `!type crossword` |
 | Add a note | `!note some text` (`!notes` lists them, `!erase_note 2` removes one) |
 | Log a clue | `!clue some fact` (attach an image for a picture clue) |
 | Fix the puzzle's link | `!link https://hunt.example/puzzles/actual-page` |
 | Start or find the voice channel | `!voice` (or `!vc`) |
 | Add a scratch sheet | `!add_sheet grid-copy` (`!list_sheets` lists them) |
+| Add a ready-made sheet, such as a crossword | `!add_template crossword` |
 | List the group's puzzles | `!list_puzzles` |
 | Refresh the pinned message | `!info` |
 | Get help | `!help`, or `!help solve` for one command |
@@ -1918,7 +1989,8 @@ Give an answer by its text, or by its number as `!remove_answer` takes it. Witho
 answer, `!feeds`, `!feeds_only` and `!remove_from` act on the whole puzzle and on all of
 its answers, overriding any one-by-one placements on that meta. When a puzzle gets its
 first meta, by any of these or from the dashboard, its channel moves into that meta's
-category; a second meta leaves the channel where it is. A group's name works
+category; a second meta leaves the channel where it is, and a meta with a category of its
+own stays there when it feeds another (only `!feeds_only`, or a drag, moves it). A group's name works
 unquoted even when an answer follows (`!feeds Ocarina Temple GREY WHALE`); the bot asks for
 quotes only when the words could mean more than one group.
 
@@ -1937,10 +2009,16 @@ chapters, mentioned there beside the dashboard way. The ones you'll meet most:
 | Create a plain group | `!new_group Name` (or `!group Name`, `!g Name`) |
 | Create a capstone or a runaround | `!cs Name` · `!ra Name` |
 | Create a group with a meta named `Name - meta` | `!r Name` |
-| Rename | `!rename_puzzle New Name` (puzzle channel) · `!rename_group New Name` (group's channel) |
+| Rename | `!rename_puzzle New Name` (puzzle channel) · `!rename_group New Name` (group's general chat, or its meta's channel) |
 | Delete | `!delete_puzzle` · `!delete_group` · `!delete_hunt` (each asks first) |
 | Make this puzzle its group's meta | `!make_target` |
 | Heal Discord and Sheets | `!reconcile apply` |
+
+A command typed in a group's general chat acts on that group (`!p` adds a puzzle to it,
+`!info` re-posts its pin), even when the chat sits in another group's category after a
+[fold](#discord-categories). Commands that work on a whole category (`!sync`,
+`!archive_group`, `!archive_category`) do nothing from such a chat, and say what to do
+instead.
 
 The **[command reference](commands.md)** lists every command with its arguments, where to
 run it and who may use it.
@@ -1970,15 +2048,17 @@ Click **New group** at the top right of the hunt board, name it and pick its **T
 > make on that visit to the board.
 
 - **Metapuzzle** (the default): a group with a meta puzzle of the same name.
-- **Group**: a category and a chat channel, with no meta puzzle. Its
+- **Group**: a category and its general chat, with no meta puzzle. Its
   puzzles count as assigned: they are not listed under **Unassigned Feeders**.
 - **Capstone**: fed by *information* rather than answers.
 - **Runaround**: an end-of-hunt group.
 - **Round (Metapuzzle, meta named "X - meta")**: a metapuzzle group whose meta puzzle is
   named `Name - meta`, for a round whose meta hasn't a name of its own yet.
 
-Every group gets a 6-character **code**, shown on the board and on its pinned message in
-Discord.
+Every group gets a Discord category with a **general chat** in it (`#plum-general`); a group
+with a meta also gets the meta's own channel below the chat. If the Discord server has no
+room for all of them, nothing is made and you are told. Every group gets a 6-character
+**code** too, shown on the board and on its pinned message in Discord.
 
 *From Discord,* in the hunt's main channel: `!mp`, `!new_group`, `!cs`, `!ra` and `!r`
 make those five kinds, in that order.
@@ -2044,24 +2124,45 @@ to runaround**, and, in a group's column, **Make this the meta**
 
 - **Change type**: Metapuzzle, Group, Capstone or Runaround. The group's puzzles stay in
   it: converting to a capstone turns their tags into *informs*, and converting to a plain
-  group leaves them as members that feed nothing. Turning a plain **Group** into one of
-  the others makes a meta puzzle for it (the group's chat channel becomes the meta's
-  channel). Its puzzles then feed that meta, with the answers already in placed on it
-  (for a capstone they *inform* it instead).
+  group leaves them as members that feed nothing. The group's general chat stays as it is.
 - **Convert to feeder (keep puzzle)…**: the meta goes back to being an ordinary puzzle.
+  This ends the group, so **its general chat is deleted**; the dialog says in red when
+  people have posted there.
 - **Discord category**: **Extract to own category…** or **Fold into another category…**
   (see [Discord categories](#discord-categories)).
 - **Delete group…**
 
-Changing a group's type to **Group** removes its meta. The meta is *deleted* (after a
-confirmation, its sheet included) only when it is the one the bot made with the group:
-named like the group, or `Name - meta`, in the group's own category, with no separate chat
-channel. Any other meta, including a puzzle you turned into a meta yourself, stays in the
-group as an ordinary puzzle, with its channel and sheet.
+**Changing a meta group to Group** always asks what happens to the meta:
 
-*From Discord,* in the puzzle's channel: `!convert_to_meta`, `!convert_to_capstone`,
-`!convert_to_runaround`, `!convert_to_group`, `!convert_to_metapuzzle` and
-`!convert_to_puzzle`, following the same rules.
+- **Keep … in the group** (chosen to start with): it stays as an ordinary puzzle, with its
+  channel, sheet, answers and notes.
+- **Delete …: its chat, sheet and record**: the puzzle's channel and chat history, sheet
+  and record all go, with any minis. This can't be undone, and the dialog warns you first,
+  saying so if people have posted in its chat.
+
+A group with no Discord category of its own (a meta made where it sat) can only keep the
+puzzle: its channel is all the group has. To undo a meta made that way, **Convert to
+feeder** is usually what you want.
+
+**Changing a plain Group to Metapuzzle, Capstone or Runaround** asks you to confirm. A new
+meta puzzle named after the group is made, with a sheet and a channel of its own. The
+group's puzzles then feed it, with the answers already in placed on it (for a capstone they
+*inform* it instead). If a puzzle named after the group (or `Name - meta`) is already in
+it, such as one you kept when you made the group plain, you are asked "Plum is already in
+this group. Make it the meta?": **Make Plum the meta** keeps its channel, sheet, answers and
+notes and makes nothing; **Make a new meta** makes a second puzzle of the same name.
+
+*From Discord,* in the meta's channel: `!convert_to_capstone`, `!convert_to_runaround`,
+`!convert_to_metapuzzle`, `!convert_to_group` and `!convert_to_puzzle`, following the same
+rules. All but `!convert_to_puzzle` also work from the group's general chat.
+`!convert_to_group` asks with buttons
+(**Keep … in …**, **Delete …**, **Cancel**), asks again before deleting, and changes
+nothing if you don't answer. If it deletes the channel you typed in, the reply goes to the
+group's general chat. `!convert_to_puzzle` asks before deleting a group's general chat
+(**Convert to puzzle**). In a plain group's chat, `!convert_to_meta`,
+`!convert_to_metapuzzle`, `!convert_to_capstone` and `!convert_to_runaround` change the
+group's type, asking about the kept puzzle in the same way. In an ordinary puzzle's channel
+`!convert_to_meta` makes that puzzle a meta where it sits.
 
 ### Making a different puzzle the meta
 
@@ -2071,8 +2172,8 @@ its puzzles, use **Make this the meta** in that puzzle's card menu (it reads *ca
 
 - **In a plain group,** the group becomes a meta group with that puzzle as its meta. The
   other puzzles now feed it, with the answers already in placed on it. The dialog's
-  **Type** makes it a capstone or runaround instead. The group keeps its chat channel
-  beside the new meta's.
+  **Type** makes it a capstone or runaround instead. The group keeps its general chat
+  above the new meta's channel.
 - **In a group that already has a meta,** you choose what happens to the old one: **Keep**
   it in the group as an ordinary puzzle, **Remove** it from the group, or **Delete** it.
   Delete suits the placeholder meta made before the real one turned up: it deletes the
@@ -2100,13 +2201,20 @@ sometimes needs rearranging.
 
 - **Extract to own category…** (the group's `⋮` menu) moves that meta and the puzzles that
   feed *only* it into a fresh Discord category — useful when a meta you promoted in place
-  has outgrown the category it was sharing. The dialog lists exactly which channels move
-  and how many category slots are free. Shared feeders and nested metas stay where they
-  are.
+  has outgrown the category it was sharing. The group gets a general chat at the top of the
+  new category (the one it kept from an earlier fold, else a new one). The dialog lists
+  exactly which channels move and how many category slots are free. Shared feeders and
+  nested metas stay where they are.
 - **Fold into another category…** (shown once the meta has its own category) is the
   reverse: it moves the meta and its puzzles into the destination group's category and
   deletes this meta's category — handy when you're short on categories but have channel
-  room to spare. If the destination would overflow, you're asked to confirm first.
+  room to spare. If the destination would overflow, you're asked to confirm first. If the
+  destination sits in another group's category and that is full, the fold is refused; so is
+  a fold into a group that sits in this meta's own category.
+- **The general chat in a fold:** if nobody but the bot has posted in it, it is deleted. If
+  anybody has (a message sent from Puzzle Chat counts), or its history can't be read, it
+  moves with the other channels and stays the group's chat. If the category it then sits
+  in goes away (that group is deleted or folded), the chat is moved, never deleted.
 
 You usually won't need to extract by hand: when a category fills up, the bot automatically
 gives a promoted-in-place meta its own category (the one you're adding to, or the fullest
@@ -2116,13 +2224,14 @@ does this when it actually frees up space.
 *From Discord,* in the meta's own puzzle channel: `!extract_target_to_category` and
 `!consolidate_to <destination>`. If a category's channels end up out of order (solved
 puzzles above the `———solved———` divider, say), `!tidy_category` in any of its channels
-puts them right: general (or the meta, while unsolved) on top, then unsolved puzzles, the
-divider, and solved puzzles below it.
+puts them right: the general chat on top (the group's, or the hunt's), then the meta while
+unsolved, then unsolved puzzles, the divider, and solved puzzles below it.
 
 ### Renaming and deleting
 
 **Renames:** click a puzzle's name at the top of its drawer, or a group's name in
-**Arrange**, then Enter or **✓** to save (Escape or **✕** cancels).
+**Arrange**, then Enter or **✓** to save (Escape or **✕** cancels). Renaming a group renames
+its Discord category and general chat, not its meta.
 
 **Deleting:** a puzzle from its drawer (**Delete puzzle…**) or its `⋮` menu in
 **Arrange**, a group from its `⋮` menu in **Arrange**. Each asks for confirmation — and
@@ -2138,6 +2247,9 @@ an organiser's job for the same reason.
 - **Delete the puzzles too** (*Delete it*, *Delete both*, *Delete all N*): deletes them as
   well, except puzzles shared with another group and other groups' metas, which are kept
   and moved the same way.
+
+Either way, a general chat that another group left in this category when it was
+[folded](#discord-categories) into it is moved to the hunt's general category, not deleted.
 
 Each choice counts only what it really deletes, and the dialog names the puzzles it keeps
 and why. When deleting the puzzles too would delete nothing more (say, a meta of metas
@@ -2161,17 +2273,24 @@ see only this section and the **Canvas view** switch.
   and the spreadsheet it is in. Choose the puzzle each belongs to (it is filled in already
   when the tab's name contains the puzzle's), or **The hunt** to make it a hunt working
   sheet, then press **Register**. Rows with nothing chosen are left alone.
-- **Reconcile Discord ↔ Database** is a self-repair pass: it finds missing channels,
-  sheets and tabs and puts them right, refreshes the roll-up tables, the Meta Matching tab
-  and the **Feeds:** links, and in a files-mode hunt puts misplaced or misnamed puzzle
-  files back. **Report (dry run)** shows what it would do; **Apply fixes** does it.
-  Deleting leftovers that belong to nothing (tabs too, so register any worth keeping first)
-  is a separate step that asks you to type
-  `delete orphans`. It can do just one half: choose **Discord only** or **Sheets only**
-  before pressing Report or Apply (**Both** is the default). Discord only checks channels
-  and categories and makes no Google Sheets calls, so it is the one to use when the Sheets
-  quota is tight; Sheets only checks tabs and files and refreshes the tables, and leaves
-  Discord's channels alone. The report says which half was run.
+- **Reconcile Discord ↔ Database** is a self-repair pass: it finds missing channels, sheets
+  and tabs and puts them right, mends each group's general chat (see below), refreshes the
+  roll-up tables, the Meta Matching tab and the **Feeds:** links, and in a files-mode hunt
+  puts misplaced or misnamed puzzle files back. **Report (dry run)** shows what it would do;
+  **Apply fixes** does it. Deleting leftovers that belong to nothing (tabs too, so register
+  any worth keeping first) is a separate step that asks you to type `delete orphans`. One
+  that has come into use since the report is kept. Reconcile can do just one half: choose **Discord only** or **Sheets only** before pressing Report or
+  Apply (**Both** is the default). Discord only checks channels and categories and makes no
+  Google Sheets calls, so it is the one to use when the Sheets quota is tight; Sheets only
+  checks tabs and files and refreshes the tables, and leaves Discord's channels alone. The
+  report says which half was run.
+  On a hunt that isn't archived, the Discord half lists **group_chat_create** (a group with
+  its own category has no chat: one is made, with its welcome), **group_chat_rename** (the
+  chat isn't named `<group>-general`) and **group_chat_move** (the chat is outside its
+  group's category). **group_chat_unclear** is for a plain group with no chat on record
+  whose category holds channels that belong to nothing: one of them is probably the chat,
+  so no chat is made and nothing is deleted. It names them; delete or move all but the real
+  chat and run it again. Applying then says that item needs a person.
 - **Reclaim image storage** deletes pictures nothing points at any more (replaced clue
   pictures, images taken off a puzzle, a deleted canvas). **Report** counts them first;
   the sweep asks you to type `sweep images`. Only pictures more than a day old are
@@ -2184,7 +2303,7 @@ A few tidy-ups exist only as Discord commands, because they are about Discord it
 
 | Command | Where | Does |
 |---|---|---|
-| `!sync` | a group's channel | Tags every channel in the category into the group. |
+| `!sync` | a group's channel | Tags every channel in the category into the group. Does nothing from a general chat outside its group's own category. |
 | `!rebuild` | a group's channel, or the hunt's | Regenerates meta roll-up tables. |
 | `!refresh_pins` | hunt's main channel | Re-posts every pinned message in the hunt with the current layout; run it once on a hunt started before the pins were redesigned. It works in the background, then names any it couldn't refresh. |
 | `!tidy_category` | any channel of the category | Puts the category's channels back in order. A group's category without a solved divider (groups made before 27 November 2026) gets one first. |
@@ -2434,7 +2553,10 @@ Sheets are kept, and the chat stays readable on the dashboard.
 - If the server (the hub, for a team hunt) has an **Archive category** set in Server
   settings, the archive channel goes at the top of it, made if missing; empty leaves it at
   the top level.
-- `!archive_group` and `!archive_channel` do the same for smaller scopes.
+- `!archive_group` and `!archive_channel` do the same for smaller scopes. `!archive_group`
+  does nothing from a general chat that sits outside its own group's category. Archiving a
+  group's category also archives the general chat of any folded group that sits in it; the
+  thread keeps a copy.
 
 Apart from archiving a team hunt to its hub, condensing channels is a Discord-only
 clean-up and deliberately has no dashboard button.
@@ -2486,14 +2608,14 @@ in the [Matching view](#the-matching-view).
 **I typed the wrong answer.** Open the solve window again (the red icon on a solved
 puzzle's row) and use the pencil on the answer's chip, or **Mark unsolved**.
 
-**The panel says "This page isn't linked to a puzzle".** On a sheet: the sheet isn't one
+**The panel says "This page isn't linked to a puzzle or a group".** On a sheet: the sheet isn't one
 of the hunt's puzzle sheets, or the extension can't see Sheets tabs (Options → **Allow
 access to Google Sheets**). On the hunt site: allow the site, or press the toolbar button
-and pick the puzzle. See [What the panel shows](#what-the-panel-shows).
+and pick the puzzle or group. See [What the panel shows](#what-the-panel-shows).
 
 **The panel shows the wrong puzzle's chat.** On a hunt site you have allowed, press
 [Not this puzzle?](#not-this-puzzle) under the panel's heading. Anywhere else, press the
-toolbar button and choose **Link this page to a different puzzle**.
+toolbar button and press **Change**.
 
 **The panel says "Log in to the dashboard".** Log in to the dashboard in the same browser
 profile. If it says it can't reach the dashboard, check the address in the extension's

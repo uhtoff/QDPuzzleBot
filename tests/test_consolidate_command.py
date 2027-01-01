@@ -1,5 +1,7 @@
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
+
 from bot.cogs.puzzles import Puzzles
 from bot.store.tag_group_data import TagGroupData
 
@@ -20,6 +22,47 @@ def _meta():
     return m
 
 
+@pytest.mark.parametrize("after_question", [False, True])
+async def test_a_full_category_the_destination_only_shares_is_said_as_that(after_question):
+    target = MagicMock(); target.id = 1
+    dest = TagGroupData(name="round-a"); dest.id = 20
+    cog, ctx = _cog_and_ctx(_meta(), MagicMock(), target, dest)
+    cog.service.consolidate_to = AsyncMock(side_effect=(
+        [RuntimeError("would_overflow")] if after_question else [])
+        + [RuntimeError("destination_full")])
+    cog._confirm_destructive = AsyncMock(return_value=True)
+    await Puzzles.consolidate_to.callback(cog, ctx, "ROUNDA")
+    said = ctx.send.await_args.args[0]
+    assert "is full" in said and "destination_full" not in said
+
+
+@pytest.mark.parametrize("after_question", [False, True])
+async def test_a_destination_that_cannot_take_it_is_said_in_words(after_question):
+    from bot.core.errors import FoldRefused
+    target = MagicMock(); target.id = 1
+    dest = TagGroupData(name="round-a"); dest.id = 20
+    cog, ctx = _cog_and_ctx(_meta(), MagicMock(), target, dest)
+    cog.service.consolidate_to = AsyncMock(side_effect=(
+        [RuntimeError("would_overflow")] if after_question else [])
+        + [FoldRefused("bad_destination", "Why, and what to do.")])
+    cog._confirm_destructive = AsyncMock(return_value=True)
+    await Puzzles.consolidate_to.callback(cog, ctx, "ROUNDA")
+    assert ctx.send.await_args.args == (":x: Couldn't consolidate: Why, and what to do.",)
+
+
+async def test_a_fold_that_left_something_undone_says_so():
+    target = MagicMock(); target.id = 1
+    dest = TagGroupData(name="round-a"); dest.id = 20
+    cog, ctx = _cog_and_ctx(_meta(), MagicMock(), target, dest)
+
+    async def fold(*_args, warnings, **_kwargs):
+        warnings.append("the category stays")
+        return dest
+    cog.service.consolidate_to = fold
+    await Puzzles.consolidate_to.callback(cog, ctx, "ROUNDA")
+    assert ":warning: the category stays" in [c.args[0] for c in ctx.send.await_args_list]
+
+
 async def test_consolidate_calls_service_and_acks():
     meta = _meta(); hunt = MagicMock()
     target = MagicMock(); target.id = 1
@@ -29,7 +72,8 @@ async def test_consolidate_calls_service_and_acks():
 
     await Puzzles.consolidate_to.callback(cog, ctx, "ROUNDA")
 
-    cog.service.consolidate_to.assert_awaited_once_with(ctx.guild, hunt, meta, dest, force=False)
+    cog.service.consolidate_to.assert_awaited_once_with(
+        ctx.guild, hunt, meta, dest, force=False, warnings=[])
     ctx.send.assert_awaited()
 
 

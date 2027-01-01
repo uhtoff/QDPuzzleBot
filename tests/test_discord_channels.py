@@ -75,22 +75,6 @@ def test_solve_divider_position_returns_false_when_absent():
     assert discord_channels.solve_divider_position(cat) is False
 
 
-def test_first_channel_position_returns_min_position():
-    cat = MagicMock()
-    a = MagicMock(); a.position = 5
-    b = MagicMock(); b.position = 2
-    c = MagicMock(); c.position = 9
-    cat.channels = [a, b, c]
-    # Source get_first_channel :920 returns the smallest channel.position.
-    assert discord_channels.first_channel_position(cat) == 2
-
-
-def test_first_channel_position_returns_false_when_empty():
-    cat = MagicMock()
-    cat.channels = []
-    assert discord_channels.first_channel_position(cat) is False
-
-
 def test_bottom_position_is_one_past_the_lowest_channel():
     """Discord positions are not category-relative: a channel can sit at 512,
     so a hard-coded 500 lands ABOVE it. The bottom is 1 + the max position."""

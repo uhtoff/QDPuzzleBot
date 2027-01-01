@@ -353,6 +353,22 @@ async def form_group_file(service, hunt, group_id) -> dict:
         return _refuse("error")
 
 
+async def add_template(service, guild, hunt, puzzle_id, template_id, *, added_by=""):
+    """Add template *template_id* to puzzle *puzzle_id* under its lock. Returns
+    the new AdditionalSheetData; raises RuntimeError(slug) for a refusal
+    (refusals.TEMPLATE_REFUSALS)."""
+    try:
+        async with puzzle_lock(puzzle_id):
+            puzzle = PuzzleJsonDb.get_by_attr(id=puzzle_id)
+            if puzzle is None or puzzle.hunt_id != hunt.id:
+                raise RuntimeError("puzzle_not_found")
+            return await service.add_template(guild, hunt, puzzle, template_id, added_by=added_by)
+    except HttpError as exc:
+        logger.exception("add_template: Google refused template %s for puzzle %s",
+                         template_id, puzzle_id)
+        raise RuntimeError("template_failed") from exc
+
+
 async def register_tab(service, guild, hunt, puzzle_id, spreadsheet_id, page_id, *, added_by=""):
     """Register a hand-added tab as one of puzzle *puzzle_id*'s sheets, or as a
     hunt working sheet when that is None. The hunt's register lock comes first,

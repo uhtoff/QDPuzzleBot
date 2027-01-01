@@ -539,19 +539,21 @@ def test_delete_mini_deletes_its_tab_in_the_parents_file(PuzzleDb, TagGroupDb):
 
 @patch("bot.core.puzzle_service.TagGroupJsonDb")
 @patch("bot.core.puzzle_service.PuzzleJsonDb")
-def test_teardown_group_target_deletes_the_targets_file(PuzzleDb, TagGroupDb):
+def test_a_group_convert_that_deletes_the_target_deletes_its_file(PuzzleDb, TagGroupDb):
     cog = _delete_cog()
     svc = _svc_with(cog)
-    # The bot-made meta (named like its round) of a round with no kept chat:
-    # the one case the teardown deletes. With no guild it would demote.
+    svc._safe_delete_channel = AsyncMock(return_value=True)
+    svc.notifier.refresh_group_info = AsyncMock()
+    svc.set_source_mode = AsyncMock()
+    PuzzleDb.get_minis.return_value = []
+    PuzzleDb.get_all_from_tag_group.return_value = []
     target = _own(id=2, name="Alpha", page=21, is_target=True, tags=[5])
-    group = make_round(id=5, name="Alpha", target_puzzle_id=2)
-    PuzzleDb.check_duplicates_in_hunt.side_effect = (
-        lambda name, hunt_id, exclude_puzzle_id=None: exclude_puzzle_id != 2)
-    guild = MagicMock()
-    guild.categories = []
+    group = make_round(id=5, name="Alpha", target_puzzle_id=2, category_id=900)
+    TagGroupDb.get_by_attr.side_effect = (
+        lambda **kw: group if 2 in (kw.get("target_puzzle_id"),) else None)
+    guild = MagicMock(categories=[MagicMock(id=900)])
     guild.get_channel.return_value = None
-    asyncio.run(svc._teardown_group_target(guild, _files_hunt(), group, target))
+    asyncio.run(svc.convert_to_type(guild, _files_hunt(), target, "Group", on_target="delete"))
     cog.delete_file.assert_awaited_once_with("FILE2")
     cog.delete_sheet.assert_not_awaited()
     PuzzleDb.delete.assert_called_once_with(2)

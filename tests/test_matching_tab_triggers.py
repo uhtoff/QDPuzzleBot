@@ -115,9 +115,11 @@ async def test_create_group_triggers():
     new_cat = MagicMock(id=2, channels=[])
     ref_cat.clone = AsyncMock(return_value=new_cat)
     new_cat.edit = AsyncMock()
+    guild.create_text_channel = AsyncMock(return_value=MagicMock(id=333, position=1))
     notifier = MagicMock()
     notifier.welcome = AsyncMock()
     with patch("bot.core.puzzle_service.TagGroupJsonDb") as rdb, \
+         patch("bot.core.group_chat.TagGroupJsonDb"), \
          patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
          patch("bot.core.puzzle_service.get_or_create_channel",
                AsyncMock(return_value=(MagicMock(id=333), True))):
@@ -169,6 +171,7 @@ def _notifier():
     n.board_changed = AsyncMock()
     n.welcome = AsyncMock()
     n.refresh_info = AsyncMock()
+    n.refresh_group_info = AsyncMock()
     return n
 
 
@@ -536,11 +539,12 @@ async def test_convert_tag_group_type_promote_triggers():
     svc.notifier = _notifier()
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as mpdb, \
          patch("bot.core.puzzle_service.TagGroupJsonDb") as mrdb, \
-         patch("bot.core.puzzle_service.category_layout") as mcl:
+         patch("bot.core.puzzle_service.category_layout"), \
+         patch("bot.core.puzzle_service.group_chat") as mgc:
         mpdb.commit.side_effect = lambda p: None
         mrdb.commit.side_effect = lambda r: None
         chat = MagicMock(); chat.id = 321; chat.name = "bag"; chat.mention = "<#321>"
-        mcl.group_chat_channel.return_value = chat
+        mgc.channel.return_value = chat
         await svc.convert_tag_group_type(MagicMock(), make_hunt(), group, "Metapuzzle")
     await asyncio.sleep(0)
     assert group.target_puzzle_id == 99

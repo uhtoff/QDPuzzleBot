@@ -2,7 +2,7 @@
 
 Convert back (convert_to_puzzle), a target swap that keeps or deletes the old
 target (make_group_target), and a convert to a targetless Group that demotes the
-target (convert_to_type -> _teardown_group_target -> _demote_group_target). Each
+target (convert_to_type -> _demote_group_target). Each
 of these breaks the link from the minis' group to the parent, so the minis must
 be read BEFORE it is broken: get_minis reads that link, and a mocked
 get_minis cannot show the order fault.
@@ -191,14 +191,38 @@ async def test_a_convert_to_group_that_demotes_the_target_keeps_its_minis():
     try:
         s = _build(ids, groups)
         parent = PuzzleJsonDb.get_by_attr(id=s["p"])
-        # guild None: _target_is_bot_made answers False, so the teardown demotes
-        # the target (_demote_group_target, no new target) instead of deleting it.
+        # No choice given: the target is kept (_demote_group_target, no new target).
         await _service().convert_to_type(None, make_hunt(id=live_hunt_id()), parent, "Group")
 
         group = TagGroupJsonDb.get_by_attr(id=s["g"])
         assert group.type == "Group" and not group.target_puzzle_id
         assert _exists(s["p"])
         _assert_minis_in_one_hidden_group_of(s)
+    finally:
+        _cleanup(ids, groups)
+
+
+async def test_a_convert_to_group_that_deletes_the_target_takes_its_minis():
+    ids, groups = [], []
+    try:
+        s = _build(ids, groups)
+        parent = PuzzleJsonDb.get_by_attr(id=s["p"])
+        group = TagGroupJsonDb.get_by_attr(id=s["g"])
+        guild = MagicMock(categories=[MagicMock(id=group.category_id)])
+        guild.get_channel.return_value = None
+        svc = _service()
+        svc._safe_delete_channel = AsyncMock(return_value=True)
+        svc.refresh_targets = AsyncMock(return_value=[])
+        await svc.convert_to_type(guild, make_hunt(id=live_hunt_id()), parent, "Group",
+                                  on_target="delete")
+
+        for key in ("p", "c1", "c2"):
+            assert not _exists(s[key]), key
+        assert not _rows("SELECT id FROM tag_group WHERE target_puzzle_id = %s", (s["p"],))
+        group = TagGroupJsonDb.get_by_attr(id=s["g"])
+        assert group.type == "Group" and not group.target_puzzle_id
+        assert _tag_rows(s["z"]) == [(s["g"], "none")]      # the other member stays
+        assert _subpuzzles_into(s["g"]) == []
     finally:
         _cleanup(ids, groups)
 

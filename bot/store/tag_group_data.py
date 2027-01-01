@@ -58,6 +58,18 @@ class TagGroupData:
     # TagGroupJsonDb.set_file, never by the generic commit, so a stale group
     # saved whole can't clear it.
     google_sheet_id: str = ""
+    # The Discord text channel that is this group's general chat (migration
+    # 095); 0 for none. Written only by TagGroupJsonDb.set_chat_channel, never
+    # by the generic commit, so a stale group saved whole can't clear it.
+    chat_channel_id: int = 0
+    # The group's own page on the hunt site (migration 096), apart from its
+    # target's link; "" for none. Written only by TagGroupJsonDb.set_url, never
+    # by the generic commit. The rules are in bot/core/group_link.py.
+    url: str = ""
+    # A plain group's own priority (migration 098); None when nobody has set it. A
+    # group with a target shows its target's (bot/core/priority.py). Written only
+    # by TagGroupJsonDb.set_priority, never by the generic commit.
+    priority: Optional[str] = None
 
     @property
     def has_target(self) -> bool:
@@ -79,8 +91,10 @@ class TagGroupData:
                     values[attr] = None
             elif attr == "expected_feeding_answers_confirmed":
                 values[attr] = bool(tag_group_data.get(attr, True))
-            elif attr == "google_sheet_id":
+            elif attr in ("google_sheet_id", "url"):
                 values[attr] = tag_group_data.get(attr) or ""
+            elif attr == "chat_channel_id":
+                values[attr] = tag_group_data.get(attr) or 0
             else:
                 values[attr] = tag_group_data.get(attr, None)
         # The double asterisk passes the dict as a series of keyword arguments

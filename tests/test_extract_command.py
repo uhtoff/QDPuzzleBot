@@ -28,9 +28,23 @@ async def test_extract_command_calls_service_and_acks():
 
     await Puzzles.extract_target_to_category.callback(cog, ctx)
 
-    cog.service.extract_target_to_category.assert_awaited_once_with(ctx.guild, hunt, meta)
+    cog.service.extract_target_to_category.assert_awaited_once_with(
+        ctx.guild, hunt, meta, warnings=[])
     ctx.send.assert_awaited()
     assert "spooky-meta" in ctx.send.await_args.args[0]
+
+
+async def test_extract_says_when_the_chat_was_not_finished():
+    meta = TagGroupData(name="spooky-meta"); meta.id = 10; meta.target_puzzle_id = 1
+    target = MagicMock(); target.id = 1
+    cog, ctx = _cog_and_ctx(meta, MagicMock(), puzzle=target)
+
+    async def extract(*_args, warnings):
+        warnings.append("no chat yet")
+        return MagicMock()
+    cog.service.extract_target_to_category = extract
+    await Puzzles.extract_target_to_category.callback(cog, ctx)
+    assert ":warning: no chat yet" in [c.args[0] for c in ctx.send.await_args_list]
 
 
 async def test_extract_command_refuses_outside_a_meta():

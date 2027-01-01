@@ -18,7 +18,7 @@ They mirror the Chrome Store disclosure in `listing.md` ("Data usage" and "Backg
 - **websiteContent** - the Google Sheets spreadsheet id and sheet (gid) of open Sheets tabs are
   sent to the user's dashboard to find the matching puzzle.
 - **browsingActivity** - when the user presses the toolbar button, uses the right-click item or
-  the shortcut on a page (to link it to a puzzle), that page's address and title are sent to the
+  the shortcut on a page (to link it to a puzzle or a group), that page's address and title are sent to the
   dashboard, only on that action. A right-clicked link's address is sent instead of the page's,
   and any text the user has selected is sent as the title. No other browsing is recorded or sent.
   On a hunt site the user has allowed, an address and title are sent the same way when the user
@@ -35,8 +35,8 @@ and is not sold or shared. All code is bundled (no remote code). Privacy policy:
 ## Permissions added for linking a page
 
 - **activeTab** - reads the current tab's address and title only when the user presses the toolbar
-  button, the right-click item or the keyboard shortcut, to link that page to a puzzle.
-- **contextMenus** - the "This is the page for..." right-click item.
+  button, the right-click item or the keyboard shortcut, to link that page to a puzzle or a group.
+- **contextMenus** - the "Link this page to..." right-click item.
 - **commands** - the keyboard shortcut (Alt+Shift+L by default).
 
 ## Hunt sites (optional host permission)
@@ -68,8 +68,8 @@ Run against the test instance (`https://puzzbot.com`, staging) before uploading:
    Pre-upload check: open a hunt page, press the toolbar button, choose a puzzle and confirm the
    chat appears; then change the dashboard in Options with the picker open and confirm the
    picker closes.
-3. The sidebar follows the active tab: a puzzle sheet shows its channel; another tab shows
-   "not a puzzle".
+3. The sidebar follows the active tab: a puzzle sheet shows its channel; another tab says
+   it "isn't linked to a puzzle or a group".
 4. History loads in the sidebar (the dashboard cookie is sent on the extension's requests).
 5. A message posted in Discord appears live; a reply typed in the sidebar posts in Discord.
 6. From the dashboard: **Work on this puzzle** (switches tabs, sidebar updates if open),
@@ -91,3 +91,6 @@ Run against the test instance (`https://puzzbot.com`, staging) before uploading:
     icon on the puzzle's own page does nothing); with none open it opens a new tab.
     Ctrl/middle-click opens a new tab. The first Discord click asks for discord.com: allow it,
     and a second click switches to that Discord tab.
+12. Group pages (1.9.0): open a round's own page, press the toolbar button and choose the row
+    marked "group": the group's general chat shows at once. The header's Reference sheet icon
+    opens the hunt's spreadsheet on its Reference tab.

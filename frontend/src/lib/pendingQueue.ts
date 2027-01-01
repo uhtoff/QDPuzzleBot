@@ -6,7 +6,7 @@ export const STALE_BOARD_WARNING =
   "Couldn't reload the board. Your change is saved and stays shown here until the board reloads.";
 
 export interface QueueDeps {
-  send(op: PendingOp): Promise<{ sheet_warning?: string }>;
+  send(op: PendingOp): Promise<{ warning?: string }>;
   /** Reload the server data; true only when fresh data landed (see refetchFresh). */
   refetch(): Promise<boolean>;
   onChange(ops: PendingOp[]): void;
@@ -99,7 +99,7 @@ export class PendingQueue {
       let op: PendingOp | undefined;
       while ((op = this.unsent.shift()) !== undefined) {
         const current = op;
-        let result: { sheet_warning?: string };
+        let result: { warning?: string };
         try {
           result = await this.deps.send(current);
         } catch (err) {
@@ -107,7 +107,7 @@ export class PendingQueue {
           this.deps.onError(current, err instanceof ApiError ? err.message : String(err));
           continue;
         }
-        if (result?.sheet_warning) this.deps.onWarning(result.sheet_warning);
+        if (result?.warning) this.deps.onWarning(result.warning);
         this.finished.push(current);
         // A refetch that is cancelled by a newer fetch resolves with that newer fetch's
         // result (query-core 5.101), so it already waits for fresh data. The generation

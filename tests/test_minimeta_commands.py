@@ -999,7 +999,7 @@ class TestPInAMiniThread:
         # The group comes from the PARENT's channel, never from the thread's own
         # environment (None there, as for a real mini whose tags hold no group).
         parent_channel = MagicMock(name="parent_channel")
-        cog._tag_group_for_channel = lambda ch: group if ch is parent_channel else None
+        cog._category_group = lambda ch: group if ch is parent_channel else None
         cog.parent_channel = parent_channel
         if in_mini:
             group_in_env = None

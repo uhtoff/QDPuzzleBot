@@ -36,6 +36,7 @@ def stores():
         P.get_by_attr.return_value = None
         H.get_by_attr.return_value = None
         T.get_by_attr.return_value = None
+        T.get_by_chat_channel.return_value = None
         yield P, H, T
 
 

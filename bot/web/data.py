@@ -17,6 +17,9 @@ from mysql.connector.errors import PoolError
 
 from bot.core import placements as pl
 from bot.core import sheet_location, sheet_moves, sheet_presence, voice_presence
+from bot.core.constants import PRIORITIES
+from bot.core.priority import UNSET, GroupFacts, work_out
+from bot.core.priority_facts import puzzle_facts
 from bot.core.voice import voice_url
 from bot.core.activity_sparkline import hunt_full_chat, squash
 from bot.core.matching import classify_meta
@@ -192,8 +195,8 @@ async def get_page_key_rows(hunts: list[dict]) -> tuple[list[dict], list[dict]]:
     """``(puzzles, tags)`` for the page-key derivation over *hunts* (hunt rows).
 
     Puzzles: ``{id, hunt_id, name, url, solved, sheet_url}``, top-level only.
-    Tags: ``{puzzle_id, group_id, hunt_id, name, target_puzzle_id}``, one per
-    puzzle-in-group edge. ``([], [])`` for no hunts."""
+    Tags: ``{puzzle_id, group_id, hunt_id, name, target_puzzle_id, edge_type,
+    group_type}``, one per puzzle-in-group edge. ``([], [])`` for no hunts."""
     if not hunts:
         return [], []
     by_id = {h["id"]: h for h in hunts}
@@ -205,7 +208,7 @@ async def get_page_key_rows(hunts: list[dict]) -> tuple[list[dict], list[dict]]:
         f"AND NOT {is_mini_sql('puzzles')} ORDER BY hunt_id, id", ids)
     tag_rows = await fetch_all(
         "SELECT tags.puzzle_id, tag_group.id AS group_id, tag_group.hunt_id, "
-        "tag_group.name, tag_group.target_puzzle_id "
+        "tag_group.name, tag_group.target_puzzle_id, tag_group.type, tags.edge_type "
         "FROM tags JOIN tag_group ON tag_group.id = tags.tag_group_id "
         f"WHERE tag_group.hunt_id IN ({marks}) "
         "AND tags.edge_type <> 'subpuzzle' AND COALESCE(tag_group.type, '') <> 'Minimeta' "
@@ -219,8 +222,26 @@ async def get_page_key_rows(hunts: list[dict]) -> tuple[list[dict], list[dict]]:
             google_page_id=r["google_page_id"])).url,
     } for r in pz_rows]
     tags = [{"puzzle_id": r["puzzle_id"], "group_id": r["group_id"], "hunt_id": r["hunt_id"],
-             "name": r["name"], "target_puzzle_id": r["target_puzzle_id"]} for r in tag_rows]
+             "name": r["name"], "target_puzzle_id": r["target_puzzle_id"],
+             "edge_type": r["edge_type"], "group_type": r["type"]} for r in tag_rows]
     return puzzles, tags
+
+
+async def get_link_groups(hunt_ids: list[int]) -> list[dict]:
+    """``{id, hunt_id, name, url, target_puzzle_id, solved}`` for every visible
+    group of *hunt_ids*, one with no puzzles included, by id; ``[]`` for no hunts.
+    ``url`` is the group's own page ("" for none); ``solved`` is its target's."""
+    if not hunt_ids:
+        return []
+    marks = ", ".join(["%s"] * len(hunt_ids))
+    rows = await fetch_all(
+        "SELECT g.id, g.hunt_id, g.name, g.url, g.target_puzzle_id, t.solved "
+        "FROM tag_group g LEFT JOIN puzzles t ON t.id = g.target_puzzle_id "
+        f"WHERE g.hunt_id IN ({marks}) AND COALESCE(g.type, '') <> 'Minimeta' ORDER BY g.id",
+        tuple(hunt_ids))
+    return [{"id": r["id"], "hunt_id": r["hunt_id"], "name": r["name"] or "",
+             "url": r["url"] or "", "target_puzzle_id": r["target_puzzle_id"],
+             "solved": bool(r["solved"])} for r in rows]
 
 
 async def get_hunt_by_uid(uid):
@@ -229,7 +250,8 @@ async def get_hunt_by_uid(uid):
         "google_sheet_id, solved_sheet_id, sheet_mode, drive_folder_id, start_time, solve_time, "
         "start_timestamp, end_timestamp, username, password, url_sep, puzzle_prefix, "
         "voice_channel_id, voice_per_puzzle, header_style, canvas_enabled, channel_id, "
-        "team_name, shared_unassigned_sheet, matching_sheet_page_id "
+        "team_name, shared_unassigned_sheet, matching_sheet_page_id, "
+        "reference_sheet_page_id "
         "FROM hunts WHERE uid = %s",
         (uid,),
     )
@@ -244,8 +266,8 @@ async def find_hunts_by_sheet(spreadsheet_id):
         return []
     return await fetch_all(
         "SELECT id, uid, name, url, guild_id, role_id, roster_role_id, archived, "
-        "google_sheet_id, solved_sheet_id, sheet_mode, drive_folder_id, channel_id "
-        "FROM hunts WHERE google_sheet_id = %s ORDER BY id DESC",
+        "google_sheet_id, solved_sheet_id, sheet_mode, drive_folder_id, channel_id, "
+        "reference_sheet_page_id FROM hunts WHERE google_sheet_id = %s ORDER BY id DESC",
         (spreadsheet_id,),
     )
 
@@ -376,9 +398,10 @@ async def get_hunt_for_canvas(canvas_id):
 
 
 async def get_hunt_by_channel_id(channel_id):
-    """Resolve the hunt that owns a chat channel: a puzzle channel, or the hunt's
+    """Resolve the hunt that owns a chat channel: a puzzle channel, the hunt's
     own general channel (hunts.channel_id — shown by the chat extension on the
-    dashboard). Works for archived hunts too (the hunt row persists after the
+    dashboard), or a group's general chat, by the stored channel and whatever
+    category it sits in. Works for archived hunts too (the hunt row persists after the
     channel is deleted), so it authorizes frozen transcripts that a live
     channel-permission check could not."""
     hunt = await fetch_one(
@@ -388,8 +411,24 @@ async def get_hunt_by_channel_id(channel_id):
     )
     if hunt is not None:
         return hunt
-    return await fetch_one(
+    hunt = await fetch_one(
         "SELECT * FROM hunts WHERE channel_id = %s LIMIT 1", (channel_id,))
+    if hunt is not None:
+        return hunt
+    return await fetch_one(
+        "SELECT h.* FROM hunts h JOIN tag_group tg ON tg.hunt_id = h.id "
+        "WHERE tg.chat_channel_id = %s LIMIT 1", (channel_id,))
+
+
+async def get_group_chats(hunt_id):
+    """[{id, name, chat_channel_id}] for the hunt's groups that have a general
+    chat, oldest group first."""
+    return await fetch_all(
+        "SELECT id, name, chat_channel_id FROM tag_group "
+        "WHERE hunt_id = %s AND chat_channel_id IS NOT NULL AND chat_channel_id <> 0 "
+        "ORDER BY id",
+        (hunt_id,),
+    )
 
 
 def voice_fields(guild_snowflake, voice_channel_id):
@@ -508,6 +547,16 @@ async def sheet_file_kind(hunt_id, spreadsheet_id):
 _NOT_READ = object()
 
 
+async def _chat_hunt(hunt_id):
+    """The hunt row the extension's chat replies need (access, sheets), or None."""
+    return await fetch_one(
+        "SELECT id, uid, name, guild_id, role_id, roster_role_id, archived, "
+        "google_sheet_id, solved_sheet_id, sheet_mode, drive_folder_id, "
+        "reference_sheet_page_id FROM hunts WHERE id = %s",
+        (hunt_id,),
+    )
+
+
 async def _with_parent_and_hunt(match, recorded=_NOT_READ):
     """``{"puzzle", "hunt", "file_kind"}`` for a matched puzzle row, a mini
     resolved to its parent minimeta (its chat lives there); None if anything is
@@ -522,11 +571,7 @@ async def _with_parent_and_hunt(match, recorded=_NOT_READ):
             (match["mini_of"],))
         if match is None:
             return None
-    hunt = await fetch_one(
-        "SELECT id, uid, name, guild_id, role_id, roster_role_id, archived, "
-        "google_sheet_id, solved_sheet_id, sheet_mode, drive_folder_id FROM hunts WHERE id = %s",
-        (match["hunt_id"],),
-    )
+    hunt = await _chat_hunt(match["hunt_id"])
     if hunt is None:
         return None
     known: "str | None"
@@ -544,6 +589,16 @@ async def _with_parent_and_hunt(match, recorded=_NOT_READ):
                         on_solved_sheet=bool(match["on_solved_sheet"])),
         known)
     return {"puzzle": match, "hunt": hunt, "file_kind": kind}
+
+
+async def find_group_by_id(group_id):
+    """``{"group", "hunt"}`` for a visible group, for its chat; None if unknown or
+    hidden (Minimeta). Access to the hunt is the caller's job."""
+    group = await fetch_one(
+        "SELECT id, hunt_id, name, url, chat_channel_id, target_puzzle_id FROM tag_group "
+        "WHERE id = %s AND COALESCE(type, '') <> 'Minimeta'", (group_id,))
+    hunt = None if group is None else await _chat_hunt(group["hunt_id"])
+    return None if hunt is None else {"group": group, "hunt": hunt}
 
 
 async def find_puzzle_by_id(puzzle_id):
@@ -662,7 +717,9 @@ def _puzzle_payload(row, guild_snowflake, hunt_view):
         "answers": [],
         "expected_answers": row.get("expected_answers", 1),
         "expected_answers_confirmed": bool(row.get("expected_answers_confirmed", 1)),
+        # As stored: attach_priorities turns it into what is shown.
         "priority": row.get("priority"),
+        "priority_kept": bool(row.get("priority_kept")),
         "puzzle_type": row.get("puzzle_type"),
         "notes": _load_notes(row.get("notes")),
         "start_time": _iso(row.get("start_time")),
@@ -722,6 +779,43 @@ def attach_group_files(puzzles, all_groups):
     return puzzles
 
 
+def payload_facts(puzzles, all_groups):
+    """The board's puzzles (their minis included) and groups as bot/core/priority.py
+    needs them. bot/core/priority_facts.py reads the same from the database."""
+    groups = [GroupFacts(g["id"], g["name"] or "", g["target_puzzle_id"] or 0, g.get("priority") or None)
+              for g in all_groups]
+    return [puzzle_facts(
+        id=p["id"], name=p["name"] or "", solved=p["solved"], own=p["priority"],
+        kept=p["priority_kept"], parent=p["mini_of"],
+        memberships=[(r["id"], r["edges"], r["target_puzzle_id"]) for r in p["rounds"]],
+        answers=[(a["placements"], a["feeds_nothing"]) for a in p["answers"]],
+        expected_answers=p["expected_answers"],
+    ) for top in puzzles for p in (top, *top["mini_puzzles"])], groups
+
+
+def _priority_fields(shown):
+    return {
+        "priority": shown.priority,
+        # What the picker needs: what a person set, what it would be if nobody had,
+        # and the lowest it may be set with what holds it there.
+        "priority_info": {"own": shown.own, "unset": shown.unset,
+                          "floor": shown.floor, "floor_from": list(shown.floor_from)},
+    }
+
+
+def attach_priorities(puzzles, all_groups):
+    """Replace every stored priority, a group's too, with the one it shows, and add
+    ``priority_info``. ``all_groups`` is get_all_tag_groups' list. Mutates both; no
+    query: both lists are already in hand."""
+    shown = work_out(*payload_facts(puzzles, all_groups))
+    for top in puzzles:
+        for puzzle in (top, *top["mini_puzzles"]):
+            puzzle.pop("priority_kept")
+            puzzle.update(_priority_fields(shown.puzzles[puzzle["id"]]))
+    for group in all_groups:
+        group.update(_priority_fields(shown.groups[group["id"]]))
+
+
 async def get_hunt_puzzles(hunt, guild_snowflake):
     """Flat list of every puzzle in the hunt, each with its rounds and last activity.
 
@@ -739,7 +833,7 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
         "AND sf.spreadsheet_id = puzzles.google_sheet_id AND sf.kind = 'group' "
         "AND puzzles.google_sheet_id <> '') AS in_group_file, "
         "puzzles.status, puzzles.solved, puzzles.on_solved_sheet, puzzles.solution, "
-        "puzzles.priority, puzzles.puzzle_type, puzzles.notes, "
+        "puzzles.priority, puzzles.priority_kept, puzzles.puzzle_type, puzzles.notes, "
         "puzzles.expected_answers, puzzles.expected_answers_confirmed, puzzles.feeds_nothing, "
         "puzzles.start_time, puzzles.solve_time, puzzles.solved_by, puzzles.voice_channel_id, "
         "tag_group.id AS tag_group_id, tag_group.name AS tag_group_name, "
@@ -790,7 +884,7 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
     # drawer opens on one.
     mini_rows = await fetch_all(
         "SELECT p.id, p.name, p.url, p.channel_id, p.google_page_id, p.google_sheet_id, "
-        "p.status, p.solved, p.on_solved_sheet, p.solution, p.priority, p.puzzle_type, "
+        "p.status, p.solved, p.on_solved_sheet, p.solution, p.priority, p.priority_kept, p.puzzle_type, "
         "p.notes, p.expected_answers, p.expected_answers_confirmed, "
         f"p.start_time, p.solve_time, p.solved_by, {mini_parent_sql('p')} AS mini_of, "
         "act.last_human_message_at, act.last_author_name "
@@ -1042,6 +1136,19 @@ def derive_meta_kind(puzzles):
     return puzzles
 
 
+def target_kinds(tags):
+    """{target puzzle id: its ``meta_kind``} from get_page_key_rows' *tags*, by
+    derive_meta_kind, without loading the hunts' boards."""
+    targets = {t["target_puzzle_id"] for t in tags if t["target_puzzle_id"]}
+    puzzles: dict[int, dict] = {pid: {"id": pid, "is_meta": True, "rounds": []} for pid in targets}
+    for t in tags:
+        pid = t["puzzle_id"]
+        puzzles.setdefault(pid, {"id": pid, "is_meta": False, "rounds": []})["rounds"].append({
+            "id": t["group_id"], "is_target_of": t["target_puzzle_id"] == pid,
+            "edges": [t["edge_type"]], "group_type": t["group_type"]})
+    return {p["id"]: p["meta_kind"] for p in derive_meta_kind(list(puzzles.values())) if p["is_meta"]}
+
+
 def derive_is_minimeta(puzzles):
     """Annotate each puzzle dict in-place with ``is_minimeta`` -- derived, not stored:
     True iff the puzzle owns mini-puzzle children (the structural signal, as
@@ -1068,7 +1175,7 @@ async def get_all_tag_groups(hunt_id):
     can surface bare groups — ones with no tagged puzzles yet — as drop targets."""
     rows = await fetch_all(
         "SELECT tg.id, tg.name, tg.group_code, tg.type, tg.target_puzzle_id, "
-        "tg.category_id, tg.expected_feeding_answers, "
+        "tg.category_id, tg.priority, tg.expected_feeding_answers, "
         "tg.expected_feeding_answers_confirmed, tp.channel_id AS target_channel_id, "
         "tg.google_sheet_id, sf.last_edit_at AS file_edit_at "
         "FROM tag_group tg LEFT JOIN puzzles tp ON tp.id = tg.target_puzzle_id "
@@ -1093,6 +1200,7 @@ async def get_all_tag_groups(hunt_id):
             "file_groups": sharing.get(r.get("google_sheet_id"), []),
             "id": r["id"], "name": r["name"], "group_code": r["group_code"],
             "type": r["type"], "target_puzzle_id": r["target_puzzle_id"],
+            "priority": r.get("priority"),      # as stored: see attach_priorities
             "own_category": has_own_category(
                 r["target_puzzle_id"], r.get("category_id"), r.get("target_channel_id")),
             "has_category": has_category(r.get("category_id"), r.get("target_channel_id")),
@@ -1187,6 +1295,8 @@ def build_board(puzzles, rollups_by_tag_group=None, all_groups=None):
                 "source_mode": ru.get("source_mode") or "round",
                 "group_type": group_info.get(tag_group_id, {}).get("type"),
                 "target_puzzle_id": group_info.get(tag_group_id, {}).get("target_puzzle_id") or 0,
+                "priority": group_info.get(tag_group_id, {}).get("priority"),
+                "priority_info": group_info.get(tag_group_id, {}).get("priority_info"),
                 "own_category": bool(group_info.get(tag_group_id, {}).get("own_category")),
                 "has_category": bool(group_info.get(tag_group_id, {}).get("has_category")),
                 "file_url": group_info.get(tag_group_id, {}).get("file_url"),
@@ -1286,30 +1396,25 @@ def build_board(puzzles, rollups_by_tag_group=None, all_groups=None):
             return 1
         return 2
 
-    def _rank(gid):
-        # Group order:
-        #   0  Unassigned Feeders, then Feeds Nothing (id -1)
-        #   1  unsolved runaround
-        #   2  unsolved metameta
-        #   3  unsolved meta
-        #   4  unsolved capstone
-        #   5  plain (no target)
-        #   6  solved runaround
-        #   7  solved metameta
-        #   8  solved meta
-        #   9  solved capstone
-        if gid <= 0:
-            return 0
-        has_target = bool(group_info.get(gid, {}).get("target_puzzle_id")) or gid in target_solved
-        if not has_target:
-            return 5
-        if _is_capstone(gid):
-            return 9 if target_solved.get(gid) else 4
-        sub = _meta_sub_rank(gid)
-        return (6 + sub) if target_solved.get(gid) else (1 + sub)
+    def _kind_rank(gid):
+        # Runaround, metameta, meta, capstone, then a plain group (no target).
+        if not (group_info.get(gid, {}).get("target_puzzle_id") or gid in target_solved):
+            return 4
+        return 3 if _is_capstone(gid) else _meta_sub_rank(gid)
 
-    # Within a rank, oldest first — group id is auto-increment (creation order).
-    return [groups[rid] for rid in sorted(order, key=lambda gid: (_rank(gid), -gid if gid <= 0 else gid))]
+    def _sort_key(gid):
+        # Unassigned Feeders, then Feeds Nothing (the dashboard places the buckets).
+        # Then the unsolved groups: most wanted first, then by kind, then oldest
+        # first (group ids are in creation order). Then the solved ones, by kind.
+        if gid <= 0:
+            return (0, 0, 0, -gid)
+        if target_solved.get(gid):
+            return (2, 0, _kind_rank(gid), gid)
+        priority = group_info.get(gid, {}).get("priority")
+        wanted = PRIORITIES.index(priority if priority in PRIORITIES else UNSET)
+        return (1, -wanted, _kind_rank(gid), gid)
+
+    return [groups[gid] for gid in sorted(order, key=_sort_key)]
 
 
 # --- Activity ---------------------------------------------------------------

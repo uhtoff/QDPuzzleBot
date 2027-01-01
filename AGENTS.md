@@ -107,8 +107,8 @@ timeout 180 pipenv run python -m pytest tests/ -q > /tmp/test.log 2>&1
 - Always wrap in `timeout` and write to a file (a killed run exits 124; read the log).
 - `bot/store/__init__.py` connects to MySQL on first use, so tests need a reachable DB; a
   gitignored `config.json` (local `puzzlebot_test`) provides creds. **Most** tests patch the
-  DAOs (below) and never touch it — but 36 store-layer files deliberately do run real
-  queries against `puzzlebot_test`. See "Live-DB tests" below.
+  DAOs (below) and never touch it — but a family of store-layer files deliberately does run
+  real queries against `puzzlebot_test`. See "Live-DB tests" below.
 
 ### Test harness
 
@@ -171,6 +171,7 @@ test_tag_edges.py                        test_tag_group_target_ids_store.py
 test_team_access_live_db.py              test_team_invites_live_db.py
 test_template_link_live_db.py            test_unread_counts_live_db.py
 test_voice_store.py                      test_web_mini_reads_live_db.py
+test_group_chat_store_live_db.py         test_group_link_store_live_db.py
 ```
 
 The convention: `from bot.store import mydb` for a cursor, and `live_hunt_id()` from
@@ -284,8 +285,9 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   deletes a mini: `tag_group.target_puzzle_id` has no foreign key). A placement is an
   `answer_placements` row onto it. Placing adds no tag and announces nothing; it only schedules the puzzle's matching tab (below). The
   group is made under that mini's lock (or under its parent's and all its minis', as a placement
-  does) and deleted under that mini's lock or its parent's (`delete_round` and
-  `_teardown_group_target` hold the group members' and target's locks); a placement holds the parent's lock and all
+  does) and deleted under that mini's lock or its parent's (`delete_round` holds the group
+  members' and target's locks; a change of type or of target that deletes the old target also holds
+  its minis', `run_group_locked(target_minis=True)`); a placement holds the parent's lock and all
   its minis' in one acquisition (`_given_under_lock`, `with_minis=True`). A given answer is placed on a
   parent's minis only, never on any other group.
 - A puzzle's given answers get a **matching tab** (stage 3, migration 082), the one tab for both
@@ -325,6 +327,12 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   is always in its puzzle's spreadsheet, a hunt working sheet always in the hunt's main one**: a solve
   writes a puzzle's tab and its extras in one request, so a tab from elsewhere is copied there and the
   original deleted last. Tab ids repeat between spreadsheets: compare them per spreadsheet.
+- **Puzzle templates** (`!add_template`, the drawer's **Add a template**; spec 2026-12-28) are the visible
+  tabs of the workbook `config.template_spreadsheet` names: no table, hide a tab to stop offering it. Both
+  edges go through `sheet_ops.add_template`; the row looks like a registered tab's, so it behaves as one.
+  **A template may use no custom named function**: Google's `copyTo` turns the name into `#REF!`, even
+  where the destination has the same function. Run `ops/sheet-template/check_templates.py` after any change
+  to the workbook.
 - **Ask the puzzle's file, not the hunt's mode** (sheet engine stage 2, 2026-12-24). `hunt.sheet_mode` is
   only the default for where a NEW sheet goes; a hunt can hold tabs of its own spreadsheet and puzzles with
   files. How one puzzle's sheet behaves is asked through `bot/core/sheet_location.py`: `in_own_file(hunt,
@@ -359,7 +367,10 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   and do not assume every tab in a file belongs to the same group. A shared file is named after all its groups
   (user, 2026-12-24): two in full ("Sideshow Alley and Big Top's file"); with more, the narrow places (the
   puzzle drawer) show the first two and a count ("Sideshow Alley, Big Top and 3 more's file") and the file's own
-  panel lists them all.
+  panel lists them all. **The spreadsheet itself** (user, 2027-01-01) has the group's name, and when the
+  target puzzle has the same name "Plum's Meta Sheet" (the board's kind: Meta, Metameta, Capstone, Runaround); shared,
+  "Plum and Big Top" (`sheet_location.group_file_title`). `_settle_group_file_names` keeps it right after any change,
+  with the Meta Matching refresh; it remembers each name, so Drive is called only when one changes.
 - **Moving a tab** (sheet engine stage 3, migrations 088 and 089). `PuzzleService.move_block(hunt, puzzle, to_kind,
   to_sheet_id)` moves a puzzle's tab with its block (extras, subpuzzles' tabs, and every other tab when leaving
   a file of its own) to the hunt's spreadsheet, a file of its own, or (stage 4) a group's file. The order is the
@@ -396,7 +407,8 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   greens its tab in place (`_solve_in_group_file`); an unsolved block sits before the solved puzzles' tabs
   (`_group_file_open_index`); the file goes to the Solved folder once EVERY group naming it has a solved target
   (`_settle_group_file_folder`); a new puzzle made in a group that has a file is a tab there, in every mode;
-  reconcile checks the puzzle's tab and never renames, moves or recreates the file for it; the Drive edit poll
+  reconcile checks the puzzle's tab and never renames, moves or recreates the file for it (the file is checked once,
+  by its groups: `_reconcile_group_file_folders`); the Drive edit poll
   marks the file (`SheetFilesDb.mark_edited`), not its puzzles, and does not adopt its tabs as extra sheets.
   Becoming a group's file re-kinds its recorded old addresses (`SheetMovesDb.rekind_from`), so they are matched
   on spreadsheet and tab and no stub row can delete the file.
@@ -425,7 +437,8 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   gains its target (`_group_gained_target`, called at each of the four places a target is set; add it to a
   fifth); a puzzle's **sheet follows its channel** into its target's file, once (`_schedule_sheet_follow`, from
   the "move" kind of tag and from a first feed tag that moves the channel; an add-only tag, an informs tag, a
-  target puzzle and a puzzle that has moved before do not move); and it returns to a file of its own when its
+  target puzzle and a puzzle that has moved before do not move; likewise the **channel** of a meta whose own group
+  has a category stays there on its first feed, only `!feeds_only` or a drag moves it: user, 2027-01-01); and it returns to a file of its own when its
   last feed tag is removed (`_schedule_sheet_return`, from `untag_from`) or its group is deleted keeping its
   puzzles (`sheet_ops.after_group_deleted`, then `retire_group_file`). These moves need the puzzle's and its
   subpuzzles' locks, which no tagging edge holds, so they are **scheduled** background runs of `sheet_ops` that
@@ -457,6 +470,11 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   promoted to a target has its file formed in the background (`sheet_ops.form_group_file`: the tab moves to a
   file of its own, which becomes the group's; its link changes once). Rules 8 and 9 send a sheet back to
   `ungrouped_kind(hunt)` (`return_sheet_to_ungrouped`, scheduled as `sheet_ops.return_to_ungrouped`).
+- **No channel is moved with `channel.edit(position=...)`** (user, 2027-01-01; `tests/test_channel_moves_guard.py`
+  fails on one): one channel goes through `category_layout.place_channel` (TOP, ABOVE_LINE, BELOW_LINE, END), several
+  through one `apply_category_order`. Both are called with `layout_lock` held and return once the cache shows the new
+  order, so the next move, by anyone, is worked out from the channels as they are. Test a loop of moves over
+  `tests/fake_guild.py` with `lag` set: a mock cannot show the fault.
 - **Reconcile places channels in one request per category** (user, 2026-12-25): the whole-hunt reconcile
   records what needs placing and `_apply_channel_placements` applies one bulk order per category
   (`category_layout.apply_category_order`). Never a loop of `channel.edit(position=...)`: each one makes
@@ -495,6 +513,8 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   stays first (`_make_plain_group_file`, reached through `ensure_group_file`). Made when the group is made in
   a groups hunt, and on demand by collect or a move anywhere with a Drive folder. Its members have no feed
   tag, so taking a puzzle out of a group altogether also asks the return question (`untag_from`).
+  Deleting the puzzle that holds a group file's last tab leaves a new notes tab in it
+  (`_leave_a_notes_tab`, from `delete_puzzle`): the group lives on, so the file stays.
 - **A group's file made only for a move that then fails is taken back** (`undo_group_file`, from
   `sheet_ops.move_into_group`), unless something else has arrived in it. The worker reads a SOLVE row again
   under the puzzle's lock, as it does a stub row. Reconcile reports pending `sheet_moves` rows more than ten
@@ -639,6 +659,84 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   Others edit a shared copy; export it with `--id`/`--out`, diff against the record,
   and put a reviewed copy live by pointing `master_spreadsheet` at it.
 
+## Group general chats
+
+**Every group with its own Discord category has a general chat**, `<group>-general` (user,
+2026-12-31; spec `docs/superpowers/specs/2026-12-31-general-chat-every-group-design.md`). What was
+said in a deleted channel can't be got back, so that is the mistake to guard against; a spare
+channel costs almost nothing.
+
+- **`tag_group.chat_channel_id` (migration 095) is the only way to find a chat.** Ask
+  `group_chat.channel(guild, group)` (`bot/core/group_chat.py`); write it only through
+  `TagGroupJsonDb.set_chat_channel` (`commit()` does not). Never find a chat by name: the old name
+  rules live only in `group_chat.find_existing`, which adopts the chats of older groups (at
+  start-up, `Settings._adopt_group_chats`, and in `!reconcile`). A channel is never both a puzzle's
+  and a group's chat.
+- **A chat is deleted only when its group ends** (delete group, convert the target to a puzzle), or
+  by a fold when nobody but the bot has posted (`group_chat.has_posts`; unreadable counts as
+  posted). The archive commands copy it into a thread first.
+- **Every category teardown must rescue other groups' chats** (a used chat stays in the category it
+  was folded into). `delete_round` and `convert_to_puzzle` move them (`_move_out_other_chats`),
+  `consolidate_to` carries them. And at delete time no teardown deletes a channel the database
+  still gives to something that is staying, puzzle or chat: that is checked in the shared teardown
+  in `bot/core/category_layout.py` (`delete_group_categories`, `delete_single_category`). Put a new
+  teardown through those.
+- **Commands: a chat answers for its own group** (`_tag_group_for_channel`), wherever it sits.
+  `_category_group` / `_owner_for_channel` answer whose category a channel is in; ask them for
+  layout. `!sync`, `!archive_group` and `!archive_category` refuse in a chat outside its own group's
+  categories (`_refuse_displaced_chat`).
+- **`!reconcile` adopts, makes, renames and moves home** (`_reconcile_group_chats`, not on an
+  archived hunt). A new kind of action for a chat goes there, and one that changes nothing goes in
+  `NEEDS_A_PERSON` (`bot/core/reconcile.py` and `ReconcilePanel.tsx`). A stored chat is "gone"
+  only when Discord says NotFound (`_channel_exists`), never because the cache misses it.
+- **Going back to Metapuzzle, Capstone or Runaround offers the kept puzzle.** `kept_target_for`
+  is the one place that decides which.
+- The bridge mirrors stored chats from their first message (`bot/cogs/bridge.py`), and the unread
+  route lists them as `kind: "group"`.
+
+## Group links and the Reference tab
+
+A group can have its own page on the hunt site (`tag_group.url`, migration 096), apart from its
+target's link. Puzzle Chat 1.9 shows the group's general chat there, even when the page is also a
+puzzle's link (user, 2026-12-31; spec `docs/superpowers/specs/2026-12-31-extension-1-9-design.md`).
+
+- **Every rule is in `bot/core/group_link.py`**; go through it, never `TagGroupJsonDb.set_url`
+  (`commit()` skips the column). A group and a puzzle may share a page; two groups of one hunt may
+  not, so that is a confirmed move (`page_taken`, `move_changed`).
+- **Nothing in that module is async, and that is its lock.** An `await` between the check and the
+  write would let two people give one page to two groups.
+- Teams of a shared hunt: a link is copied to the group of the same name that has none, when it is
+  set (`share`) and when a group is made (`fill_from_teams`). Any new way of making a visible group
+  calls `fill_from_teams` after its first commit. Clearing is never shared.
+- `/api/page-keys` lists every group, plain and empty ones too. 1.8.0 skips a group whose target it
+  cannot find; `extension/test/pageKeys.test.js` pins that against a frozen copy of 1.8.0's matcher
+  (`test/fixtures/pageKeys-1.8.0.js`): do not update that copy.
+- `GET /api/groups/<id>/chat` gives the group's chat, or its target's own reply when it has none.
+- **`hunts.reference_sheet_page_id` (migration 097) is the REFERENCE tab's id, and 0 is a real one:**
+  test for None. The bot finds it once by title (`ensure_reference_page`: when a hunt is made, at
+  start-up, and when `google_sheet_id` is set by hand). `hunt_sheet_url` is null without it, because
+  a link to the spreadsheet alone could open a puzzle's tab.
+
+## Priority: only what a person chose is stored
+
+**Priority means how much the team needs the answer**, not how hard or how appealing the puzzle is
+(user, 2026-12-31). So a puzzle follows what it feeds. Rules with examples:
+`docs/superpowers/specs/2027-01-01-priority-follows-design.md`.
+
+- **`puzzles.priority` and `tag_group.priority` hold what somebody set, NULL for nobody** (migration
+  098). Never show or compare them. What is shown comes from `work_out` in `bot/core/priority.py`, a
+  pure function of the whole hunt: the board calls it in `attach_priorities` (which replaces the stored
+  value in the payload), Discord through `priority_facts.shown_priority` / `hunt_priorities`.
+- **A new rule goes in `work_out` and nowhere else.** No tag, solve, unsolve or delete writes a priority;
+  each used to, and could not be undone. `test_the_board_works_out_the_same` holds the two readers
+  together.
+- Write through `PuzzleService.update_puzzle_field` / `set_group_priority`; `commit()` skips the columns.
+  A group with a target has no priority of its own: it is the target's, under the target's lock.
+- `priority_kept` marks one set while all the puzzle feeds was solved. It is cleared by a new feeds tag.
+- One change can alter dozens of pins. `PriorityPins` refreshes the ones that differ, a few seconds after
+  any board push (`DiscordNotifier`).
+- "solved" is shown, never stored or picked. It is not in `PRIORITIES`.
+
 ## Dashboard look: what a colour means
 
 Settled with the user from before/after pictures (2026-12-24). The board is read for hours, so a
@@ -653,7 +751,8 @@ colour on it has to mean something about a puzzle; the chrome has none of its ow
 - **People in voice: the row's own stronger, more violet tint** (`--puzzle-voice-wash`). It has to
   show among the blue rows; the user asked for it to stay.
 - **Status, kind and priority keep their colours** (green solved, yellow working, red stuck; grape
-  target, orange capstone). "Unstarted" and "Medium", where every puzzle starts, are plain grey
+  target, orange capstone). A group's side line has its target's kind colour, a plain group's is **green**
+  (`groupKind`, user 2027-01-01; the extension's GROUP badge the same), and Unassigned has none. "Unstarted" and "Medium", where every puzzle starts, are plain grey
   text (`lib/badgeStyle.ts`).
 - **Capitals:** kind badges (META, CAPSTONE, MINIMETA) keep theirs; status, priority, an
   answer count ("2 of 2"), "2 groups" on an Arrange card and a dialog's count ("5 links will
@@ -692,6 +791,11 @@ And wherever the view tabs give way to the view picker (below Mantine's `md`): *
 **New group** are one **New** menu beside the picker (`CreateControls` `merged`).
 
 A laptop has none of these. Do not "tidy" them onto it: it has the room, and each costs a click.
+
+- **In the extension the key table is the one place that says what a page is** (`lib/pageKeys.js`).
+  A saved link is written into it at once (`applyLink`), then the table is reloaded. Do not keep a
+  linked page anywhere else: a tab's remembered target is only used when the table has no group there.
+- A group's page names no puzzle, so Close solved keeps it and the correction log is not told.
 
 ## Hunt sites, teams and page matching: what we deliberately do not guard against
 

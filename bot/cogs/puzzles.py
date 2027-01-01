@@ -34,7 +34,7 @@ from bot.core.pin_images import images_field_value, pin_images_for
 from bot.core.team_name import TEAM_NAME_MAX, TeamNameTooLong
 from bot.core.constants import (DEFAULT_HEADER_STYLE, HEADER_FULL, HEADER_STYLES,
                                 HEADER_STYLE_LABELS, ADMIN_ROLES, ORGANISER_ROLES, ORGANISER_ROLE_NAMES, STATUSES, PRIORITIES, format_status, format_priority)
-from bot.core import hub_channel, role_gate, setup_emoji, template_link, usage
+from bot.core import group_chat, hub_channel, role_gate, setup_emoji, template_link, usage
 from bot.core.media_ingest import ingest_image_bytes
 from bot.core.media_store import MediaRejected
 from bot.core.media_tiling import schedule_tiling
@@ -47,9 +47,9 @@ from bot.core.sheet_location import (DEFAULT_SHEET_MODE, SHEET_MODES, additional
 import bot.core.discord_channels as _channels
 from bot.core.hub_archive_run import archive_summary as _archive_summary, run_archive_to_hub
 from bot.core import matching
-from bot.core.refusals import (REGISTER_REFUSALS, MINI_REFUSALS, below_minis_message, fold_sheets_summary,
-                                sheet_move_refusal)
-from bot.core import sheet_ops
+from bot.core.refusals import (REGISTER_REFUSALS, TEMPLATE_REFUSALS, MINI_REFUSALS, below_minis_message, fold_sheets_summary,
+                                priority_refusal, sheet_move_refusal)
+from bot.core import sheet_ops, sheet_templates
 from bot.core import category_layout, hunt_archive, media_gc, mod_invite, multi_team, role_panel, server_setup, team_invites
 
 logger = logging.getLogger(__name__)
@@ -64,14 +64,15 @@ from bot.core.locks import (_PUZZLE_LOCKS, puzzle_lock, puzzles_lock, convert_lo
                             group_type_done, hunt_create_lock,
                             hunt_sheet_lock, run_group_locked,
                             GROUP_MISSING, GROUP_BUSY, GROUP_DONE)
-from bot.core.errors import ChannelNameClash, SheetRefreshError
+from bot.core.errors import ChannelNameClash, FoldRefused, PriorityRefused, SheetRefreshError
 from bot.core.refusals import ALREADY_SOLVED
 from bot.core.name_list import MAX_NAMES, NameList, split_names
-from bot.core.reconcile import PART_ALL, PART_DISCORD, PART_SHEETS
+from bot.core.reconcile import NEEDS_A_PERSON, PART_ALL, PART_DISCORD, PART_SHEETS
 from bot.core.puzzle_service import TYPE_DEFAULTS, GROUP_TYPES, TARGET_GROUP_TYPES, \
     full_delete_puzzles
 from bot.cogs.ui import ChoiceView, ConfirmView
 from bot.core.placements import effective_placements
+from bot.core.priority_facts import hunt_priorities, shown_priority
 from bot.core.given import (
     MAX_GIVEN_PER_PASTE, GivenOnMini, GivenTooLong, TooManyGiven, parse_given, duplicates,
     DuplicateGiven, without_duplicates, find_given, find_given_by_text, split_mini_and_given,
@@ -170,6 +171,8 @@ _UNSTORED_SETTING_KEYS = {
         "shared_file": "It's worked out from where the puzzle's sheet is; use "
                        "`!move_sheet_to` / `!own_file`.",
         "sheet_moved_once": "The bot sets it when a puzzle's sheet is moved; it isn't a setting.",
+        "priority": "Use `!priority`.",
+        "priority_kept": "The bot sets it with `!priority`; it isn't a setting.",
         "solve_line": "The bot picks it when the puzzle is solved; it isn't stored or a setting.",
     },
     HuntData: {
@@ -182,6 +185,7 @@ _UNSTORED_SETTING_KEYS = {
                        "matching_feeders_table_id")},
         **{key: "The bot keeps the Evidence tab's ids itself."
            for key in ("evidence_sheet_page_id", "evidence_table_id")},
+        "reference_sheet_page_id": "The bot finds the Reference tab itself, by its title.",
         "leaving_role_ids": ("The bot keeps this itself while a role change is unfinished: "
                              "run `!set_hunt_role` again to finish it."),
     },
@@ -190,6 +194,11 @@ _UNSTORED_SETTING_KEYS = {
         "expected_feeding_answers_confirmed": "Use `!feeders N` (or `N?`, or `clear`).",
         "google_sheet_id": "A group's file is set by `!collect_sheets` / `!move_sheet_to`, "
                            "not by hand.",
+        "chat_channel_id": "This is the group's general chat, kept by the bot: "
+                           "`!reconcile` mends it.",
+        "url": "This is the group's page on the hunt site: set it from that page with "
+               "the Puzzle Chat extension.",
+        "priority": "Use `!priority` in the group's general chat.",
     },
 }
 
@@ -373,6 +382,30 @@ def with_hunt_sheet_mutex():
     return decorator
 
 
+async def _pick_button(ctx, lead, labels, by_name, cancelled, footnote="") -> "int | None":
+    """Offer *labels* as buttons; the index of the one clicked, or None when
+    cancelled or timed out. A message holds 25 buttons, so past twenty it says
+    how to name one instead (*by_name*)."""
+    shown = labels[:20]
+    view = ChoiceView(ctx.author.id, [
+        *((str(i), label[:80], discord.ButtonStyle.primary) for i, label in enumerate(shown)),
+        ("cancel", "Cancel", discord.ButtonStyle.secondary)], timeout=60.0)
+    more = f"\n…and {len(labels) - len(shown)} more: use {by_name}." if len(labels) > len(shown) else ""
+    view.message = await ctx.send(f"{lead}{more}{footnote}"[:1900], view=view,
+                                  allowed_mentions=discord.AllowedMentions.none())
+    await view.wait()
+    if view.value in (None, "cancel"):
+        await ctx.send(f":x: Cancelled. {cancelled}")
+        return None
+    return int(view.value)
+
+
+async def _send_warnings(ctx, warnings):
+    """What a service call that worked could not finish, one line each."""
+    if warnings:
+        await ctx.send("\n".join(f":warning: {text}" for text in warnings))
+
+
 class Puzzles(commands.Cog):
     MAX_CHANNELS_PER_CATEGORY = _channels.MAX_CHANNELS_PER_CATEGORY
     MAX_CHANNELS_PER_GUILD = 500
@@ -409,7 +442,10 @@ class Puzzles(commands.Cog):
         self.bot = bot
         from bot.core.puzzle_service import PuzzleService
         from bot.core.notifier import CompositeNotifier, DiscordNotifier
-        self.service = PuzzleService(self.bot, notifier=CompositeNotifier([DiscordNotifier(self.bot)]))
+        from bot.core.priority_pins import PriorityPins
+        self.priority_pins = PriorityPins(self.bot)
+        self.service = PuzzleService(self.bot, notifier=CompositeNotifier(
+            [DiscordNotifier(self.bot, priority_pins=self.priority_pins)]))
         self.reminder_index=0
         # The help message the reminder loop posts, built by !start_reminders
         # for its hunt (the loop itself has no ctx to build the links from).
@@ -472,6 +508,11 @@ class Puzzles(commands.Cog):
         """What an answer prompt showed: re-checked under the lock afterwards."""
         return (puzzle.solved, puzzle.solution, puzzle.expected_answers)
 
+    async def cog_load(self):
+        # Awaited: extensions load before the dashboard opens and before Discord
+        # connects, so no priority can change before it is noted.
+        await self.priority_pins.seed()
+
     @commands.Cog.listener()
     async def on_ready(self):
         print(f"{type(self).__name__} Cog ready.")
@@ -485,6 +526,8 @@ class Puzzles(commands.Cog):
             # right anything a restart or a failed write left out of step.
             self._sheet_files_task = asyncio.get_running_loop().create_task(
                 self.service.sync_all_sheet_files())
+            self._reference_tabs_task = asyncio.get_running_loop().create_task(
+                self.service.record_reference_pages())
 
     @commands.Cog.listener()
     async def on_guild_channel_delete(self, channel):
@@ -556,9 +599,9 @@ class Puzzles(commands.Cog):
             if channel_type == 'Hunt':
                 hunt = HuntJsonDb.get_by_attr(channel_id=ctx.channel.id,)
             if channel_type == 'Group':
-                tag_group = None
-                if channel_category is not None:
-                    tag_group = TagGroupJsonDb.get_by_attr(category_id=channel_category.id,)
+                # A group's chat answers for its own group, wherever it sits;
+                # any other channel for the group owning its category.
+                tag_group = self._tag_group_for_channel(ctx.channel)
                 if tag_group:
                     channel_type = tag_group.type
                     hunt = HuntJsonDb.get_by_attr(id=tag_group.hunt_id)
@@ -806,6 +849,72 @@ class Puzzles(commands.Cog):
         if puzzle is not None and tag_group.target_puzzle_id == puzzle.id:
             return tag_group
         return None
+
+    def _is_displaced_chat(self, group, channel) -> bool:
+        """Whether *channel* is *group*'s general chat and sits outside the
+        group's categories (a folded group's, or one moved when its category
+        went): the category there is not the group's."""
+        if group is None or group.chat_channel_id != channel.id:
+            return False
+        owner = self._category_group(channel)
+        return owner is None or owner.id != group.id
+
+    async def _refuse_displaced_chat(self, ctx, command) -> bool:
+        """For *command*, which works on every channel of a category: True,
+        having said why and what to do instead, when it was typed in a chat
+        outside its group's categories."""
+        group = self.get_tag_group(ctx)
+        if not self._is_displaced_chat(group, ctx.channel):
+            return False
+        await ctx.send(f":x: {self._displaced_chat_reason(ctx, group, command)} "
+                       f"Nothing was changed. {self._displaced_chat_next(ctx, group, command)}")
+        return True
+
+    def _displaced_chat_reason(self, ctx, group, command) -> str:
+        """Whose category the chat is in, and what *command* would do there."""
+        name, category = group.name, ctx.channel.category
+        owner = self._category_group(ctx.channel)
+        hunt = self.get_hunt(ctx)
+        assert hunt is not None  # a group's chat always resolves its hunt
+        if owner is not None:
+            where = f"{owner.name}'s category"
+        elif category is not None and (category.id == hunt.category_id
+                                       or self._owner_for_channel(ctx.channel)[0] is not None):
+            where = "the hunt's general category"
+        else:
+            return (f"This chat isn't in a category of {name}'s own, so `!{command}` can't "
+                    "be run from it.")
+        # !sync cannot say what there is the group's; the archive commands take the lot.
+        then = (f"can't tell which puzzles there are {name}'s" if command == "sync"
+                else "here would archive everything in it")
+        return f"This chat is in {where}, not one of {name}'s own, so `!{command}` {then}."
+
+    def _displaced_chat_next(self, ctx, group, command) -> str:
+        """What does work instead of *command* from a displaced chat."""
+        name = group.name
+        if category_layout.primary_category(ctx.guild, group) is not None:
+            return (f"Drag this chat back into {name}'s category, then run `!{command}` "
+                    "again.")
+        if command == "sync":
+            target = (PuzzleJsonDb.get_by_attr(id=group.target_puzzle_id)
+                      if group.target_puzzle_id else None)
+            channel = ctx.guild.get_channel(target.channel_id) if target else None
+            if channel is not None:
+                return (f"`!extract_target_to_category` in {channel.mention} gives {name} "
+                        "its own category, with this chat; then run `!sync` here.")
+            # No meta to extract: one puzzle at a time, with the group's usual tag.
+            tag = {"feeds": "feeds", "informs": "informs", "none": "groups_with"}[
+                TYPE_DEFAULTS[group.type]["default_edge"]]
+            return f"To add a puzzle to {name}, run `!{tag} {group.group_code}` in its channel."
+        owner = self._category_group(ctx.channel)
+        if owner is None:
+            return "To archive just this chat, run `!archive_channel` here."
+        chat = group_chat.channel(ctx.guild, owner)
+        where = (chat.mention
+                 if chat is not None and not self._is_displaced_chat(owner, chat)
+                 else "a puzzle's channel here")
+        return (f"To archive {owner.name}, run `!archive_group` in {where}; for this chat "
+                "alone, run `!archive_channel`.")
 
     def get_guild(self, ctx):
         if ctx is None:
@@ -1308,7 +1417,7 @@ class Puzzles(commands.Cog):
             group = (self._group_for_puzzle_channel(parent, parent_channel)
                      if parent_channel is not None else None)
             if group is not None and group.type == MINIMETA_GROUP_TYPE:
-                group = self._tag_group_for_channel(parent_channel)
+                group = self._category_group(parent_channel)
             if group is not None and group.type == MINIMETA_GROUP_TYPE:
                 group = None
             if parsed.is_list:
@@ -1719,12 +1828,23 @@ class Puzzles(commands.Cog):
         lines = [f"**Reconcile{only} — {verb.lower()}:**"]
         counts = report.counts()
         if counts:
-            lines += [f"- {kind}: {n}" for kind, n in sorted(counts.items())]
-        else:
+            lines += [f"- {kind}: {n}"
+                      + (" (nothing done, needs a person)" if kind in NEEDS_A_PERSON else "")
+                      for kind, n in sorted(counts.items())]
+        elif not report.failures:
+            # With a failure something may not have been looked at: don't say
+            # there is nothing to do.
             lines.append(f"- no {checked} changes needed")
         # The Meta Matching repair says what it did in full (old tab, notes).
         lines += [f":wrench: {a.detail}" for a in report.actions
                   if a.kind == "matching_tab_rebuilt"]
+        # Nothing was done for these: someone has to look, so name them.
+        # Cut short: a reply over Discord's 2000 characters is not sent at all.
+        unclear = [f":grey_question: {a.target}: {a.detail}" for a in report.actions
+                   if a.kind == "group_chat_unclear"]
+        lines += [line if len(line) <= 200 else line[:199] + "…" for line in unclear[:5]]
+        if len(unclear) > 5:
+            lines.append(f"…and {len(unclear) - 5} more groups with no clear chat")
         if report.orphan_channels:
             lines.append(f":wastebasket: {len(report.orphan_channels)} orphan channel"
                          f"{'s' if len(report.orphan_channels) != 1 else ''} "
@@ -1762,6 +1882,23 @@ class Puzzles(commands.Cog):
             lines.append(f"\n{line}" if line.startswith("**") else line)
         return "\n".join(lines)
 
+    @staticmethod
+    def _format_orphans_deleted(report, deleted, failed):
+        """What the orphan delete did, and what it left. The dashboard says the
+        same (orphansDeletedMessage in ReconcilePanel.tsx)."""
+        msg = f":white_check_mark: Deleted {deleted} orphan(s)."
+        channels, tabs = len(report.in_use_channels), len(report.in_use_tabs)
+        if channels or tabs:
+            kept = " and ".join(f"{n} {noun}{'' if n == 1 else 's'}"
+                                for n, noun in ((channels, "channel"), (tabs, "tab")) if n)
+            msg += f" {kept} {'was' if channels + tabs == 1 else 'were'} kept: in use now."
+        if failed:
+            msg += f" :warning: {failed} could not be deleted."
+        if report.in_use_unknown:
+            msg += (" :warning: I couldn't check what is in use, so nothing more was "
+                    "deleted. Run it again to finish.")
+        return msg
+
     @commands.hybrid_command(description="Reconcile Discord + Sheets against the DB (organiser only)")
     @app_commands.describe(
         mode="apply to fix what is found; leave empty for a report only",
@@ -1780,7 +1917,8 @@ class Puzzles(commands.Cog):
         `!reconcile apply` fixes mismatches; `!reconcile apply orphans` also deletes
         orphaned channels/tabs (with confirmation). Add `discord` or `sheets`, anywhere,
         to do only that half: `!reconcile apply sheets` makes no Discord change, and
-        `!reconcile apply discord` makes no Google Sheets call. In a files hunt it also
+        `!reconcile apply discord` makes no Google Sheets call. The Discord half also
+        makes, renames or moves home each group's general chat. In a files hunt it also
         checks each puzzle's file (missing, wrong folder, wrong name) and lists stray
         files, which are never deleted. Run in a hunt channel. Organisers/admins only."""
         hunt = self.get_hunt(ctx)
@@ -1808,10 +1946,7 @@ class Puzzles(commands.Cog):
             if await self._confirm_destructive(ctx, desc):
                 deleted, failed = await self.service.delete_orphans(
                     ctx.guild, hunt, report, part=run_part)
-                msg = f":white_check_mark: Deleted {deleted} orphan(s)."
-                if failed:
-                    msg += f" :warning: {failed} could not be deleted."
-                await ctx.send(msg)
+                await ctx.send(self._format_orphans_deleted(report, deleted, failed))
 
     @commands.hybrid_command(
         description="Add/refresh emoji glyphs on every target channel in this hunt")
@@ -2047,9 +2182,20 @@ class Puzzles(commands.Cog):
         target_group = TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id)
         if target_group:
             return target_group
-        return self._tag_group_for_channel(channel)
+        return self._category_group(channel)    # a puzzle's channel is no chat
 
     def _tag_group_for_channel(self, channel):
+        """The group a command typed in *channel* acts on: the group whose
+        general chat it is, else the group owning its category. The two differ
+        for a folded group's chat, and for a chat moved out of a category that
+        went away."""
+        if not isinstance(channel, discord.Thread):
+            chat_of = TagGroupJsonDb.get_by_chat_channel(channel.id)
+            if chat_of is not None:
+                return chat_of
+        return self._category_group(channel)
+
+    def _category_group(self, channel):
         """Resolve the tag_group owning a channel's category — primary category
         first, then the join table for solved/overflow categories."""
         if isinstance(channel, discord.Thread):
@@ -2070,8 +2216,9 @@ class Puzzles(commands.Cog):
         category or join table), else the hunt itself + HuntCategoryDb for a
         channel in a hunt-owned split/overflow category (unassigned puzzles
         after the hunt's general category splits). ``(None, None)`` when
-        nothing owns the category — legacy divider handling applies."""
-        tag_group = self._tag_group_for_channel(channel)
+        nothing owns the category — legacy divider handling applies. By the
+        category only, never by whose chat the channel is."""
+        tag_group = self._category_group(channel)
         if tag_group is not None:
             return tag_group, TagGroupCategoryDb
         if isinstance(channel, discord.Thread) or channel.category is None:
@@ -2106,7 +2253,9 @@ class Puzzles(commands.Cog):
             async with category_layout.layout_lock:
                 divider = self.get_solve_divider_position(None, channel.category)
                 if divider is not False:
-                    await channel.edit(position=divider + 1)
+                    await category_layout.place_channel(
+                        guild, channel.category, channel, category_layout.BELOW_LINE,
+                        reason="solved")
 
     async def _apply_unsolved_move(self, guild, channel):
         """Category-aware reposition of a just-unsolved channel: SPLIT (round- or
@@ -2126,10 +2275,9 @@ class Puzzles(commands.Cog):
             async with category_layout.layout_lock:
                 divider = self.get_solve_divider_position(None, channel.category)
                 if divider is not False:
-                    await channel.edit(position=divider)
-
-    def get_first_channel(self, ctx, category):
-        return _channels.first_channel_position(category)
+                    await category_layout.place_channel(
+                        guild, channel.category, channel, category_layout.ABOVE_LINE,
+                        reason="unsolved")
 
     def get_solve_divider_position(self, ctx, category):
         return _channels.solve_divider_position(category)
@@ -2147,8 +2295,10 @@ class Puzzles(commands.Cog):
             # Threads live inside a channel and can't be repositioned within a category.
             await ctx.send(":information_source: This is a thread, which can't be repositioned.")
             return
-        position = self.get_first_channel(ctx, channel.category)
-        await channel.edit(position=position)
+        async with category_layout.layout_lock:
+            await category_layout.place_channel(
+                self.get_guild(ctx), channel.category, channel, category_layout.TOP,
+                reason="move_to_top")
         await ctx.send(":white_check_mark: Channel moved to top of category")
 
     @commands.hybrid_command(description="Move the channel to the bottom of the unsolved section of the category (organisers only)",)
@@ -2194,8 +2344,8 @@ class Puzzles(commands.Cog):
 
         Usage: `!tidy_category`
         Example: `!tidy_category`
-        Run in any channel of the category. Puts the general channel (or an
-        unsolved meta target) first, then other non-puzzle channels, unsolved
+        Run in any channel of the category. Puts the general chat first, then an
+        unsolved meta target, then other non-puzzle channels, unsolved
         puzzles, the divider, and solved puzzles (a solved meta target heading
         them); each block keeps its order. Adds the divider first if a group's
         or hunt's category is missing one. Organisers/admins only."""
@@ -2216,16 +2366,16 @@ class Puzzles(commands.Cog):
             ch.id for ch in category.text_channels)
         puzzle_ids = set(solved_by_channel)
         solved_ids = {cid for cid, solved in solved_by_channel.items() if solved}
-        # The channel that heads the category: a round's meta target, a
-        # metaless group's chat channel, or the hunt's general channel.
-        pinned = None
-        tag_group = self._tag_group_for_channel(channel)
+        # What heads the category: a group's chat then its target (a group with
+        # a target), a metaless group's chat, or the hunt's general channel.
+        pinned = chat_first = None
+        tag_group = self._category_group(channel)
         if tag_group is not None and tag_group.has_target:
             target = PuzzleJsonDb.get_by_attr(id=tag_group.target_puzzle_id)
             pinned = target.channel_id if target is not None else None
+            chat_first = group_chat.channel_id(guild, tag_group)
         elif tag_group is not None:
-            chat = category_layout.group_chat_channel(guild, tag_group)
-            pinned = chat.id if chat is not None else None
+            pinned = group_chat.channel_id(guild, tag_group)
         else:
             hunt = HuntJsonDb.get_by_attr(category_id=category.id)
             pinned = hunt.channel_id if hunt is not None else None
@@ -2237,7 +2387,7 @@ class Puzzles(commands.Cog):
                            "shown it to me yet. Run `!tidy_category` again in a moment.")
             return
         moved = await category_layout.tidy_category(
-            guild, category, puzzle_ids, solved_ids, pinned)
+            guild, category, puzzle_ids, solved_ids, pinned, chat_first)
         lead = "Added the solved divider. " if added else ""
         if moved is None:
             await ctx.send(":information_source: This category has no solved "
@@ -2396,21 +2546,59 @@ class Puzzles(commands.Cog):
 
     async def _pick_tab(self, ctx, lead, tabs, footnote=""):
         """Offer *tabs* (register_tabs.FoundTab) as buttons; the one clicked, or
-        None when cancelled or timed out. A message holds 25 buttons."""
-        shown = tabs[:20]
-        view = ChoiceView(ctx.author.id, [
-            *((str(i), f"{t.title} · {t.place}"[:80], discord.ButtonStyle.primary)
-              for i, t in enumerate(shown)),
-            ("cancel", "Cancel", discord.ButtonStyle.secondary)], timeout=60.0)
-        more = (f"\n…and {len(tabs) - len(shown)} more: use `!register_sheet <tab name>`."
-                if len(tabs) > len(shown) else "")
-        view.message = await ctx.send(f"{lead}{more}{footnote}"[:1900], view=view,
-                                      allowed_mentions=discord.AllowedMentions.none())
-        await view.wait()
-        if view.value in (None, "cancel"):
-            await ctx.send(":x: Cancelled. Nothing was registered.")
-            return None
-        return shown[int(view.value)]
+        None when cancelled or timed out."""
+        at = await _pick_button(ctx, lead, [f"{t.title} · {t.place}" for t in tabs],
+                                "`!register_sheet <tab name>`", "Nothing was registered.", footnote)
+        return None if at is None else tabs[at]
+
+    # No mutex decorator: sheet_ops.add_template takes the puzzle's lock, and the
+    # menu below waits for a person.
+    @commands.command()
+    async def add_template(self, ctx, *, name: str = ""):
+        """*Add a ready-made sheet for a type of puzzle, such as a crossword.*
+
+        Usage: `!add_template` · `!add_template <template name>`
+        Example: `!add_template acrostic`
+        Run in the channel of a puzzle that isn't solved. The template is copied
+        beside the puzzle's own tab as "Acrostic (Puzzle)" and listed with its
+        sheets. Part of a name is enough. With no name, or one that fits several,
+        it offers them as buttons.
+        Dashboard: **Add a template** in the puzzle's drawer, under Sheets."""
+        puzzle = self.get_puzzle(ctx)
+        hunt = self.get_hunt(ctx)
+        if puzzle is None or hunt is None:
+            return await ctx.send(":x: Run this in a puzzle's channel.")
+        if puzzle.solved:
+            return await ctx.send(f":x: {TEMPLATE_REFUSALS['solved_no_sheets']}")
+        try:
+            templates = await self.service.list_templates()
+            if not templates:
+                raise RuntimeError("no_templates")
+            wanted = name.strip().strip('"').strip()
+            matches = sheet_templates.matching(templates, wanted)
+            if len(matches) == 1:
+                template = matches[0]
+            else:
+                if matches:
+                    lead = f"More than one template fits **{wanted}**. Which one?"
+                elif wanted:
+                    lead = f"No template is called **{wanted}**. Is it one of these?"
+                else:
+                    lead = f"Which template should **{puzzle.name}** have?"
+                offered = matches or templates
+                at = await _pick_button(ctx, lead, [t.title for t in offered],
+                                        "`!add_template <template name>`", "Nothing was added.")
+                if at is None:
+                    return None
+                template = offered[at]
+            async with ctx.typing():
+                await sheet_ops.add_template(self.service, ctx.guild, hunt, puzzle.id,
+                                             template.page_id, added_by=ctx.author.display_name)
+        except RuntimeError as exc:
+            if str(exc) not in TEMPLATE_REFUSALS:
+                raise
+            return await ctx.send(f":x: {TEMPLATE_REFUSALS[str(exc)]}")
+        return None  # the service announced it in this channel
 
     # -- The deliberate sheet moves (sheet engine stage 4) -----------------------
     #
@@ -3243,10 +3431,13 @@ class Puzzles(commands.Cog):
 
         Usage: `!sync`
         Example: `!sync`
-        Run in a group's main channel. Organisers/admins only.
+        Run in a group's main channel. Organisers/admins only. It does nothing from
+        a general chat that sits outside its own group's category (a folded group's).
         Aliases: `!sync_meta`, `!sync_feeders`."""
         if self.get_channel_type(ctx) not in GROUP_TYPES:
             await ctx.send(":x: This does not appear to be a main group channel")
+            return
+        if await self._refuse_displaced_chat(ctx, "sync"):
             return
         hunt = self.get_hunt(ctx)
         meta_category = ctx.channel.category
@@ -3879,6 +4070,10 @@ class Puzzles(commands.Cog):
                 ":exclamation: Category creation failed — server may be full or "
                 "the category already exists."
             )
+        elif code == "guild_full":
+            await ctx.send(
+                ":x: There is not enough space on the server to create a new group, "
+                "please inform the moderators. Nothing was created.")
         elif code == "no_group_file":
             await ctx.send(
                 ":x: The group named after `sheet=` has no spreadsheet to share, and "
@@ -3892,6 +4087,7 @@ class Puzzles(commands.Cog):
         "no_category_space": "its category could not be created (server full?)",
         "category_exists": "its category already exists",
         "no_space": "not enough room on the server",
+        "guild_full": "not enough room on the server",
         "no_group_file": "the group named after `sheet=` has no spreadsheet to share",
     }
 
@@ -4058,41 +4254,42 @@ class Puzzles(commands.Cog):
                 f"for {hunt.name} - {tag_group.name}"
             )
 
+    def _target_of_chat(self, ctx):
+        """``(group, its target)`` when this channel is a targeted group's own
+        general chat, where a convert is about that group; else (None, None)."""
+        group = self.get_tag_group(ctx)
+        if (group is None or not group.target_puzzle_id
+                or group.chat_channel_id != ctx.channel.id):
+            return None, None
+        target = PuzzleJsonDb.get_by_attr(id=group.target_puzzle_id)
+        return (group, target) if target is not None else (None, None)
+
     async def _run_convert_to_type(
         self, ctx, new_type, channel_type, *, error_if_not_meta, wrong_state_msg, success_msg,
     ):
-        """Shared body for the convert_to_meta/capstone/runaround/group/metapuzzle
-        bang commands: they differ only in the target group type, the resulting
+        """Shared body for the convert_to_meta/capstone/runaround/metapuzzle bang
+        commands (!convert_to_group asks a question first and has its own): they differ only in the target group type, the resulting
         channel type, which is_target state is valid to convert from
         (error_if_not_meta: True = metas only, False = non-metas only,
         None = any — convert_to_type promotes a bare puzzle in place), and the
-        wrong-state/success message text. Mirrors the web equivalent,
-        _convert_to_type_handler (bot/web/actions.py)."""
-        if (puzzle := self.get_puzzle(ctx)) is None:
+        wrong-state/success message text. *success_msg* is given the group, what
+        to call the puzzle, and the summary. Mirrors the web equivalent,
+        _convert_to_type_handler (bot/web/actions.py).
+
+        In a targeted group's own chat it acts on that group's target, except for
+        the one that only promotes a non-target (!convert_to_meta)."""
+        chat_group = None
+        if (puzzle := self.get_puzzle(ctx)) is None and error_if_not_meta is not False:
+            chat_group, puzzle = self._target_of_chat(ctx)
+        if puzzle is None:
             # A plain Group's chat channel has no puzzle: the promote commands
             # promote the group itself, as the dashboard's change-type does.
             tag_group = self.get_tag_group(ctx)
-            if (tag_group is not None and not tag_group.target_puzzle_id
-                    and new_type != "Group"):
+            if tag_group is not None and not tag_group.target_puzzle_id:
                 await self._promote_plain_group(ctx, tag_group, new_type)
                 return
             await ctx.channel.send(":x: This doesn't appear to be a puzzle.")
             return
-
-        # A Group convert that will DELETE the meta (the one the bot made with
-        # its round: see _target_is_bot_made) asks first (G5). No lock is held
-        # here (these commands take theirs below), so the prompt never blocks a
-        # dashboard write; the answer is re-checked under the lock (as L1 does).
-        expect_delete = None
-        if new_type == "Group":
-            expect_delete = self.service.group_convert_deletes_target(
-                ctx.guild, self.get_hunt(ctx), puzzle)
-            if expect_delete and not await self._confirm_destructive(
-                    ctx, f"Convert **{puzzle.name}** to a plain group? It is the meta the bot "
-                         "made with this group, so it is deleted: its sheet and its record. "
-                         "This channel becomes the group's general chat; its feeders stay "
-                         "in the group."):
-                return
 
         # Target + every member, in ONE sorted acquisition (H5) — the same set the
         # web convert routes and the delete/archive edges take. These commands
@@ -4101,30 +4298,30 @@ class Puzzles(commands.Cog):
         # puzzle is re-read under it, and its state checked there (G4), rather
         # than trusting the pre-lock snapshot.
         try:
-            tag_group, summary = await self._convert_to_type_locked(
-                ctx, puzzle, new_type, error_if_not_meta=error_if_not_meta,
-                wrong_state_msg=wrong_state_msg, expect_delete=expect_delete)
+            if chat_group is None:
+                tag_group, summary = await self._convert_to_type_locked(
+                    ctx, puzzle, new_type, error_if_not_meta=error_if_not_meta,
+                    wrong_state_msg=wrong_state_msg)
+            else:   # the chat's group is what was meant, so its target must still be this
+                tag_group, summary = await self._convert_to_type_locked(
+                    ctx, puzzle, new_type, require_target=chat_group.id)
         except RuntimeError as e:
+            if chat_group is not None and str(e) == "target_changed":
+                await ctx.send(f":x: {chat_group.name}'s target has just changed, so nothing "
+                               "was changed. Run the command again.")
+                return
             # A mini's refusal code ("is_mini") is spoken as its one sentence.
             await ctx.send(f":x: {MINI_REFUSALS.get(str(e), e)}")
-            return
-        if (new_type == "Group" and tag_group.target_puzzle_id != puzzle.id
-                and PuzzleJsonDb.get_by_attr(id=puzzle.id) is not None):
-            # The teardown DEMOTED the target rather than deleting it (it may be
-            # a real puzzle): this channel is still that puzzle's, and the
-            # service already re-rendered its pin as a plain puzzle. Re-typing
-            # it as the group's channel would post a round welcome here.
-            await ctx.send(f":white_check_mark: {tag_group.name} is now a plain group; "
-                           f"{puzzle.name} stays in it as an ordinary puzzle.")
             return
         self.set_tag_group(ctx, tag_group)
         self.set_channel_type(ctx, channel_type)
         await self.info(ctx, update=True)
-        await ctx.send(success_msg(tag_group, summary))
+        what = "this puzzle" if chat_group is None else puzzle.name
+        await ctx.send(success_msg(tag_group, what, summary))
 
     async def _convert_to_type_locked(self, ctx, puzzle, new_type, *, require_target=None,
                                       error_if_not_meta=None, wrong_state_msg="",
-                                      expect_delete=None):
+                                      on_target=None):
         """The locked core of the puzzle-keyed converts: the target + every
         member in ONE sorted acquisition (H5), the puzzle re-read under it, then
         service.convert_to_type. Returns ``(tag_group, summary)``.
@@ -4136,17 +4333,21 @@ class Puzzles(commands.Cog):
         refuses with RuntimeError(wrong_state_msg), as the web twin
         _convert_to_type_handler does.
 
-        ``require_target=<tag_group id>`` (!make_target's retype) refuses with
+        ``require_target=<tag_group id>`` (!make_target's retype, a convert typed
+        in the group's chat, and !convert_to_group, whose question named that
+        group) refuses with
         RuntimeError("target_changed") when, under the locks, the puzzle is no
         longer THAT group's target: convert_to_type would otherwise promote it
         into a NEW group of its own, or retype a different group.
 
-        ``expect_delete`` (a Group convert: whether the edge prompted for a
-        delete of the meta) refuses with RuntimeError when, under the locks,
-        service.group_convert_deletes_target answers otherwise: a delete
-        nobody confirmed, or a confirmed one that no longer holds (G5)."""
-        async with puzzles_lock(convert_lock_ids(puzzle_id=puzzle.id)):
-            puzzle = PuzzleJsonDb.get_by_attr(id=puzzle.id)
+        ``on_target`` ("keep" or "delete", !convert_to_group only) is what the
+        user chose for the puzzle; the service refuses a delete that no longer
+        applies ("no_category_keep_only"). A delete takes the puzzle's minis with
+        it, so it holds their locks too (run_group_locked's target_minis)."""
+        puzzle_id = puzzle.id
+
+        async def _convert(_group=None):
+            puzzle = PuzzleJsonDb.get_by_attr(id=puzzle_id)
             if puzzle is None:
                 raise RuntimeError("This puzzle no longer exists.")
             if error_if_not_meta is not None and puzzle.is_target != error_if_not_meta:
@@ -4155,13 +4356,66 @@ class Puzzles(commands.Cog):
                 owner = TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id)
                 if owner is None or owner.id != require_target:
                     raise RuntimeError("target_changed")
-            if expect_delete is not None and self.service.group_convert_deletes_target(
-                    ctx.guild, self.get_hunt(ctx), puzzle) != expect_delete:
-                raise RuntimeError(
-                    f"{puzzle.name} changed while you were deciding, so nothing was "
-                    "changed. Run `!convert_to_group` again.")
+            choice = {} if on_target is None else {"on_target": on_target}
             return await self.service.convert_to_type(
-                ctx.guild, self.get_hunt(ctx), puzzle, new_type)
+                ctx.guild, self.get_hunt(ctx), puzzle, new_type, **choice)
+
+        if on_target == "delete" and require_target is not None:
+            outcome = await run_group_locked(
+                require_target, _convert, extra_ids=frozenset({puzzle_id}), target_minis=True)
+            if outcome is GROUP_MISSING:
+                raise RuntimeError("target_changed")
+            if outcome is GROUP_BUSY:
+                raise RuntimeError("The group kept changing while I waited — try again.")
+            assert isinstance(outcome, tuple)
+            return outcome
+        async with puzzles_lock(convert_lock_ids(puzzle_id=puzzle_id)):
+            return await _convert()
+
+    async def _ask_on_target(self, ctx, puzzle, tag_group):
+        """What !convert_to_group should do with *puzzle*, *tag_group*'s target:
+        "keep", "delete" (confirmed a second time), or None for Cancel or no
+        answer. Takes no lock, so a waiting question never holds up a dashboard
+        write."""
+        short = self._short_name(puzzle.name, self._LABEL_PUZZLE_NAME_MAX)
+        group_short = self._short_name(tag_group.name, self._LABEL_GROUP_NAME_MAX)
+        choices = [("keep", self._button_label(f"Keep {short} in {group_short}"),
+                    discord.ButtonStyle.primary)]
+        text = f"Make {tag_group.name} a plain group — and what happens to {puzzle.name}?"
+        if self.service.can_delete_target(ctx.guild, tag_group):
+            choices.append(("delete", self._button_label(f"Delete {short}"),
+                            discord.ButtonStyle.danger))
+        else:
+            text += (f" {tag_group.name} has no Discord category of its own, so "
+                     f"{puzzle.name} can only be kept.")
+        choices.append(("cancel", "Cancel", discord.ButtonStyle.secondary))
+        view = ChoiceView(ctx.author.id, choices)
+        view.message = await ctx.send(text, view=view)
+        await view.wait()
+        if view.value != "delete":
+            return "keep" if view.value == "keep" else None
+        used = await self.service.target_chat_used(
+            ctx.guild, puzzle, ignore_message_id=ctx.message.id)
+        confirm = ConfirmView(ctx.author.id, confirm_label=self._button_label(f"Delete {short}"))
+        confirm.message = await ctx.send(
+            f"This deletes {puzzle.name}: its channel (and chat history), its sheet, "
+            "and its record."
+            + (" **People have posted in its chat.**" if used else "")
+            + " This can't be undone.", view=confirm)
+        await confirm.wait()
+        return "delete" if confirm.value else None
+
+    def _group_reply_channel(self, ctx, tag_group, deleted_channel_id):
+        """Where to answer a command that may have deleted the channel it was typed
+        in (or that channel's thread): *tag_group*'s general chat then, else the
+        hunt's general channel. *deleted_channel_id* None: nothing was deleted."""
+        here = (ctx.channel.id, getattr(ctx.channel, "parent_id", None))
+        if not deleted_channel_id or deleted_channel_id not in here:
+            return ctx
+        hunt = self.get_hunt(ctx)
+        assert hunt is not None  # a puzzle's channel always resolves its hunt
+        return (group_chat.channel(ctx.guild, tag_group)
+                or self.bot.get_channel(hunt.channel_id) or ctx)
 
     async def _retype_group_target(self, ctx, tag_group, target, new_type):
         """!make_target with a different type word, for a group that already has
@@ -4224,12 +4478,49 @@ class Puzzles(commands.Cog):
             f"{target.channel_mention or target.name}. Run `!make_target` in a puzzle's "
             f"channel to make that puzzle the {kind} instead.")
 
+    @staticmethod
+    def _choice_changed_text(tag_group):
+        """The answer to a choice of target that no longer applies, whatever changed."""
+        return (f":x: The group {tag_group.name} has changed since you were asked, so nothing was "
+                "changed. Run the command again.")
+
+    async def _ask_kept_target(self, ctx, tag_group, kept, new_type):
+        """Which puzzle becomes *tag_group*'s target: *kept*, a member with its
+        name, or a new one. Returns convert_tag_group_type's choice arguments,
+        or None for Cancel or no answer. Takes no lock."""
+        # Hybrid-friendly sending: the question can outlast a slash command's window.
+        if ctx.interaction and not ctx.interaction.response.is_done():
+            await ctx.defer()
+        word = _GROUP_TARGET_KIND.get(new_type, "target")
+        short = self._short_name(kept.name, self._LABEL_PUZZLE_NAME_MAX)
+        view = ChoiceView(ctx.author.id, [
+            ("kept", self._button_label(f"Make {short} the {word}"),
+             discord.ButtonStyle.primary),
+            ("new", f"Make a new {word}", discord.ButtonStyle.secondary),
+            ("cancel", "Cancel", discord.ButtonStyle.secondary),
+        ])
+        view.message = await ctx.send(
+            f"{kept.name} is already in this group. Make it the {word}?", view=view)
+        await view.wait()
+        if view.value == "kept":
+            return {"kept_puzzle_id": kept.id}
+        return {"new_target": True} if view.value == "new" else None
+
     async def _promote_plain_group(self, ctx, tag_group, new_type):
         """Bang twin of the web change_group_type route for a plain Group:
         the same locks (members via convert_lock_ids + group_lock, one sorted
         acquisition, re-taken if the members changed while waiting), the same
         re-read and already-done check under them, then
-        service.convert_tag_group_type."""
+        service.convert_tag_group_type. A member with the group's name is
+        asked about first (_ask_kept_target), with no lock held."""
+        choice: dict = {}
+        kept = self.service.kept_target_for(tag_group)
+        if kept is not None:
+            answer = await self._ask_kept_target(ctx, tag_group, kept, new_type)
+            if answer is None:
+                await ctx.send(":x: Cancelled — nothing changed.")
+                return
+            choice = answer
         hunt = self.get_hunt(ctx)
         group_id = tag_group.id
         kind = new_type.lower()
@@ -4238,15 +4529,24 @@ class Puzzles(commands.Cog):
 
         async def _promote(fresh):
             nonlocal summary
+            members_before.update(
+                p.id for p in PuzzleJsonDb.get_all_from_tag_group(fresh.id))
             fresh, summary = await self.service.convert_tag_group_type(
-                ctx.guild, hunt, fresh, new_type)
+                ctx.guild, hunt, fresh, new_type, **choice)
             tag_group_out[0] = fresh
 
         tag_group_out = [tag_group]
+        members_before: set[int] = set()
+        already = tag_group   # the group as last read under the lock
+
+        def _done(group):
+            nonlocal already
+            already = group
+            return group_type_done(group, new_type)
+
         try:
             outcome = await run_group_locked(
-                group_id, _promote, initial=tag_group,
-                done=lambda g: group_type_done(g, new_type))
+                group_id, _promote, initial=tag_group, done=_done)
             if outcome is GROUP_MISSING:
                 await ctx.send(":x: This group no longer exists.")
                 return
@@ -4254,7 +4554,12 @@ class Puzzles(commands.Cog):
                 await ctx.send(":x: The group kept changing while I waited — try again.")
                 return
             if outcome is GROUP_DONE:
-                await ctx.send(f":x: This group is already a {kind}.")
+                # A choice made about a group that has since got its target:
+                # nothing was done with it.
+                if choice and already.target_puzzle_id != choice.get("kept_puzzle_id"):
+                    await ctx.send(self._choice_changed_text(tag_group))
+                else:
+                    await ctx.send(f":x: This group is already a {kind}.")
                 return
             tag_group = tag_group_out[0]
         # SheetRefreshError subclasses RuntimeError: the promote is committed,
@@ -4263,21 +4568,28 @@ class Puzzles(commands.Cog):
             sheet_warning = exc
             tag_group = TagGroupJsonDb.get_by_attr(id=group_id) or tag_group
         except RuntimeError as e:
-            await ctx.send(f":x: {e}")
+            if str(e) == "choice_changed":
+                await ctx.send(self._choice_changed_text(tag_group))
+            else:
+                await ctx.send(f":x: {e}")
             return
         # Only reached after the under-lock re-read found the group.
         assert tag_group is not None
         self.set_tag_group(ctx, tag_group)
         self.set_channel_type(ctx, new_type)
-        meta = (PuzzleJsonDb.get_by_attr(id=tag_group.target_puzzle_id)
-                if tag_group.target_puzzle_id else None)
-        self.set_puzzle(ctx, meta)
-        # The promote adopts this group's chat channel as the meta's channel;
-        # refresh its pinned info as a meta channel.
-        if meta is not None and meta.channel_id == ctx.channel.id:
-            await self.info(ctx, update=True)
+        # This channel stays the group's general chat; the service made the target
+        # a channel of its own and refreshed the welcome pinned here.
+        target = (PuzzleJsonDb.get_by_attr(id=tag_group.target_puzzle_id)
+                  if tag_group.target_puzzle_id else None)
         text = (f":white_check_mark: I've converted this group into a {kind}. Other puzzles "
                 f"can now be tagged to it using its code {tag_group.group_code}.")
+        if target is not None:
+            word = _GROUP_TARGET_KIND.get(tag_group.type, "target")
+            where = target.channel_mention or target.name
+            if target.id in members_before:
+                text += f" {target.name} is its {word}, in {where}."
+            else:
+                text += f" Its {word} is a new puzzle, {target.name}, in {where}."
         if summary:
             text += f" {summary}"
         await ctx.send(text)
@@ -4511,7 +4823,8 @@ class Puzzles(commands.Cog):
         deletion = None   # the old target's delete outcome ("delete" only)
         try:
             outcome = await run_group_locked(group_id, _make, extra_ids=frozenset({puzzle_id}),
-                                             initial=tag_group)
+                                             initial=tag_group,
+                                             target_minis=old_target == "delete")
         # SheetRefreshError subclasses RuntimeError: the change is committed,
         # only a sheet is stale, so report success and warn.
         except SheetRefreshError as exc:
@@ -4567,13 +4880,15 @@ class Puzzles(commands.Cog):
 
         Usage: `!convert_to_meta`
         Example: `!convert_to_meta`
-        Run in the puzzle's channel. Organisers/admins only."""
+        Run in the puzzle's channel. Organisers/admins only. In a plain group's chat
+        it changes the group: a puzzle there with the group's name is offered as
+        its meta, or a new one is made."""
         await self._run_convert_to_type(
             ctx, "Metapuzzle", "Metapuzzle",
             error_if_not_meta=False,
             wrong_state_msg="This puzzle is already a metapuzzle.",
-            success_msg=lambda tag_group, summary: (
-                ":white_check_mark: I've converted this puzzle into a metapuzzle within the "
+            success_msg=lambda tag_group, what, summary: (
+                f":white_check_mark: I've converted {what} into a metapuzzle within the "
                 f"category, other puzzles can now be tagged to it using its meta code {tag_group.group_code}."
             ),
         )
@@ -4585,15 +4900,17 @@ class Puzzles(commands.Cog):
 
         Usage: `!convert_to_capstone`
         Example: `!convert_to_capstone`
-        Run in the puzzle's channel. A regular puzzle is promoted in place
-        (like !convert_to_meta, but straight to capstone); a meta's feeders
-        flip feeds → informs. Organisers/admins only."""
+        Run in the puzzle's channel, or a meta group's own general chat. A regular
+        puzzle is promoted in place (like !convert_to_meta, but straight to
+        capstone); a meta's feeders flip feeds → informs. Organisers/admins only.
+        In a plain group's chat it changes the group: a puzzle there with the
+        group's name is offered as its capstone, or a new one is made."""
         await self._run_convert_to_type(
             ctx, "Capstone", "Capstone",
             error_if_not_meta=None,
             wrong_state_msg="",
-            success_msg=lambda tag_group, summary: (
-                f":white_check_mark: I've converted this puzzle into a capstone. "
+            success_msg=lambda tag_group, what, summary: (
+                f":white_check_mark: I've converted {what} into a capstone. "
                 f"Other puzzles can inform it using its code {tag_group.group_code}. {summary}"
             ),
         )
@@ -4605,14 +4922,17 @@ class Puzzles(commands.Cog):
 
         Usage: `!convert_to_runaround`
         Example: `!convert_to_runaround`
-        Run in the puzzle's channel. A regular puzzle is promoted in place;
-        a meta keeps its membership edges. Organisers/admins only."""
+        Run in the puzzle's channel, or a meta group's own general chat. A regular
+        puzzle is promoted in place;
+        a meta keeps its membership edges. Organisers/admins only. In a plain group's
+        chat it changes the group: a puzzle there with the group's name is offered
+        as its runaround, or a new one is made."""
         await self._run_convert_to_type(
             ctx, "Runaround", "Runaround",
             error_if_not_meta=None,
             wrong_state_msg="",
-            success_msg=lambda tag_group, summary: (
-                f":white_check_mark: I've converted this puzzle into a runaround. {summary}"
+            success_msg=lambda tag_group, what, summary: (
+                f":white_check_mark: I've converted {what} into a runaround. {summary}"
             ),
         )
 
@@ -4623,20 +4943,76 @@ class Puzzles(commands.Cog):
 
         Usage: `!convert_to_group`
         Example: `!convert_to_group`
-        Run in a meta puzzle's channel. Deletes the meta (its sheet and record,
-        and its channel becomes the group's chat) only when it is the one the bot
-        made with the group: named like the group (or "name - meta", as `!r`
-        names it), in the group's own category, with no separate chat channel. It asks you to confirm first. Any other
-        meta stays in the group as an ordinary puzzle, with its channel and
-        sheet. Organisers/admins only."""
-        await self._run_convert_to_type(
-            ctx, "Group", "Group",
-            error_if_not_meta=True,
-            wrong_state_msg="This puzzle is not a meta and cannot be converted to a group.",
-            success_msg=lambda tag_group, summary: (
-                f":white_check_mark: I've converted this puzzle into a group. {summary}"
-            ),
-        )
+        Run in a meta puzzle's channel, or its group's general chat. Asks what
+        happens to the meta: **keep** it in the group as an ordinary puzzle, or
+        **delete** it (its channel and chat history, its sheet and its record; asks
+        you to confirm, and can't be undone). No answer changes nothing. The group's
+        general chat stays either way. A group with no Discord category of its own
+        can only keep it. Organisers/admins only."""
+        # Hybrid-friendly sending: the questions can outlast a slash command's window.
+        if ctx.interaction:
+            await ctx.defer()
+        puzzle = self.get_puzzle(ctx)
+        if puzzle is None:
+            _chat_group, puzzle = self._target_of_chat(ctx)
+        if puzzle is None:
+            await ctx.channel.send(":x: This doesn't appear to be a puzzle.")
+            return
+        # None when it is not a target: nothing to ask, and the check under the
+        # lock says so.
+        tag_group = TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id)
+        on_target = "keep"
+        if tag_group is not None:
+            on_target = await self._ask_on_target(ctx, puzzle, tag_group)
+            if on_target is None:
+                await ctx.send(":x: Cancelled — nothing changed.")
+                return
+
+        warning = None
+        summary = ""
+        try:
+            tag_group, summary = await self._convert_to_type_locked(
+                ctx, puzzle, "Group", error_if_not_meta=True,
+                wrong_state_msg="This puzzle is not a meta and cannot be converted to a group.",
+                require_target=tag_group.id if tag_group is not None else None,
+                on_target=on_target)
+        # SheetRefreshError subclasses RuntimeError: the change is saved.
+        except SheetRefreshError as exc:
+            warning = exc
+            if tag_group is not None:
+                tag_group = TagGroupJsonDb.get_by_attr(id=tag_group.id) or tag_group
+        except HttpError:
+            # As the web route: the change is saved before any sheet is written.
+            logger.exception("convert_to_group: sheet update failed for puzzle %s", puzzle.id)
+            warning = SheetRefreshError()
+        except RuntimeError as e:
+            await ctx.send(":x: " + {
+                "target_changed": (f"{puzzle.name} changed while you were deciding, so nothing "
+                                   "was changed. Run `!convert_to_group` again."),
+                "no_category_keep_only": (
+                    "The group has no Discord category of its own any more, so "
+                    f"{puzzle.name} can only be kept. Nothing was changed."),
+            }.get(str(e), str(e)))
+            return
+        assert tag_group is not None   # a puzzle that targets no group is refused above
+
+        text = f":white_check_mark: {tag_group.name} is now a plain group"
+        channel_gone = False
+        if on_target == "keep":
+            text += f"; {puzzle.name} stays in it as an ordinary puzzle."
+        elif warning is None:
+            channel_gone = True
+            text += f". {summary}"
+        else:
+            # A puzzle that was not fully deleted is told by the warning itself.
+            channel_gone = warning.channel_deleted is True
+            text += (f". {warning.old_target_deletion.note}"
+                     if channel_gone and warning.old_target_deletion is not None else ".")
+        reply = self._group_reply_channel(
+            ctx, tag_group, puzzle.channel_id if channel_gone else None)
+        await reply.send(text)
+        if warning is not None:
+            await reply.send(f":warning: {warning}")
 
     @commands.hybrid_command(description="Convert meta to a plain metapuzzle", )
     @is_organiser()
@@ -4645,14 +5021,16 @@ class Puzzles(commands.Cog):
 
         Usage: `!convert_to_metapuzzle`
         Example: `!convert_to_metapuzzle`
-        Run in a meta puzzle's channel; feeders revert to the 'feeds' edge.
-        Organisers/admins only."""
+        Run in a meta puzzle's channel, or its group's own general chat; feeders
+        revert to the 'feeds' edge.
+        Organisers/admins only. In a plain group's chat it changes the group, as
+        `!convert_to_meta` does there."""
         await self._run_convert_to_type(
             ctx, "Metapuzzle", "Metapuzzle",
             error_if_not_meta=True,
             wrong_state_msg="This puzzle is not a meta. Use `!convert_to_meta` to promote a feeder.",
-            success_msg=lambda tag_group, summary: (
-                f":white_check_mark: I've converted this puzzle into a metapuzzle. {summary}"
+            success_msg=lambda tag_group, what, summary: (
+                f":white_check_mark: I've converted {what} into a metapuzzle. {summary}"
             ),
         )
 
@@ -4664,6 +5042,7 @@ class Puzzles(commands.Cog):
 
         Usage: `!extract_target_to_category`
         Run in the meta's own target-puzzle channel. Organisers/admins only.
+        The group gets a general chat there, or keeps the one it has.
         Dashboard: "Extract to own category…" in the meta's menu in Arrange."""
         hunt = self.get_hunt(ctx)
         meta = self.get_tag_group(ctx)
@@ -4673,9 +5052,10 @@ class Puzzles(commands.Cog):
             return await ctx.send(
                 ":x: Run this in a metapuzzle's own target-puzzle channel "
                 "(not a feeder or group channel).")
+        warnings: list = []
         try:
             new_category = await self.service.extract_target_to_category(
-                ctx.guild, hunt, meta)
+                ctx.guild, hunt, meta, warnings=warnings)
         except RuntimeError as exc:
             messages = {
                 "already_own_category":
@@ -4691,6 +5071,7 @@ class Puzzles(commands.Cog):
         await ctx.send(
             f":white_check_mark: Extracted **{meta.name}** into its own category "
             f"**{new_category.name}**.")
+        await _send_warnings(ctx, warnings)
         # 13 December rule 1: it is its own thing in Discord now. If its sheet
         # is still in a file it shares with another group, OFFER to give it a
         # file of its own too. Never automatic: its link would change.
@@ -4729,6 +5110,8 @@ class Puzzles(commands.Cog):
         Usage: `!consolidate_to <destination-code> [sheets]`
         Run in the meta's own target-puzzle channel. Organisers/admins only.
         Not done lightly: it deletes this meta's category and moves its puzzles.
+        Its general chat moves too if anybody has posted in it; an unused one is
+        deleted.
         If the destination group has a spreadsheet of its own, this meta's
         puzzles that are in files of their own become tabs in it, and their
         links change. Add `sheets` to move tabs that are already in another
@@ -4750,9 +5133,19 @@ class Puzzles(commands.Cog):
         # consolidate_category): taken for each service call only, so it is
         # never held across the question below nor into fold_sheets, which
         # takes this puzzle's lock itself.
+        warnings: list = []
+        full = (f":x: Couldn't consolidate: the category **{dest.name}** is in is full, and it "
+                f"belongs to another group. Give **{dest.name}** its own category first, or "
+                f"choose another group.")
+
+        def refusal(exc):
+            if isinstance(exc, FoldRefused):
+                return f":x: Couldn't consolidate: {exc.message}"
+            return full if str(exc) == "destination_full" else f":x: Couldn't consolidate ({exc})."
         try:
             async with puzzles_lock([meta.target_puzzle_id]):
-                await self.service.consolidate_to(ctx.guild, hunt, meta, dest, force=False)
+                await self.service.consolidate_to(
+                    ctx.guild, hunt, meta, dest, force=False, warnings=warnings)
         except RuntimeError as exc:
             if str(exc) == "would_overflow":
                 if not await self._confirm_destructive(
@@ -4766,13 +5159,14 @@ class Puzzles(commands.Cog):
                 try:
                     async with puzzles_lock([meta.target_puzzle_id]):
                         await self.service.consolidate_to(
-                            ctx.guild, hunt, meta, dest, force=True)
+                            ctx.guild, hunt, meta, dest, force=True, warnings=warnings)
                 except RuntimeError as exc2:
-                    return await ctx.send(f":x: Couldn't consolidate ({exc2}).")
+                    return await ctx.send(refusal(exc2))
             else:
-                return await ctx.send(f":x: Couldn't consolidate ({exc}).")
+                return await ctx.send(refusal(exc))
         await ctx.send(
             f":white_check_mark: Consolidated **{meta.name}** into **{dest.name}**.")
+        await _send_warnings(ctx, warnings)
         # The sheets follow, where the destination has a file (rule 5). After
         # the channels, and holding no lock: sheet_ops takes each puzzle's.
         carried = await sheet_ops.fold_sheets(
@@ -4791,13 +5185,38 @@ class Puzzles(commands.Cog):
 
         Usage: `!convert_to_puzzle`
         Example: `!convert_to_puzzle`
-        Run in a meta puzzle's channel; other puzzles can no longer be tagged to it.
-        Organisers/admins only. Alias: `!convert_to_feeder`."""
+        Run in the meta puzzle's own channel, not its group's general chat; other
+        puzzles can no longer be tagged to it.
+        Its group ends, so the group's general chat is deleted: if it has one, you
+        are asked first. Organisers/admins only. Alias: `!convert_to_feeder`."""
+        # Hybrid-friendly sending: the question can outlast a slash command's window.
+        if ctx.interaction:
+            await ctx.defer()
         if (puzzle := self.get_puzzle(ctx)) is None:
-            await ctx.channel.send(":x: This doesn't appear to be a puzzle.")
+            _group, target = self._target_of_chat(ctx)
+            if target is None:
+                await ctx.channel.send(":x: This doesn't appear to be a puzzle.")
+                return
+            # The chat is deleted with its group, so not from inside it.
+            channel = ctx.guild.get_channel(target.channel_id)
+            if channel is None:
+                await ctx.send(f":x: Nothing was changed. {target.name}'s channel is gone: "
+                               "`!reconcile apply` makes it again. Then run this there.")
+                return
+            await ctx.send(f":x: Nothing was changed. Run this in {channel.mention}: it makes "
+                           f"{target.name} an ordinary puzzle and ends the group.")
             return
         elif puzzle.is_target is False:
             await ctx.channel.send(":x: This puzzle is already a feeder.")
+            return
+
+        # Asked with no lock held, so a waiting question never holds up a
+        # dashboard write; what was asked about is checked again under it.
+        asked = TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id)
+        if asked is not None and group_chat.channel(ctx.guild, asked) is None:
+            asked = None        # no chat to lose: nothing to ask
+        if asked is not None and not await self._confirm_group_chat_goes(ctx, puzzle, asked):
+            await ctx.send(":x: Cancelled — nothing changed.")
             return
 
         # Target + every member, in ONE sorted acquisition (H5) — the same set the
@@ -4808,12 +5227,21 @@ class Puzzles(commands.Cog):
         # commands this carries no with_puzzle_mutex, so this is its only
         # acquisition; the puzzle is re-read under it rather than trusting the
         # pre-lock snapshot.
+        warnings: list = []
         try:
             async with puzzles_lock(convert_lock_ids(puzzle_id=puzzle.id)):
                 puzzle = PuzzleJsonDb.get_by_attr(id=puzzle.id) or puzzle
-                await self.service.convert_to_puzzle(ctx.guild, self.get_hunt(ctx), puzzle)
+                if asked is not None:
+                    owner = TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id)
+                    if owner is None or owner.id != asked.id:
+                        await ctx.send(f":x: {puzzle.name} is no longer {asked.name}'s "
+                                       "target — nothing changed.")
+                        return
+                await self.service.convert_to_puzzle(
+                    ctx.guild, self.get_hunt(ctx), puzzle, warnings=warnings)
         except RuntimeError as e:
             await ctx.send(f":x: {e}")
+            await _send_warnings(ctx, warnings)
             return
         # Channel rename intentionally omitted (see convert_to_meta): the dashboard
         # label supersedes the name prefix and renames hit the strict rename bucket.
@@ -4822,6 +5250,20 @@ class Puzzles(commands.Cog):
         await ctx.send(
             ":white_check_mark: I've converted this puzzle into a feeder, other puzzles can no longer be tagged to it."
         )
+        await _send_warnings(ctx, warnings)
+
+    async def _confirm_group_chat_goes(self, ctx, puzzle, tag_group) -> bool:
+        """Ask before !convert_to_puzzle ends *tag_group*, which has a general chat.
+        True only on Convert."""
+        used = await self.service.group_chat_used(ctx.guild, tag_group)
+        confirm = ConfirmView(ctx.author.id, confirm_label="Convert to puzzle")
+        confirm.message = await ctx.send(
+            f"This makes {puzzle.name} an ordinary puzzle and ends the group "
+            f"{tag_group.name}: its general chat (and chat history) is deleted."
+            + (" **People have posted in its general chat.**" if used else "")
+            + " This can't be undone.", view=confirm)
+        await confirm.wait()
+        return confirm.value is True
 
     def get_settings(self, ctx):
         data = None
@@ -5338,6 +5780,16 @@ class Puzzles(commands.Cog):
             else:
                 PuzzleJsonDb.commit(settings)
 
+            if setting_key == "google_sheet_id" and isinstance(settings, HuntData):
+                # Another spreadsheet: the old one's tab id means nothing in it.
+                HuntJsonDb.set_reference_page(settings.id, None)
+                settings.reference_sheet_page_id = None
+                try:
+                    await self.service.ensure_reference_page(settings)
+                except Exception:
+                    logger.exception("update_settings: could not look for the Reference tab "
+                                     "of hunt %s", settings.id)
+
             # This escape-hatch command bypasses puzzle_service, so it must do its
             # own pin refresh + board push (the proper !status/!type/!priority
             # paths get both for free via service.update_puzzle_field).
@@ -5822,7 +6274,7 @@ class Puzzles(commands.Cog):
                 ("Solution", puzzle.solution),
                 ("Answers", progress),
                 ("Type", puzzle.puzzle_type),
-                ("Priority", format_priority(puzzle.priority)),
+                ("Priority", format_priority(shown_priority(puzzle))),
             ):
                 if value:
                     # A many-answer Solution passes the 1024-character field limit.
@@ -5908,7 +6360,8 @@ class Puzzles(commands.Cog):
         embed = self._welcome_embed(tag_group.name, dashboard, description,
                                     self.WELCOME_COLOUR_GROUP)
         code = tag_group.group_code
-        embed.set_footer(text=self._code_footer(code))
+        capstone = tag_group.type == "Capstone"
+        embed.set_footer(text=self._code_footer(code, capstone=capstone))
         if getattr(tag_group, "google_sheet_id", None):
             embed.add_field(
                 name="Links", inline=False,
@@ -5920,15 +6373,16 @@ class Puzzles(commands.Cog):
         )
         embed.add_field(
             name="Tagging (run in the other puzzle's channel)",
-            value=self._tagging_field_value(code, "group"),
+            value=self._tagging_field_value(code, "group", capstone=capstone),
             inline=False,
         )
-        embed.add_field(
-            name="Organisers",
-            value=("`!sync` tag every puzzle in this category into the group · "
-                   "`!make_target` in a member's channel makes it this group's meta"),
-            inline=False,
-        )
+        organisers = []
+        if not self._is_displaced_chat(tag_group, channel):    # !sync refuses there
+            organisers.append("`!sync` tag every puzzle in this category into the group")
+        if not tag_group.target_puzzle_id:
+            organisers.append("`!make_target` in a member's channel makes it this group's meta")
+        if organisers:
+            embed.add_field(name="Organisers", value=" · ".join(organisers), inline=False)
         if kwargs.get("update", False):
             return await self._refresh_pinned_info(channel, embed=embed)
         else:
@@ -6017,7 +6471,7 @@ class Puzzles(commands.Cog):
         embed.add_field(name="Google Drive", value=spreadsheet_url)
         embed.add_field(name="Status", value=format_status(puzzle_data.status) or "?")
         embed.add_field(name="Type", value=puzzle_data.puzzle_type or "?")
-        embed.add_field(name="Priority", value=format_priority(puzzle_data.priority) or "?")
+        embed.add_field(name="Priority", value=format_priority(shown_priority(puzzle_data)))
         await ctx.send(embed=embed)
         await self.info(ctx, update=True)
 
@@ -6077,12 +6531,13 @@ class Puzzles(commands.Cog):
                              description="Rename this group, its category and channel")
     @is_organiser()
     async def rename_group(self, ctx, *, group_name: str):
-        """*Rename this group and its Discord category/channel.*
+        """*Rename this group, its Discord category/channel and its general chat.*
 
         Usage: `!rename_group new name`
         Example: `!rename_group the wonderland`
         Run from the group's target-puzzle channel, or from a regular group's
-        channel. Organisers/admins only. Alias: `!rename_metapuzzle`.
+        channel. Its general chat (`<group>-general`) is renamed too.
+        Organisers/admins only. Alias: `!rename_metapuzzle`.
         Does NOT rename the target puzzle."""
         tag_group = self._resolve_group_for_rename(ctx)
         if tag_group is None:
@@ -6166,31 +6621,51 @@ class Puzzles(commands.Cog):
         await self.service.update_puzzle_field(hunt, puzzle, "puzzle_type", puzzle_type)
         await self.send_state(ctx, ctx.channel, puzzle, description=":white_check_mark: I've updated:" if puzzle_type else None)
 
-    @commands.hybrid_command(description="Update puzzle priority")
+    @commands.hybrid_command(description="Set how much this puzzle's (or group's) answer is needed")
     @app_commands.choices(priority=[
         app_commands.Choice(name="Low", value="low"),
         app_commands.Choice(name="Medium", value="medium"),
         app_commands.Choice(name="High", value="high"),
         app_commands.Choice(name="Very High", value="very high"),
+        app_commands.Choice(name="Follow what it feeds", value="follow"),
     ])
     @with_puzzle_mutex(wait=True)
     async def priority(self, ctx, *, priority: str):
-        """*Set this puzzle's priority.*
+        """*Set how much this puzzle's answer is needed.*
 
         Usage: `!priority value`
         Example: `!priority high`
-        One of: low, medium, high, very high. Run in the puzzle's channel."""
-        puzzle = self.get_puzzle(ctx)
-        if puzzle is None:
-            await self.send_not_puzzle_channel(ctx)
-            return
+        One of: low, medium, high, very high. A puzzle is always at least as high as
+        what it feeds. `!priority follow` undoes yours, and it follows that again.
+        Run in the puzzle's channel, or in a group's general chat for the group."""
         hunt = self.get_hunt(ctx)
+        puzzle = self.get_puzzle(ctx)
+        group = TagGroupJsonDb.get_by_chat_channel(ctx.channel.id) if puzzle is None else None
         try:
+            if group is not None:
+                await self._set_group_priority(ctx, hunt, group, priority)
+                return
+            if puzzle is None:
+                await self.send_not_puzzle_channel(ctx)
+                return
             await self.service.update_puzzle_field(hunt, puzzle, "priority", priority)
-        except ValueError:
-            await ctx.send(f":exclamation: Priority should be one of {self.PRIORITIES}, got \"{priority}\"")
+        except PriorityRefused as exc:
+            await ctx.send(f":exclamation: {priority_refusal(exc)}",
+                           allowed_mentions=discord.AllowedMentions.none())
             return
-        await self.send_state(ctx, ctx.channel, puzzle, description=":white_check_mark: I've updated:" if priority else None)
+        await self.send_state(ctx, ctx.channel, puzzle, description=":white_check_mark: I've updated:")
+
+    async def _set_group_priority(self, ctx, hunt, group, priority):
+        """`!priority` in a group's general chat. Raises PriorityRefused."""
+        if group.target_puzzle_id:
+            async with puzzle_lock(group.target_puzzle_id):
+                await self.service.set_group_priority(hunt, group, priority)
+        else:
+            await self.service.set_group_priority(hunt, group, priority)
+        shown = hunt_priorities(group.hunt_id).groups.get(group.id)
+        now = f" is now **{format_priority(shown.priority)}**" if shown is not None else " is updated"
+        await ctx.send(f":white_check_mark: {discord.utils.escape_markdown(group.name)}'s priority{now}.",
+                       allowed_mentions=discord.AllowedMentions.none())
 
     @commands.hybrid_command(aliases=["notes"], description="Show this puzzle's notes, or add a note if you pass text")
     @with_puzzle_mutex(wait=True)
@@ -7317,8 +7792,11 @@ class Puzzles(commands.Cog):
 
         Usage: `!archive_group`
         Example: `!archive_group`
-        Run in a channel of the group to archive. Admins/mods only.
+        Run in a channel of the group to archive. Admins/mods only. It does nothing
+        from a general chat that sits outside its own group's category.
         Bang-only: no web-dashboard equivalent, by design."""
+        if await self._refuse_displaced_chat(ctx, "archive_group"):
+            return False
         hunt_general_channel = self.get_hunt_channel(ctx)
         category = ctx.channel.category
         ignore_channels = []
@@ -7367,6 +7845,8 @@ class Puzzles(commands.Cog):
         Run in a channel of the category to archive; defaults to archiving into the hunt
         general channel. Admins/mods only. Usually called via `!archive_group`.
         Bang-only: no web-dashboard equivalent, by design."""
+        if await self._refuse_displaced_chat(ctx, "archive_category"):
+            return False
         if ignore_channels is None:
             ignore_channels = []
         if delete_channels is None:
@@ -7416,6 +7896,10 @@ class Puzzles(commands.Cog):
         thread_name = hunt_archive.thread_name_for_channel(channel)
         await hunt_archive.archive_and_delete_channel(
             ctx.bot, archive_to, webhook, channel, thread_name=thread_name)
+        # Any group's general chat, not only this category's: the group has none now.
+        chat_of = TagGroupJsonDb.get_by_chat_channel(channel.id)
+        if chat_of is not None:
+            TagGroupJsonDb.set_chat_channel(chat_of.id, None)
         return True
 
     @commands.command()
@@ -7426,6 +7910,8 @@ class Puzzles(commands.Cog):
         Usage: `!archive_solved_manually`
         Example: `!archive_solved_manually`
         Run in a channel of the hunt. Admins/mods only.
+        A group's general chat and an unsolved puzzle's channel are moved back,
+        never deleted.
         Bang-only: no web-dashboard equivalent, by design."""
         guild = ctx.guild
         hunt = self.get_hunt(ctx)
@@ -7438,26 +7924,43 @@ class Puzzles(commands.Cog):
         if hunt_category is None or solved_category is None:
             await ctx.send(":x: Couldn't find this hunt's category or its solved category.")
             return
-        last_position = 0
-        for hunt_channel in hunt_category.channels:
-            logger.debug(f"{hunt_channel.name} : {hunt_channel.position}")
-            if hunt_channel.position > last_position:
-                last_position = hunt_channel.position
+
+        async def to_the_end(channel):
+            async with category_layout.layout_lock:
+                await category_layout.place_channel(
+                    guild, hunt_category, channel, category_layout.END,
+                    reason="archive_solved_manually")
 
         # Delete the channels without many messages and move the others to the end of the main category
-        # TODO Look at the channel move method
         for channel in solved_category.channels:
             num_messages = len([m async for m in channel.history(limit=10)])
-            if num_messages > 7:
-                last_position += 1
+            try:
+                really_in = (await guild.fetch_channel(channel.id)).category_id
+            except discord.NotFound:
+                continue
+            if really_in != solved_category.id:
+                continue        # it has just left: only the cache still shows it here
+            puzzle = PuzzleJsonDb.get_by_attr(channel_id=channel.id)
+            if (TagGroupJsonDb.get_by_chat_channel(channel.id) is not None
+                    or (puzzle is not None and not puzzle.solved)):
+                # A group's general chat, or a puzzle still being worked on, is
+                # moved however quiet, under its own name.
+                await to_the_end(channel)
+            elif num_messages > 7:
                 # Category/position aren't rename-limited; apply them immediately,
                 # then defer the (strict-bucket) rename if necessary.
-                await channel.edit(category=hunt_category, position=last_position)
+                await to_the_end(channel)
                 await self.service.safe_rename(channel, "solved-" + channel.name)
             else:
                 await channel.delete(reason=self.DELETE_REASON)
         hunt_general_channel = self.get_hunt_channel(ctx)
-        await solved_category.delete(reason=self.DELETE_REASON)
+        left: list = []
+        await category_layout.delete_single_category(guild, hunt, solved_category.id, left=left)
+        if left:
+            await hunt_general_channel.send(
+                f":warning: Solved puzzles archived, but the category {left[0]} was not deleted: "
+                "a channel in it is still in use, or that couldn't be checked.")
+            return
         await hunt_general_channel.send(":white_check_mark: Solved puzzles successfully archived.")
 
     @commands.command()

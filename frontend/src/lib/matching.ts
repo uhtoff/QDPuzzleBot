@@ -258,6 +258,18 @@ export function formatExpected(c: MetaCount): string {
   return c.confirmed ? String(c.expected) : `${c.expected}?`;
 }
 
+/** The count in a group's header (By group and Arrange). With an Expect: the answers in
+ *  against it, as the Matching panel counts them (user, 2026-12-31). Without one, or on a
+ *  group that takes none: the solved feeders of those tagged. The group's own puzzles are
+ *  enough: an answer placed here belongs to a puzzle tagged here. */
+export function headerProgress(g: BoardGroup): { count: string; noun: "answers" | "feeders solved" } {
+  if (listedMetas([g], g.puzzles).length > 0) {
+    const c = groupCount(g, g.puzzles);
+    if (c.expected != null) return { count: `${c.assigned}/${formatExpected(c)}`, noun: "answers" };
+  }
+  return { count: `${g.num_solved_feeders}/${g.num_feeders}`, noun: "feeders solved" };
+}
+
 export function formatNeed(c: MetaCount): string {
   if (c.need == null) return "";
   const text = c.need < 0 ? `${-c.need} over` : String(c.need);

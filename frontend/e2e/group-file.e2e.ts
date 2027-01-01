@@ -174,7 +174,7 @@ test.describe("G. a group's file", () => {
   test("on a phone a group's heading keeps its name and code whole beside the file link @phone", async ({ page, api }) => {
     giveMidwayAFile(api);
     await openByGroup(page);
-    const heading = page.locator(".mantine-Accordion-item", { hasText: "feeders solved" }).first();
+    const heading = page.locator(".mantine-Accordion-item", { hasText: "3/8 answers" }).first();
     const link = heading.getByRole("link", { name: "Group file" });
     await expect(link).toHaveAttribute("href", FILE);
     // The icon alone: its words would take the room the name and code need.

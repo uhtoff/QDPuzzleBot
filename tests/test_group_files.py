@@ -90,6 +90,7 @@ def test_a_mock_puzzle_is_never_read_as_being_in_a_group_file():
 @patch(f"{SERVICE}.PuzzleJsonDb")
 def test_delete_in_a_group_file_removes_only_the_tab(PuzzleDb, TagGroupDb):
     cog = _cog()
+    cog.sheet_list = AsyncMock(return_value={"sheets": PLUM_TABS})
     cog.delete_sheet = AsyncMock()
     cog.delete_sheet_tab = AsyncMock()
     PuzzleDb.get_minis.return_value = []
@@ -411,6 +412,8 @@ async def test_the_targets_own_file_becomes_the_groups_file():
     target = _own_target()
     with _World(puzzles=[target]) as w:
         plum = make_round(id=7, name="Plum", target_puzzle_id=100)
+        w.gdb.groups_of_file.return_value = [plum]
+        w.cog.rename_file = AsyncMock()
 
         result = await w.svc.ensure_group_file(w.hunt, plum)
 
@@ -418,8 +421,10 @@ async def test_the_targets_own_file_becomes_the_groups_file():
         w.files.make_group.assert_called_once_with(10, "OWN100", 7, False)
         w.gdb.set_file.assert_called_once_with(7, "OWN100")
         assert plum.google_sheet_id == "OWN100"
-        # Nothing moved: no Sheets or Drive call at all.
-        assert w.cog.mock_calls == []
+        # Nothing moved: the one call gives the file the group's name.
+        # (set_*: the cog being pointed at the hunt, no request.)
+        assert [c for c in w.cog.mock_calls if not c[0].startswith("set_")] == [
+            call.rename_file("OWN100", "Plum")]
 
 
 @pytest.mark.asyncio
@@ -674,12 +679,13 @@ async def test_reconcile_files_a_group_file_by_its_targets_not_by_the_record(
     second = _in_plum(200, "Big Top Meta", 200, is_target=True)
     with _World(puzzles=[*_plum_puzzles(), second]) as w:
         w.gdb.groups_of_file.return_value = [
-            make_round(id=7, target_puzzle_id=100), make_round(id=8, target_puzzle_id=200)]
+            make_round(id=7, name="Plum", target_puzzle_id=100),
+            make_round(id=8, name="Big Top", target_puzzle_id=200)]
         w.by_id(100).solved, second.solved = True, both_solved
         w.files.group_files.return_value = [{"spreadsheet_id": PLUM, "in_solved_folder": recorded}]
         report = ReconcileReport()
         await w.svc._reconcile_group_file_folders(
-            w.hunt, {"found": {PLUM: ("Plum Meta", folder)}}, report, apply=apply)
+            w.hunt, {"found": {PLUM: ("Plum and Big Top", folder)}}, report, apply=apply)
 
         assert [a.kind for a in report.actions] == (["file_move"] if moves_to else [])
         if apply and moves_to:
@@ -922,3 +928,197 @@ def test_a_reconcile_that_cannot_read_the_moves_still_finishes():
         moves.overdue_in_hunt.side_effect = RuntimeError("db down")
         PuzzleService._report_overdue_sheet_moves(_files_hunt(), [], report)
     assert report.failures == []
+
+
+# --- the file's name (user, 2027-01-01): after its groups, never the target ------
+
+@pytest.mark.parametrize("names,kind,title", [
+    ([], None, None),
+    (["Plum"], None, "Plum"),
+    (["Plum"], "meta", "Plum's Meta Sheet"),
+    (["Plum"], "metameta", "Plum's Metameta Sheet"),
+    (["Plum"], "capstone", "Plum's Capstone Sheet"),
+    (["Plum"], "runaround", "Plum's Runaround Sheet"),
+    (["Plum", "Big Top"], None, "Plum and Big Top"),
+    (["Plum", "Big Top", "Olive"], None, "Plum, Big Top and 1 more"),
+    (["Plum", "Big Top", "Olive", "Fig"], None, "Plum, Big Top and 2 more"),
+])
+def test_group_file_title(names, kind, title):
+    assert loc.group_file_title(names, kind) == title
+
+
+@pytest.mark.parametrize("target,type_,title", [
+    ("Plum", "Round", "Plum's Meta Sheet"),
+    (" plum ", "Round", "Plum's Meta Sheet"),         # the same name: case and spacing do not count
+    ("Plum", "Capstone", "Plum's Capstone Sheet"),
+    ("Plum", "Runaround", "Plum's Runaround Sheet"),
+    ("Plum Meta", "Round", "Plum"),
+    (None, "Group", "Plum"),
+])
+def test_a_file_is_named_after_its_group_and_says_the_kind_only_when_the_target_has_the_same_name(
+        target, type_, title):
+    puzzles = [make_puzzle(id=100, name=target, is_target=True)] if target else []
+    with _World(puzzles=puzzles) as w:
+        w.pdb.get_all_from_tag_group.return_value = puzzles
+        group = make_round(id=7, name="Plum", target_puzzle_id=100 if target else 0)
+        group.type = type_
+        w.gdb.groups_of_file.return_value = [group]
+        assert w.svc._group_file_title(w.hunt, PLUM) == title
+
+
+def _named(w, *groups):
+    w.cog.rename_file = AsyncMock()
+    w.gdb.groups_of_file.return_value = list(groups)
+
+
+@pytest.mark.asyncio
+async def test_a_group_joining_a_file_adds_its_name():
+    plum, big_top = make_round(id=7, name="Plum"), make_round(id=8, name="Big Top", target_puzzle_id=200)
+    with _World(puzzles=[_in_plum(200, "Big Top Meta", 200, is_target=True)]) as w:
+        w.files.kind_of.return_value, w.files.row_of.return_value = "group", _row(False)
+        _named(w, plum, big_top)
+        await w.svc.ensure_group_file(w.hunt, big_top)
+        w.cog.rename_file.assert_awaited_once_with(PLUM, "Plum and Big Top")
+
+
+@pytest.mark.asyncio
+async def test_renaming_a_group_renames_its_file_and_a_drive_failure_does_not_undo_it():
+    plum = make_round(id=7, name="Plum")
+    plum.google_sheet_id = PLUM
+    with _World() as w:
+        _named(w, plum)
+        w.cog.rename_file.side_effect = RuntimeError("Drive 500")
+        w.svc.notifier = MagicMock(refresh_group_info=AsyncMock(), refresh_info=AsyncMock(),
+                                   board_changed=AsyncMock())
+        await w.svc.rename_group(None, w.hunt, plum, "Damson")
+        w.cog.rename_file.assert_awaited_once_with(PLUM, "Damson")
+        w.gdb.commit.assert_called_once_with(plum)
+
+
+@pytest.mark.asyncio
+async def test_renaming_a_group_with_no_file_renames_nothing():
+    with _World() as w:
+        _named(w)
+        w.svc.notifier = MagicMock(refresh_group_info=AsyncMock(), refresh_info=AsyncMock(),
+                                   board_changed=AsyncMock())
+        await w.svc.rename_group(None, w.hunt, make_round(id=7, name="Plum"), "Damson")
+        w.cog.rename_file.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_deleted_group_leaves_the_files_name():
+    with _World() as w:
+        _named(w, make_round(id=8, name="Big Top"))
+        w.files.row_of.return_value = {**_row(False), "forming_group_id": 7}
+        assert await w.svc.retire_group_file(w.hunt, PLUM) == "kept"
+        w.cog.rename_file.assert_awaited_once_with(PLUM, "Big Top")
+
+
+@pytest.mark.asyncio
+async def test_a_file_that_is_one_puzzles_again_takes_the_puzzles_name():
+    kid = _in_plum(4, "Kid", 41)
+    with _World(puzzles=[kid]) as w, patch(f"{SERVICE}._sync_sheet_files"):
+        _named(w)
+        w.pdb.get_by_attr.side_effect = lambda **kw: kid
+        assert await w.svc.retire_group_file(w.hunt, PLUM) == "own_again"
+        w.cog.rename_file.assert_awaited_once_with(PLUM, "Kid")
+
+
+@pytest.mark.asyncio
+async def test_taking_back_a_targets_file_gives_it_the_targets_name():
+    target = _own_target()
+    plum = make_round(id=7, name="Plum", target_puzzle_id=100)
+    plum.google_sheet_id = "OWN100"
+    with _World(puzzles=[target]) as w, patch(f"{SERVICE}._sync_sheet_files"):
+        _named(w, plum)
+        assert await w.svc.undo_group_file(w.hunt, plum) is True
+        w.cog.rename_file.assert_awaited_once_with("OWN100", "Plum Meta")
+
+
+@pytest.mark.asyncio
+async def test_a_fold_names_both_files_after_the_groups_now_in_them():
+    """Spies leaves PLUM (Olive is still there) for BIG, where Big Top is."""
+    target = _in_plum(200, "Spies Meta", 200, is_target=True)
+    target.google_sheet_id = "BIG"
+    spies = make_round(id=8, name="Spies", target_puzzle_id=200)
+    spies.google_sheet_id = PLUM
+    big_top = make_round(id=9, name="Big Top")
+    big_top.google_sheet_id = "BIG"
+    with _World(puzzles=[target]) as w:
+        _named(w)
+        w.files.row_of.return_value = {**_row(False), "forming_group_id": 8}
+        w.gdb.groups_of_file.side_effect = lambda _hunt, file: {
+            PLUM: [make_round(id=6, name="Olive")], "BIG": [spies, big_top]}[file]
+        await w.svc.settle_folded_group_file(w.hunt, spies, big_top)
+        assert sorted(c.args for c in w.cog.rename_file.await_args_list) == [
+            ("BIG", "Spies and Big Top"), (PLUM, "Olive")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("apply", [False, True])
+async def test_reconcile_names_a_group_file_after_its_groups(apply):
+    from bot.core.reconcile import ReconcileReport
+    with _World() as w:
+        names = {PLUM: "Plum", "RIGHT": "Olive"}
+        _named(w)
+        w.gdb.groups_of_file.side_effect = lambda _hunt, file: (
+            [make_round(id=7, name=names[file], target_puzzle_id=100)] if file in names else [])
+        w.files.group_files.return_value = [
+            {"spreadsheet_id": i, "in_solved_folder": 0} for i in (PLUM, "RIGHT", "NOBODYS")]
+        report = ReconcileReport()
+        await w.svc._reconcile_group_file_folders(w.hunt, {"found": {
+            PLUM: ("Plum Meta", "FOLDER"), "RIGHT": ("Olive", "FOLDER"),
+            "NOBODYS": ("Old", "FOLDER")}}, report, apply=apply)
+        assert [(a.kind, a.target, a.detail) for a in report.actions] == [
+            ("file_rename", "Plum", 'file is named "Plum Meta"')]
+        if apply:
+            w.cog.rename_file.assert_awaited_once_with(PLUM, "Plum")
+        else:
+            w.cog.rename_file.assert_not_awaited()
+
+
+def _hunt_files(w, **names):
+    """Drive holds *names* ({file: name}); each file is one plain group's, of that
+    id's name. Returns the groups, by file, for a test to rename."""
+    groups = {f: make_round(id=n, name=f, target_puzzle_id=0) for n, f in enumerate(names, 1)}
+    w.files.group_files.return_value = [{"spreadsheet_id": f} for f in names]
+    w.gdb.groups_of_file.side_effect = lambda _hunt, f: [groups[f]]
+    w.cog.rename_file = AsyncMock()
+    w.cog.list_folder = AsyncMock(side_effect=lambda folder: [
+        {"id": f, "name": n} for f, n in names.items()] if folder == "FOLDER" else [])
+    return groups
+
+
+@pytest.mark.asyncio
+async def test_after_a_change_only_a_file_whose_name_is_wrong_is_renamed_and_drive_is_read_once():
+    with _World() as w:
+        groups = _hunt_files(w, Plum="Plum", Olive="Old name")
+        await w.svc._settle_group_file_names(w.hunt)
+        w.cog.rename_file.assert_awaited_once_with("Olive", "Olive")
+        await w.svc._settle_group_file_names(w.hunt)           # nothing changed: no call at all
+        assert (w.cog.rename_file.await_count, w.cog.list_folder.await_count) == (1, 2)
+        groups["Plum"].name = "Damson"
+        await w.svc._settle_group_file_names(w.hunt)
+        assert w.cog.rename_file.await_args == call("Plum", "Damson")
+        assert (w.cog.rename_file.await_count, w.cog.list_folder.await_count) == (2, 2)
+
+
+@pytest.mark.asyncio
+async def test_a_rename_that_failed_is_tried_again_after_the_next_change():
+    with _World() as w:
+        _hunt_files(w, Plum="Old", Olive="Older")
+        w.cog.rename_file.side_effect = [RuntimeError("Drive 500"), None, None]
+        await w.svc._settle_group_file_names(w.hunt)           # never raises, and goes on to Olive
+        await w.svc._settle_group_file_names(w.hunt)
+        assert [c.args[0] for c in w.cog.rename_file.await_args_list] == ["Plum", "Olive", "Plum"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fails", [False, True])
+async def test_the_names_are_settled_with_the_matching_tab_even_when_that_fails(fails):
+    with _World() as w, patch(f"{SERVICE}.HuntJsonDb"):
+        w.svc.refresh_matching_tab = AsyncMock(
+            side_effect=RuntimeError("Sheets 500") if fails else None, return_value=[])
+        w.svc._settle_group_file_names = AsyncMock()
+        await w.svc.refresh_matching_tab_safe(w.hunt)
+        w.svc._settle_group_file_names.assert_awaited_once()

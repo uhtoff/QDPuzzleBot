@@ -59,6 +59,7 @@ EXPECTED = {
     ("POST", "/hunts/<uid>/metas"): "organiser",
     ("PATCH", "/hunts/<uid>/canvas"): "organiser",
     ("POST", "/tag_groups/<int:tag_group_id>/change-type"): "organiser",
+    ("GET", "/tag_groups/<int:tag_group_id>/change-type/preview"): "organiser",
     ("POST", "/tag_groups/<int:tag_group_id>/make-target"): "organiser",
     ("POST", "/tag_groups/<int:tag_group_id>/rename"): "organiser",
     ("DELETE", "/tag_groups/<int:tag_group_id>"): "organiser",
@@ -114,6 +115,7 @@ UNGATED_BY_DECISION = [
     ("POST", "/puzzles/<int:puzzle_id>/meta"),      # retag: Tag area, open on the bang edge
     ("POST", "/puzzles/<int:puzzle_id>/minis"),     # Create area
     ("POST", "/puzzles/<int:puzzle_id>/sheets"),    # Create area; only removal is gated
+    ("GET", "/sheet-templates"),                    # names of templates; the same for every hunt
     ("POST", "/puzzles/<int:puzzle_id>/solve"),
     ("POST", "/puzzles/<int:puzzle_id>/voice"),     # any hunt member, like !voice
     ("POST", "/puzzles/<int:puzzle_id>/unsolve"),
@@ -121,6 +123,8 @@ UNGATED_BY_DECISION = [
     ("POST", "/puzzles/<int:puzzle_id>/answers/expected"),
     # Matching is a whole-team job, like !feeders (anyone).
     ("POST", "/tag_groups/<int:tag_group_id>/expected_feeding_answers"),
+    # A priority is anyone's to set, like a puzzle's and !priority.
+    ("POST", "/tag_groups/<int:tag_group_id>/priority"),
     ("PATCH", "/puzzles/<int:puzzle_id>/answers/<int:answer_id>"),
     ("DELETE", "/puzzles/<int:puzzle_id>/answers/<int:answer_id>"),
     ("POST", "/puzzles/<int:puzzle_id>/given"),
@@ -224,6 +228,7 @@ UNGATED_REMAINDER = [
     ("GET", "/evidence"),
     ("GET", "/extension/csrf"),
     ("GET", "/extension/ws-ticket"),
+    ("GET", "/groups/<int:group_id>/chat"),
     ("GET", "/guilds"),
     ("GET", "/hunts"),
     ("GET", "/hunts/<uid>"),
@@ -247,6 +252,7 @@ UNGATED_REMAINDER = [
     ("PATCH", "/puzzles/<int:puzzle_id>"),
     ("PATCH", "/puzzles/<int:puzzle_id>/images"),
     ("POST", "/evidence"),
+    ("POST", "/groups/<int:group_id>/link"),
     ("POST", "/hunts/<uid>/evidence/ocr-preview"),
     ("POST", "/hunts/<uid>/media"),
     ("POST", "/hunts/<uid>/sheets"),

@@ -14,7 +14,8 @@ import functools
 import inspect
 import logging
 import re
-from typing import AbstractSet, Any, Callable, NamedTuple
+import time
+from typing import AbstractSet, Any, Callable, Literal, NamedTuple
 
 import discord
 import pytz
@@ -27,9 +28,9 @@ from bot.core.answers import (
 )
 from bot.core.given import GivenOnMini
 from bot.store.answer_data import AnswerData
-from bot.core import category_layout, category_order, drive_sharing, file_tabs, hunt_archive, media_gc, mod_invite, register_tabs, role_gate, sheet_location, sheet_moves, sheet_ops, voice
+from bot.core import category_layout, category_order, drive_sharing, file_tabs, group_chat, group_link, hunt_archive, media_gc, mod_invite, priority_facts, register_tabs, role_gate, sheet_location, sheet_moves, sheet_ops, sheet_templates, voice
 from bot.core.placements import (
-    answer_state, auto_place, effective_placements, eligible_targets, every_answer_has_a_meta,
+    answer_state, auto_place, effective_placements, eligible_targets,
     is_multi_answer, place, place_all, place_on_join, set_answer_feeds_nothing, set_puzzle_feeds_nothing, unplace, unplace_all,
 )
 from bot.core.constants import ADMIN_ROLES, STATUSES, PRIORITIES, UNSOLVED_STATUS, BACKSOLVED_STATUS, DEFAULT_HEADER_STYLE, HEADER_COMPACT, HEADER_FULL, HEADER_STYLES
@@ -37,9 +38,13 @@ from bot.store.puzzle_data import PuzzleData, AdditionalSheetData
 from bot.store.rollup_data import RollupData
 from bot.store.tag_group_data import MINIMETA_GROUP_TYPE, TagGroupData
 from bot.store.hunt_data import HuntData
-from bot.core.locks import group_file_lock, rollup_lock, puzzle_lock
+from bot.core.locks import (GROUP_BUSY, group_file_lock, hunt_create_lock, rollup_lock,
+                            puzzle_lock, register_lock, run_group_locked)
 from bot.core.team_name import clean_team_name
-from bot.core.errors import ChannelNameClash, SheetRefreshError
+from bot.core.errors import (
+    ChannelNameClash, FoldRefused, OldTargetNotDeleted, PriorityRefused,
+    SheetRefreshError,
+)
 from bot.core.sheet_tables import (
     EVIDENCE_TABLE_NAME, MATCHING_FEEDERS_TABLE_NAME, MATCHING_METAS_TABLE_NAME,
     AmbiguousTables, contribution_table_name, given_answers_table_name, given_minis_table_name, select_table,
@@ -57,6 +62,7 @@ from bot.core.sheet_location import Link, additional_sheet_location, hunt_sheet_
 from bot.core.target_glyph import GLYPHS, PRIMARY_MARKER, marked_name
 from bot.core.target_extract import select_extract_puzzles
 from bot.core import matching
+from bot.core.priority import rank
 from bot.core.refusals import evidence_target_refusal
 
 logger = logging.getLogger(__name__)
@@ -379,7 +385,8 @@ TARGET_GROUP_TYPES = tuple(t for t in GROUP_TYPES if t != "Group")
 
 
 class OldTargetDeletion(NamedTuple):
-    """What make_group_target's old_target="delete" did to the old target.
+    """What deleting a group's old target, as the user chose, did to it
+    (make_group_target's old_target="delete", convert_to_type's on_target="delete").
     *note* is the user-facing sentence both edges show."""
     deleted: bool
     note: str
@@ -441,14 +448,6 @@ def meta_puzzle_name_for(input_label, name):
     return name + CREATE_META_NAME_SUFFIX.get(input_label, "")
 
 
-def bot_made_meta_names(group_name):
-    """Every name the create command could have given the meta of a group
-    called *group_name* (one per create type that makes a meta, via
-    meta_puzzle_name_for), e.g. "Alpha" (`!mp`) and "Alpha - meta" (`!r`)."""
-    labels = (*TYPE_DEFAULTS, *GROUP_TYPE_INPUT_ALIASES)
-    return {n for label in labels if (n := meta_puzzle_name_for(label, group_name))}
-
-
 def default_source_mode_for(round_type):
     """The source_mode this stored type wants, or None if it wants the default."""
     mode = TYPE_DEFAULTS.get(round_type, {}).get("default_source_mode")
@@ -508,11 +507,16 @@ def feeds_targets(puzzle) -> list[PuzzleData]:
     return _feeds_targets_from(fed, puzzle.mini_of, puzzle.id)
 
 
-def _feeds_only_solved(targets) -> bool:
-    """True when there is at least one target and every one is solved: nothing
-    still open needs the puzzle feeding them. One open target is enough to keep
-    that puzzle's priority (user, 2026-12-27)."""
-    return bool(targets) and all(t.solved for t in targets)
+#: What is sent in place of a priority to go back to following.
+FOLLOW = "follow"
+
+
+def _known_priority(value: str) -> str:
+    """*value* as it is stored, or FOLLOW; raises PriorityRefused on any other."""
+    value = value.strip().lower()
+    if value != FOLLOW and value not in PRIORITIES:
+        raise PriorityRefused("bad_priority")
+    return value
 
 
 _GLYPH_CHARS = frozenset("".join(GLYPHS.values()) + PRIMARY_MARKER)
@@ -556,10 +560,14 @@ class PuzzleService:
         self._rename_tasks: set = set()
         # Per-hunt coalescing state for refresh_matching_tab_safe.
         self._matching_refresh: dict = {}
+        # {file id: the name a group's spreadsheet has in Drive, as last seen or given}.
+        self._group_file_names: dict = {}
         # Per-puzzle coalescing state for refresh_given_matching_safe, and the
         # scheduled tasks (held so they are not garbage-collected mid-run).
         self._given_matching_refresh: dict = {}
         self._given_matching_tasks: set = set()
+        # The templates last read, and when to read them again (monotonic).
+        self._templates: tuple[float, list] = (0.0, [])
 
     async def safe_rename(self, channel, name, ctx=None):
         """Rename a Discord channel without waiting out its rename limit.
@@ -717,13 +725,6 @@ class PuzzleService:
         is_primary = owning is not None and category_layout.primary_category(guild, owning) is not None
         return _with_suffix(marked_name(kind, clean, is_primary), suffix)
 
-    def _desired_target_channel_name(self, guild, hunt, group):
-        """Glyphed channel name a group's target puzzle should carry (no puzzle
-        object needed — the kind is derived from the group)."""
-        kind = self._target_kind(hunt, None, group=group)
-        is_primary = category_layout.primary_category(guild, group) is not None
-        return marked_name(kind, clean_channel_name(group.name), is_primary)
-
     async def _refresh_channel_glyph(self, guild, hunt, puzzle):
         """Rename *puzzle*'s channel to its desired glyphed name if it differs."""
         if guild is None or not getattr(puzzle, "channel_id", 0):
@@ -783,7 +784,8 @@ class PuzzleService:
         return category_layout._home_category(guild, home_group), home_group
 
     async def _reconcile_channel(self, guild, hunt, puzzle, report, *, apply, hunt_category_ids=(),
-                                 reserved_channel_ids=frozenset(), placements=None):
+                                 reserved_channel_ids=frozenset(), placements=None,
+                                 relinked=None):
         """Make the puzzle's Discord channel match the DB. Returns the list of
         actions taken/needed. Resolution order: keep+fix existing > relink named >
         create. Welcome is reposted ONLY when a brand-new channel is created.
@@ -800,7 +802,11 @@ class PuzzleService:
         line, is NOT moved here. It is recorded as {category id: (category,
         [(channel, solved)])} and the caller places each category's channels
         in one request (_apply_channel_placements). A loop of single moves
-        scatters them: see category_layout.apply_category_order."""
+        scatters them: see category_layout.apply_category_order.
+
+        ``relinked`` (a set) collects the channels step 2 gives to a puzzle,
+        report-only runs included: they are spoken for, so the group chat step
+        does not count them as belonging to nothing."""
         async def place(channel) -> bool:
             if category is None:
                 return False
@@ -856,6 +862,8 @@ class PuzzleService:
         if existing is not None:
             actions.append(ReconcileAction("channel_relink", puzzle.name,
                                            f"-> #{existing.id}"))
+            if relinked is not None:
+                relinked.add(existing.id)
             if apply:
                 if category is not None and (
                         getattr(existing, "category", None) is not category
@@ -882,9 +890,12 @@ class PuzzleService:
                 if placements is not None:
                     await place(text_channel)
                 else:
-                    divider = solve_divider_position(category)
-                    if divider is not False:
-                        await text_channel.edit(position=divider)
+                    async with category_layout.layout_lock:
+                        # With no solved line it is at the end already.
+                        if solve_divider_position(category) is not False:
+                            await category_layout.place_channel(
+                                guild, category, text_channel, category_layout.ABOVE_LINE,
+                                reason="reconcile")
             puzzle.channel_id = text_channel.id
             puzzle.channel_name = text_channel.name
             puzzle.channel_mention = text_channel.mention
@@ -896,7 +907,7 @@ class PuzzleService:
         return actions
 
     @staticmethod
-    async def _apply_channel_placements(guild, placements, report) -> None:
+    async def _apply_channel_placements(guild, placements, report, tops=None) -> None:
         """Put the channels a reconcile found out of place into their
         categories: ONE bulk update per category, computed once from the
         channels as they are before anything moves. Unsolved ones go just
@@ -909,11 +920,18 @@ class PuzzleService:
         which has not caught up with the move before, so with several channels
         to place they landed on either side of the line at random (user,
         2026-12-25; the same fault tidy_category had on 2026-11-23). One
-        category failing is recorded and the rest are still placed."""
+        category failing is recorded and the rest are still placed.
+
+        *tops* ({category id: [channel]}): the chats the run has just put on
+        top of their categories. The cache may not show that yet, so each is
+        named as the top of its own category and left out of every other."""
+        tops = tops or {}
+        placed_tops = {ch.id for chats in tops.values() for ch in chats}
         for category, items in (placements or {}).values():
             try:
                 await PuzzleService._place_channels_together(
-                    guild, category, items, reason="reconcile")
+                    guild, category, items, reason="reconcile",
+                    top=tops.get(category.id, []), away=placed_tops)
             except Exception as error:  # noqa: BLE001
                 logger.exception("reconcile: could not place the channels of category %s",
                                  getattr(category, "id", "?"))
@@ -921,17 +939,20 @@ class PuzzleService:
                     f"channels of {getattr(category, 'name', None) or 'a category'}", error)
 
     @staticmethod
-    async def _place_channels_together(guild, category, items, *, reason) -> None:
+    async def _place_channels_together(guild, category, items, *, reason, top=(),
+                                       away: "set | frozenset" = frozenset()) -> None:
         """Put *items* ([(channel, solved)]) into *category* in ONE bulk update
         (category_layout.apply_category_order): unsolved ones just above the
         solved line, solved ones at the end, all at the end when there is no
         line; every other channel of the category keeps its order. Computed
         once, from the channels as they are before anything moves. Raises when
-        a request fails; the channels of the requests before it have moved."""
+        a request fails; the channels of the requests before it have moved.
+        *top* goes above everything, wherever the cache shows it; *away* are
+        channels the cache may still show here that have gone to another."""
         if not items:
             return
         async with category_layout.layout_lock:
-            placed = {ch.id for ch, _ in items}
+            placed = {ch.id for ch, _ in items} | {ch.id for ch in top} | set(away)
             staying = sorted((ch for ch in category.text_channels if ch.id not in placed),
                              key=category_layout._sibling_order)
             unsolved = [ch for ch, solved in items if not solved]
@@ -941,7 +962,8 @@ class PuzzleService:
                 ordered = staying + unsolved + solved
             else:
                 ordered = staying[:line] + unsolved + staying[line:] + solved
-            await category_layout.apply_category_order(guild, category, ordered, reason=reason)
+            await category_layout.apply_category_order(
+                guild, category, list(top) + ordered, reason=reason)
 
     # How long to wait for channels just moved by a bulk update to show in the
     # guild cache under their new category (the CHANNEL_UPDATE events normally
@@ -1297,8 +1319,8 @@ class PuzzleService:
             logger.exception("reconcile: could not read overdue sheet moves")
 
     async def _reconcile_group_file_folders(self, hunt, files_check, report, *, apply) -> None:
-        """Each group's file is in the Solved folder once every group in it has
-        a solved target, else in the hunt's. Decided from the targets as they
+        """Each group's file is named after its groups, and is in the Solved
+        folder once every group in it has a solved target, else in the hunt's. Decided from the targets as they
         are, not from sheet_files' record, which is wrong when a solve's own
         move (_settle_group_file_folder) half failed; apply puts the record
         right too. A file no group names is judged by the record. Only a file
@@ -1325,6 +1347,13 @@ class PuzzleService:
                 if solved is None:
                     solved = recorded
                 want = hunt.solved_folder_id if solved else hunt.drive_folder_id
+                title = self._group_file_title(hunt, row["spreadsheet_id"])
+                if title and name != title:
+                    report.actions.append(ReconcileAction(
+                        "file_rename", title, f'file is named "{name}"'))
+                    if apply:
+                        await gsheet_cog.rename_file(row["spreadsheet_id"], title)
+                        self._group_file_names[row["spreadsheet_id"]] = title
                 if folder != want:
                     report.actions.append(ReconcileAction(
                         "file_move", name or row["spreadsheet_id"],
@@ -1334,9 +1363,157 @@ class PuzzleService:
                 if apply and solved != recorded:
                     SheetFilesDb.set_in_solved_folder(hunt.id, row["spreadsheet_id"], solved)
             except Exception as error:  # noqa: BLE001
-                logger.exception("reconcile: could not move group file %s",
+                logger.exception("reconcile: could not mend group file %s",
                                  row["spreadsheet_id"])
                 report.add_failure(f"group file ({name})", error)
+
+    async def _reconcile_group_chats(self, guild, hunt, rounds, report, *, apply,
+                                     found, relinked, tops) -> set:
+        """Mend each group's general chat: adopt, move home, rename, make.
+        Returns the ids of the channels that are, or may be, a chat: none of
+        them is an orphan.
+
+        *found* is group_chat.adoptable's answer from before the puzzle step.
+        An apply takes each group under the locks a delete or a change of type
+        holds, and reads it again there, so one that has gone, been folded or
+        been renamed since is treated as it is now. It takes the hunt's create
+        lock too, which a group being made holds until its chat is recorded. A
+        report takes no lock. An archived hunt's chats are adopted and
+        otherwise left alone.
+
+        Runs before the channel placements, while the cache still shows every
+        category as it is; *tops* collects the chats put on top for them."""
+        kept = {chat.id for chat in found.values()}
+        for tag_group in rounds:
+            taken = {chat.id for gid, chat in found.items() if gid != tag_group.id}
+
+            async def step(group, taken=taken):
+                await self._reconcile_group_chat(
+                    guild, hunt, group, report, apply=apply,
+                    taken=taken | relinked, kept=kept, tops=tops)
+
+            async def locked_step(group, step=step):
+                async with hunt_create_lock(hunt.id):
+                    # Again: whoever held it may have just recorded the chat.
+                    fresh = TagGroupJsonDb.get_by_attr(id=group.id)
+                    if fresh is not None:
+                        await step(fresh)
+
+            try:
+                # Before the step, so that one which fails cannot leave what may be
+                # a plain group's chat on the orphan list, which gets deleted.
+                if (not tag_group.chat_channel_id and not tag_group.has_target
+                        and tag_group.id not in found):
+                    try:
+                        spares = group_chat.spare_channels(guild, tag_group, taken | relinked)
+                    except Exception:
+                        # Which of them may be the chat is not known: keep them all.
+                        home = category_layout.primary_category(guild, tag_group)
+                        kept.update(ch.id for ch in (home.text_channels if home else ()))
+                        raise
+                    kept.update(ch.id for ch in spares)
+                if not apply:
+                    await step(tag_group)
+                elif await run_group_locked(
+                        tag_group.id, locked_step, initial=tag_group) is GROUP_BUSY:
+                    raise RuntimeError("the group kept changing; run reconcile again")
+            except Exception as error:  # noqa: BLE001
+                logger.exception("reconcile: failed for the chat of group %s", tag_group.id)
+                report.add_failure(f"group chat ({tag_group.name})", error)
+        return kept
+
+    async def _reconcile_group_chat(self, guild, hunt, group, report, *, apply,
+                                    taken, kept, tops) -> None:
+        """One group's chat, for a report and an apply alike: see
+        _reconcile_group_chats. Every group with its own category has one; a
+        folded group or a meta made in place keeps what it has and is given
+        none. *taken*: channels spoken for elsewhere. A failure to move or
+        place is recorded here and the rest is still done; others raise."""
+        label = f"group chat ({group.name})"
+        mend = not hunt.archived
+        made = False
+        async with category_layout.layout_lock:
+            home = category_layout.primary_category(guild, group)
+            chat = group_chat.channel(guild, group)
+            stored = group.chat_channel_id
+            if chat is None and stored and await self._channel_exists(guild, stored):
+                kept.add(stored)    # only the cache is behind: leave it alone
+                return
+            if chat is None and not stored:
+                chat = group_chat.find_existing(guild, group, taken)
+                if chat is not None and apply:
+                    TagGroupJsonDb.set_chat_channel(group.id, chat.id)
+                    group.chat_channel_id = chat.id
+            if chat is None:
+                if home is None:
+                    return
+                if not group.has_target and not stored:
+                    # Never recorded. One of these is probably the chat: making another would
+                    # leave it an orphan, and orphans get deleted.
+                    spares = group_chat.spare_channels(guild, group, taken)
+                    if spares:
+                        kept.update(ch.id for ch in spares)
+                        if mend:
+                            report.add("group_chat_unclear", group.name,
+                                       "no chat made, as one of these may be it: "
+                                       + ", ".join(f"#{ch.name}" for ch in spares[:5])
+                                       + (f" and {len(spares) - 5} more"
+                                          if len(spares) > 5 else ""))
+                        return
+                if not mend:
+                    return
+                report.add("group_chat_create", group.name,
+                           f"#{group_chat.new_name(home, group.name)}")
+                if not apply:
+                    return
+                chat = await group_chat.make(guild, group, home, position=0)
+                made = True
+            kept.add(chat.id)
+            if not mend:
+                return
+            move = False
+            if not made and home is not None and chat.category_id not in (
+                    {group.category_id} | {row.category_id for row
+                                           in TagGroupCategoryDb.get_for_group(group.id)}):
+                move = True
+                report.add("group_chat_move", group.name, f"#{chat.name} -> {home.name}")
+            # Where the chat is, or is going to be: its name is judged there.
+            category = home if made or move else chat.category
+            if apply and home is not None and (made or move):
+                # On top, and in one request: see category_layout.apply_category_order.
+                others = sorted((ch for ch in home.text_channels if ch.id != chat.id),
+                                key=category_layout._sibling_order)
+                try:
+                    await category_layout.apply_category_order(
+                        guild, home, [chat] + others, reason="reconcile")
+                except Exception as error:  # noqa: BLE001
+                    logger.exception("reconcile: could not place the chat of group %s",
+                                     group.id)
+                    report.add_failure(label, error)
+                    if move:
+                        category = chat.category   # it stayed where it was
+                if made or category is home:
+                    tops.setdefault(home.id, []).append(chat)
+        if made:
+            if self.notifier is not None:
+                await self.notifier.welcome(
+                    guild, hunt, tag_group=group, puzzle=None, channel=chat)
+            return
+        want = group_chat.name_for(chat, group.name, category)
+        if self.needs_rename(chat, want):
+            report.add("group_chat_rename", group.name, f"{chat.name} -> {want}")
+            if apply:
+                await self.safe_rename(chat, want)
+
+    @staticmethod
+    async def _channel_exists(guild, channel_id) -> bool:
+        """Ask Discord, not the cache, which lags a channel just made. Only
+        "not found" is a no; any other failure raises."""
+        try:
+            await guild.fetch_channel(channel_id)
+        except discord.NotFound:
+            return False
+        return True
 
     @syncs_sheet_files()
     async def reconcile(self, guild, hunt, *, apply, part=PART_ALL):
@@ -1365,9 +1542,14 @@ class PuzzleService:
         rounds = TagGroupJsonDb.get_all(hunt.id)
         hunt_category_ids: frozenset = frozenset()
         reserved_channel_ids: frozenset = frozenset()
+        found_chats: dict = {}     # {group id: the chat adoption finds for it}
+        relinked: set = set()
         if do_discord:
             hunt_category_ids = self._hunt_category_ids(hunt, rounds)
-            reserved_channel_ids = self._reserved_channel_ids(guild, hunt, puzzles, rounds)
+            # Found before any puzzle looks for a channel, so none takes a chat.
+            found_chats = group_chat.adoptable(guild, rounds)
+            reserved_channel_ids = self._reserved_channel_ids(
+                guild, hunt, puzzles, rounds) | {ch.id for ch in found_chats.values()}
 
         # Each puzzle is checked by where its sheet is, not by the hunt's mode:
         # a file of its own against the hunt's Drive folders, a tab of the
@@ -1391,6 +1573,7 @@ class PuzzleService:
                     "reconcile: could not pre-fetch tab snapshot; falling back to "
                     "per-puzzle tab lookups")
                 present_ids = None
+        tabs_before = await self._main_tab_ids(hunt, present_ids) if do_sheets else None
 
         group_tabs: dict = {}    # {group file id: its tab ids, or None when unreadable}
         # Channels to put in place, by category: placed together after the
@@ -1403,7 +1586,7 @@ class PuzzleService:
                             guild, hunt, puzzle, report, apply=apply,
                             hunt_category_ids=hunt_category_ids,
                             reserved_channel_ids=reserved_channel_ids,
-                            placements=placements):
+                            placements=placements, relinked=relinked):
                         report.actions.append(action)
                 if not do_sheets:
                     pass
@@ -1422,8 +1605,13 @@ class PuzzleService:
                 logger.exception("reconcile: failed for puzzle %s", puzzle.name)
                 report.add_failure(puzzle.name, error)
 
+        chat_ids: set = set()
         if do_discord:
-            await self._apply_channel_placements(guild, placements, report)
+            tops: dict = {}
+            chat_ids = await self._reconcile_group_chats(
+                guild, hunt, rounds, report, apply=apply,
+                found=found_chats, relinked=relinked, tops=tops)
+            await self._apply_channel_placements(guild, placements, report, tops)
             try:
                 if await category_order.settle(guild, hunt, apply=apply):
                     report.add("category_order", hunt.name, "finished categories go last")
@@ -1490,31 +1678,22 @@ class PuzzleService:
 
         if do_discord:
             self._collect_orphan_channels(
-                guild, hunt, puzzles, report, hunt_category_ids, rounds)
+                guild, hunt, puzzles, report, hunt_category_ids, rounds, chat_ids)
         if do_sheets:
-            await self._collect_orphan_tabs(hunt, puzzles, report)
+            await self._collect_orphan_tabs(hunt, report, tabs_before)
         return report
 
     @staticmethod
     def _reserved_channel_ids(guild, hunt, puzzles, rounds):
         """Channels reconcile must never hand to a puzzle: every puzzle's own
-        channel, the hunt's general channel, and each group's chat channel (the
-        chat in its category, metaless or targeted, or a channel-home group's
-        channel)."""
+        channel, the hunt's general channel, each group's stored chat, and a
+        channel-home group's channel."""
         ids = {p.channel_id for p in puzzles if p.channel_id}
         if getattr(hunt, "channel_id", None):
             ids.add(hunt.channel_id)
-        target_channel_ids = {p.id: p.channel_id for p in puzzles}
         for group in rounds:
-            # A metaless group's chat, or the chat a targeted group kept (never
-            # the target's own channel, which is reserved above as a puzzle's).
             if guild is not None:
-                # 0, not None, when the target isn't in hand: every hunt puzzle
-                # is in `puzzles`, so there is nothing left to look up.
-                target_channel_id = target_channel_ids.get(
-                    getattr(group, "target_puzzle_id", 0)) or 0
-                chat = category_layout.group_chat_channel(
-                    guild, group, target_channel_id=target_channel_id)
+                chat = group_chat.channel(guild, group)
                 if chat is not None:
                     ids.add(chat.id)
             if getattr(group, "category_id", None):
@@ -1538,13 +1717,16 @@ class PuzzleService:
         ids.update(row.category_id for row in HuntCategoryDb.get_for_group(hunt.id))
         return frozenset(cid for cid in ids if cid)
 
-    def _collect_orphan_channels(self, guild, hunt, puzzles, report, category_ids, rounds):
+    def _collect_orphan_channels(self, guild, hunt, puzzles, report, category_ids, rounds,
+                                 chat_ids: "set | frozenset" = frozenset()):
         # Orphans are what `!reconcile apply-orphans` deletes, so anything in
         # use is exempt: the SAME set relinking refuses to take (puzzles', the
         # hunt's general channel, group chat channels). Recomputed here, not
         # reused from the start of the run: an apply has just linked or created
-        # channels onto `puzzles`.
-        valid_ids = self._reserved_channel_ids(guild, hunt, puzzles, rounds)
+        # channels onto `puzzles`. *chat_ids* (_reconcile_group_chats): chats
+        # `rounds` does not record -- just adopted or made, or, in a report,
+        # still to be adopted -- and channels that may be one.
+        valid_ids = self._reserved_channel_ids(guild, hunt, puzzles, rounds) | chat_ids
         for category in guild.categories:
             if category.id not in category_ids:
                 continue
@@ -1585,45 +1767,68 @@ class PuzzleService:
             getattr(hunt, "evidence_sheet_page_id", None)) if page is not None}
         return pages, set(self._pending_stub_places(hunt)[1])
 
-    async def _collect_orphan_tabs(self, hunt, puzzles, report):
+    async def _main_tab_ids(self, hunt, present_ids) -> "frozenset | None":
+        """The tab ids (str) of the hunt's live spreadsheet as a reconcile starts:
+        from *present_ids* (_fetch_present_tab_ids) when it has them, else read.
+        None when they cannot be read, or without a sheets cog."""
+        gsheet_cog = self._gsheet_cog(hunt)
+        if gsheet_cog is None:
+            return None
+        spreadsheet = gsheet_cog.get_spreadsheet_id()
+        if present_ids and spreadsheet in present_ids:
+            return present_ids[spreadsheet]
+        try:
+            sheets = (await gsheet_cog.sheet_list(spreadsheet))["sheets"]
+        except Exception:  # noqa: BLE001
+            logger.exception("reconcile: could not list the tabs at the start")
+            return None
+        return frozenset(str(s["properties"].get("sheetId", 0)) for s in sheets)
+
+    def _unused_tabs(self, hunt, spreadsheet_id, sheets) -> list:
+        """The (tab id, title) of each of *sheets*, tabs of *spreadsheet_id*, that
+        belongs to nothing by the records as they are now. What the orphan list
+        offers and what the orphan delete may delete are both this. Raises if
+        any record cannot be read."""
+        in_use = self._pages_in_use(hunt, PuzzleJsonDb.get_all_from_hunt(hunt.id))
+        return self._free_tabs(hunt, spreadsheet_id, sheets, in_use)
+
+    async def _collect_orphan_tabs(self, hunt, report, before):
+        """List the tabs of the hunt's live spreadsheet that belong to nothing.
+        *before*: the ids of those there when the run started (_main_tab_ids). A
+        newer one is left out: an extra sheet, a mini, a template or an unsolved
+        puzzle gets its tab first and its record after, under locks this run does
+        not hold. The next run judges it. With None nothing is offered.
+        Whenever the scan can't be made, the report gets a failure saying so: an
+        empty list of orphans would read as "there are none"."""
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is None:
             return
+        unread = ("sheet tabs", "the tabs couldn't be read, so stray tabs weren't looked for")
+        if before is None:
+            logger.warning("reconcile: no orphan scan of hunt %s's tabs: those there at the "
+                           "start are not known", hunt.id)
+            report.add_failure(*unread)
+            return
         # The hunt's live spreadsheet -- in a files hunt, the reference one.
         spreadsheet = gsheet_cog.get_spreadsheet_id()
-        # A puzzle with its own file (files mode) has no tab here.
-        valid = {str(p.google_page_id) for p in puzzles
-                 if p.google_page_id and not p.on_solved_sheet and not p.google_sheet_id}
-        # Additional per-puzzle sheets are real puzzle tabs, not orphans.
-        for puzzle in puzzles:
-            for sheet in getattr(puzzle, "additional_sheets", None) or []:
-                if sheet.google_page_id:
-                    valid.add(str(sheet.google_page_id))
-        # Leaving out the hunt's loose sheets once reported them as orphans, and
-        # `apply orphans` deleted them. If these cannot be read, scan nothing:
-        # a missing exclusion would offer a tab in use for deletion.
-        try:
-            hunt_pages, stubs = self._hunt_level_pages(hunt)
-        except Exception:  # noqa: BLE001
-            logger.exception("reconcile: could not read the hunt's own tabs for orphan scan")
-            return
-        valid |= hunt_pages | stubs
         try:
             sheets = (await gsheet_cog.sheet_list(spreadsheet))["sheets"]
         except Exception:  # noqa: BLE001
             logger.exception("reconcile: could not list tabs for orphan scan")
+            report.add_failure(*unread)
             return
-        for sheet in sheets:
-            props = sheet.get("properties", {})
-            if props.get("hidden"):
-                continue
-            title = props.get("title", "")
-            if self._is_structural_title(title):
-                continue
-            sheet_id = props.get("sheetId")
-            if str(sheet_id) in valid:
-                continue
-            report.add_orphan_tab(sheet_id, title or str(sheet_id))
+        # The records are read AFTER the tabs, so a tab listed here that has been
+        # recorded since the run started counts. If they cannot be read, offer
+        # nothing: a missing one would offer a tab in use for deletion.
+        try:
+            unused = self._unused_tabs(hunt, spreadsheet, sheets)
+        except Exception:  # noqa: BLE001
+            logger.exception("reconcile: could not read which tabs are in use for orphan scan")
+            report.add_failure(*unread)
+            return
+        for page, title in unused:
+            if page in before:
+                report.add_orphan_tab(int(page), title or page)
 
     async def delete_orphans(self, guild, hunt, report, *, part=PART_ALL):
         """Delete the orphan channels/tabs recorded in `report`. Tolerant of
@@ -1631,32 +1836,81 @@ class PuzzleService:
         report.stray_files are never touched: a file in a hunt's Drive folder
         that reconcile did not create is reported, never deleted.
         *part* is reconcile()'s: ``discord`` deletes channels only (no Google
-        call), ``sheets`` tabs only (*guild* is not read)."""
+        call), ``sheets`` tabs only (*guild* is not read).
+
+        The list is as old as the run plus the wait for a confirm, so each channel
+        and tab is looked up again just before it goes. One that belongs to
+        something now is kept and moved to report.in_use_channels or in_use_tabs.
+        One that is deleted (or a channel already gone) is taken off its list, so
+        what stays on report.orphan_channels and orphan_tabs is what is still there.
+        If that can't be read, nothing more is deleted, of either kind, and
+        report.in_use_unknown is set.
+
+        The caller holds no lock. Each check and its delete run under the hunt's
+        create lock, which `!puzzle` and the dashboard's creates hold until the
+        channel and tab are recorded. Minis, and a target made by changing a
+        group's type, are made without it: for their tabs there is only the check
+        itself, and the scan's leaving out tabs made since the run started
+        (_collect_orphan_tabs). With the create lock, for a channel: layout_lock,
+        under which an extract makes a chat; for a tab: register_lock, held while
+        a tab is registered. All are released between two deletes."""
         if part not in RECONCILE_PARTS:
             raise ValueError(f"unknown reconcile part {part!r}")
         deleted = 0
         failures = 0
-        for channel_id, name in report.orphan_channels if part != PART_SHEETS else ():
-            channel = guild.get_channel(channel_id)
-            if channel is None:
-                continue
-            try:
-                await channel.delete(reason="reconcile: orphan channel (no DB puzzle)")
-                deleted += 1
-            except Exception:  # noqa: BLE001
-                logger.exception("reconcile: failed to delete orphan channel %s", channel_id)
-                failures += 1
+        for channel_id, name in list(report.orphan_channels) if part != PART_SHEETS else ():
+            async with hunt_create_lock(hunt.id), category_layout.layout_lock:
+                channel = guild.get_channel(channel_id)
+                if channel is None:
+                    report.orphan_channels.remove((channel_id, name))
+                    continue
+                try:
+                    in_use = category_layout.channels_in_use([channel_id])
+                except Exception:  # noqa: BLE001
+                    logger.exception("reconcile: could not read whether channel %s is in "
+                                     "use; deleting nothing more", channel_id)
+                    report.in_use_unknown = True
+                    return deleted, failures
+                if in_use:
+                    logger.warning("reconcile: channel %s (%s) is in use now; kept",
+                                   channel_id, name)
+                    report.orphan_channels.remove((channel_id, name))
+                    report.in_use_channels.append((channel_id, name))
+                    continue
+                try:
+                    await channel.delete(reason="reconcile: orphan channel (no DB puzzle)")
+                    deleted += 1
+                    report.orphan_channels.remove((channel_id, name))
+                except Exception:  # noqa: BLE001
+                    logger.exception("reconcile: failed to delete orphan channel %s", channel_id)
+                    failures += 1
 
         gsheet_cog = self._gsheet_cog(hunt) if part != PART_DISCORD else None
         if gsheet_cog is not None:
             spreadsheet = gsheet_cog.get_spreadsheet_id()
-            for sheet_id, title in report.orphan_tabs:
-                try:
-                    await gsheet_cog.delete_sheet_tab(sheet_id, spreadsheet)
-                    deleted += 1
-                except Exception:  # noqa: BLE001
-                    logger.exception("reconcile: failed to delete orphan tab %s", sheet_id)
-                    failures += 1
+            for sheet_id, title in list(report.orphan_tabs):
+                async with register_lock(hunt.id), hunt_create_lock(hunt.id):
+                    tab = {"properties": {"sheetId": sheet_id, "title": title}}
+                    try:
+                        unused = self._unused_tabs(hunt, spreadsheet, [tab])
+                    except Exception:  # noqa: BLE001
+                        logger.exception("reconcile: could not read whether tab %s is in "
+                                         "use; deleting nothing more", sheet_id)
+                        report.in_use_unknown = True
+                        return deleted, failures
+                    if not unused:
+                        logger.warning("reconcile: tab %s (%s) is in use now; kept",
+                                       sheet_id, title)
+                        report.orphan_tabs.remove((sheet_id, title))
+                        report.in_use_tabs.append((sheet_id, title))
+                        continue
+                    try:
+                        await gsheet_cog.delete_sheet_tab(sheet_id, spreadsheet)
+                        deleted += 1
+                        report.orphan_tabs.remove((sheet_id, title))
+                    except Exception:  # noqa: BLE001
+                        logger.exception("reconcile: failed to delete orphan tab %s", sheet_id)
+                        failures += 1
         return deleted, failures
 
     async def refresh_target(self, hunt, tag_group):
@@ -1918,7 +2172,8 @@ class PuzzleService:
         ``move_channel`` (with a *guild*): a ``feeds`` tag that gives the puzzle
         its FIRST meta moves its channel into that meta's category, as an
         Arrange drag from Unassigned does (user, 2026-12-15); a later meta never
-        moves it. Off by default: tag_edge_only moves the channel itself and
+        moves it, nor does the first one of a meta whose own group has a category:
+        that is its home, with the puzzles that feed it (user, 2027-01-01). Off by default: tag_edge_only moves the channel itself and
         passes a glyph-only guild.
         """
         if puzzle.mini_of:
@@ -1933,7 +2188,8 @@ class PuzzleService:
         # whether or not Discord can be reached for the channel itself.
         first_feed = (move_channel and edge == "feeds"
                       and (group.target_puzzle_id or 0) > 0 and not self._eligible(puzzle))
-        first_meta = first_feed and guild is not None
+        first_meta = (first_feed and guild is not None
+                      and not self._has_own_category(guild, puzzle))
         PuzzleJsonDb.tag_puzzle_with_edge(puzzle.id, group.id, edge)
         # Pooled exclusivity: 'none' and contributing edges can't coexist.
         if edge in ("feeds", "informs"):
@@ -1963,12 +2219,12 @@ class PuzzleService:
                 # Only a multi-answer puzzle needs to know where its answers are.
                 place_on_join(puzzle, group.id,
                               self._eligible(puzzle) if is_multi_answer(puzzle) else ())
-        # Only on joining: a priority raised by hand afterwards stays.
-        lowered = (newly_feeds and not puzzle.solved and puzzle.priority != "low"
-                   and self._no_longer_needed(puzzle))
-        if lowered:
-            puzzle.priority = "low"
         PuzzleJsonDb.commit(puzzle)
+        if newly_feeds and puzzle.priority_kept:
+            # What was set while nothing needed the puzzle says nothing about
+            # its new meta (bot/core/priority.py).
+            PuzzleJsonDb.clear_priority_kept(puzzle.id)
+            puzzle.priority_kept = False
         if first_meta:
             await self._move_channel_to_first_meta(guild, puzzle, group)
         if first_feed:
@@ -1979,63 +2235,16 @@ class PuzzleService:
             await self._refresh_header_if_fed_changed(hunt, puzzle, fed_before)
         if guild is not None:
             await self._refresh_host_target_glyphs(guild, hunt, [group.id])
-            if lowered:
-                await self._refresh_pin_safe(guild, hunt, puzzle)
         if failed:
             raise SheetRefreshError(failed_group_ids=failed)
 
-    async def _refresh_pin_safe(self, guild, hunt, puzzle) -> None:
-        """Refresh *puzzle*'s pinned message; a failure is only logged."""
-        try:
-            await self.notifier.refresh_info(guild, hunt, puzzle)
-        except Exception:
-            logger.exception("could not refresh the pin of puzzle %s", puzzle.id)
-
-    def _no_longer_needed(self, puzzle) -> bool:
-        """Every answer *puzzle* is expected to give feeds another puzzle, and
-        all the puzzles it feeds are solved (user, 2026-12-27). False when that
-        cannot be worked out: a priority must never fail a tag."""
-        try:
-            return (_feeds_only_solved(feeds_targets(puzzle))
-                    and every_answer_has_a_meta(puzzle, self._eligible(puzzle)))
-        except Exception:
-            logger.exception("could not tell whether puzzle %s is still needed", puzzle.id)
+    @staticmethod
+    def _has_own_category(guild, puzzle) -> bool:
+        """Is *puzzle* the target of a group with a Discord category of its own?"""
+        if not puzzle.is_target:
             return False
-
-    def _schedule_lower_feeders(self, guild, hunt, target) -> None:
-        """*target* has just been solved: its unsolved feeders (its minis too)
-        go to low priority, in the background because each needs its own lock
-        and the caller holds the target's. Never awaits, never raises."""
-        ids = [p.id for p in self._feeders_of(target) if not p.solved and p.priority != "low"]
-        if ids:
-            self._spawn_sheet_task(self._lower_feeders(guild, hunt, ids),
-                                   f"lowering the priority of puzzle {target.id}'s feeders")
-
-    async def _lower_feeders(self, guild, hunt, puzzle_ids) -> None:
-        """Set each of *puzzle_ids* to low priority if, read again under its own
-        lock, it is unsolved and _no_longer_needed. One lock at a time.
-        One board push at the end; pins best-effort. Never raises."""
-        lowered = []
-        for puzzle_id in puzzle_ids:
-            try:
-                async with puzzle_lock(puzzle_id):
-                    puzzle = PuzzleJsonDb.get_by_attr(id=puzzle_id)
-                    if (puzzle is None or puzzle.solved or puzzle.priority == "low"
-                            or not self._no_longer_needed(puzzle)):
-                        continue
-                    puzzle.priority = "low"
-                    PuzzleJsonDb.commit(puzzle)
-                    lowered.append(puzzle)
-            except Exception:
-                logger.exception("could not lower the priority of puzzle %s", puzzle_id)
-        if not lowered:
-            return
-        try:
-            await self.notifier.board_changed(hunt)
-        except Exception:
-            logger.exception("lowered priorities: board push failed")
-        for puzzle in lowered:
-            await self._refresh_pin_safe(guild, hunt, puzzle)
+        own = TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id)
+        return own is not None and category_layout.primary_category(guild, own) is not None
 
     async def _move_channel_to_first_meta(self, guild, puzzle, group) -> None:
         """Best-effort: the tag is already written, so a failed move is logged,
@@ -2456,6 +2665,7 @@ class PuzzleService:
                 if row and row.get("forming_group_id") not in {g.id for g in still}:
                     SheetFilesDb.set_forming_group(hunt.id, file_id, still[0].id)
                 await self._settle_group_file_folder(hunt, file_id)
+                await self._name_group_file(hunt, file_id)
                 return "kept"
             if PuzzleJsonDb.get_by_attr(google_sheet_id=file_id) is not None:
                 owners = {p.id for p in PuzzleJsonDb.get_all_from_hunt(hunt.id)
@@ -2465,6 +2675,9 @@ class PuzzleService:
                     # puzzle, say): the file is that puzzle's own again.
                     SheetFilesDb.drop_group(hunt.id, file_id)
                     _sync_sheet_files(hunt)
+                    owner = PuzzleJsonDb.get_by_attr(id=owners.pop())
+                    if owner is not None:
+                        await self._rename_file_quietly(hunt, file_id, owner.name)
                     return "own_again"
                 return "in_use"
             notes = [r for r in SheetMovesDb.pending_stubs_in_hunt(hunt.id) or []
@@ -2544,6 +2757,7 @@ class PuzzleService:
         group.google_sheet_id = new_file
         target.shared_file = True
         self._mark_sheet_moved(target)
+        await self._name_group_file(hunt, new_file)
         await self.retire_group_file(hunt, old)
         return result
 
@@ -2992,7 +3206,8 @@ class PuzzleService:
 
     @pushes_board(matching=True)
     @syncs_sheet_files()      # converting a target away can delete its own file
-    async def convert_to_type(self, guild, hunt, puzzle, new_type):
+    async def convert_to_type(self, guild, hunt, puzzle, new_type, *,
+                              on_target: Literal["keep", "delete"] = "keep"):
         """Convert *puzzle* into a group of *new_type*.
 
         If the puzzle is already backed by a group, updates type + source_mode
@@ -3000,8 +3215,22 @@ class PuzzleService:
         grouped, promotes in-place: creates a TagGroupData row, tags the puzzle,
         sets ``is_target=True``, and commits.
 
-        Returns ``(tag_group, summary_string)``.
+        *on_target* says what happens to *puzzle* when its group becomes a plain
+        "Group" (ignored for any other type; the user's choice, never guessed):
+        "keep" leaves it in the group as an ordinary puzzle; "delete" deletes it
+        through delete_puzzle, with its record, sheet, channel and minis. The
+        group's general chat stays either way. Raises
+        RuntimeError("no_category_keep_only") before any change for "delete" on a
+        group with no category of its own (can_delete_target).
+
+        Returns ``(tag_group, summary_string)``. "delete" adds to the summary that
+        the puzzle was deleted. An error raised after it was tried is a
+        SheetRefreshError (the change is saved) carrying ``old_target_deletion``
+        and ``channel_deleted``; an OldTargetNotDeleted when the puzzle or its
+        channel is still there.
         """
+        if on_target not in ("keep", "delete"):
+            raise ValueError(f"on_target must be 'keep' or 'delete', not {on_target!r}")
         if getattr(puzzle, "mini_of", None):
             raise RuntimeError("is_mini")
         # Captured BEFORE the promote branch tags the puzzle into its own new
@@ -3016,6 +3245,10 @@ class PuzzleService:
             # with a target, which the model forbids (G4: a second
             # !convert_to_group after the first demoted the target).
             raise RuntimeError("not_a_metapuzzle")
+        to_plain = already_grouped and new_type == "Group"
+        deleting = to_plain and on_target == "delete"
+        if deleting and not self.can_delete_target(guild, tag_group):
+            raise RuntimeError("no_category_keep_only")
         if tag_group is None:
             # Bare puzzle — promote in-place (no Discord channel creation).
             # A puzzle with minis already owns a hidden Minimeta group holding
@@ -3042,6 +3275,7 @@ class PuzzleService:
                     group_code=TagGroupJsonDb.generate_uid("group_code", 6, puzzle.name),
                 )
             TagGroupJsonDb.commit(tag_group)
+            group_link.fill_from_teams(hunt, tag_group)
             tag_group.target_puzzle_id = puzzle.id
             TagGroupJsonDb.commit(tag_group)
             puzzle.add_tag(tag_group.id)
@@ -3062,33 +3296,41 @@ class PuzzleService:
         else:
             summary = "no edge change (runaround)"
 
-        # Group has no metapuzzle: tear down the former target now that the edge
-        # flip (which excludes the target's self-edge) has run. Only for a
-        # PRE-EXISTING group — never the promote-in-place branch above, which just
-        # created the group around this puzzle (that would delete it immediately).
-        # True only when the teardown DELETED `puzzle`; a kept-chat group demotes
-        # it to a member instead, and the puzzle lives on.
-        target_deleted = False
-        if already_grouped and new_type == "Group" and tag_group.target_puzzle_id == puzzle.id:
-            target_deleted = await self._teardown_group_target(
-                guild, hunt, tag_group, puzzle)
+        # A Group has no target: demote it now that the edge flip (which excludes
+        # the target's self-edge) has run. Only for a PRE-EXISTING group, never
+        # the promote-in-place branch above, which just made the group.
+        sheet_error = None
+        if to_plain:
+            try:
+                await self._demote_group_target(
+                    guild, hunt, tag_group, puzzle, None if deleting else "none",
+                    deleting=deleting)
+            except SheetRefreshError as exc:
+                if not deleting:
+                    raise
+                sheet_error = exc
+            except HttpError as exc:
+                # Only turning a kept target's tab back into a puzzle's, the
+                # demote's last step, talks to Google: the rest is saved. Told
+                # once the steps below have run.
+                logger.warning("could not demote the tab of old target %s", puzzle.id,
+                               exc_info=True)
+                sheet_error = SheetRefreshError(stale_target_tab_ids=[puzzle.id])
+                sheet_error.__cause__ = exc
 
-        # Set source_mode from defaults. Done last (after edges/teardown are
+        # Set source_mode from defaults. Done late (after edges/demote are
         # committed) because it ends in a sheet refresh that can raise
-        # (SheetRefreshError): if that happens the type/edge/teardown state is
+        # (SheetRefreshError): if that happens the type/edge/demote state is
         # already durable and only the sheet render is stale, matching the
         # web caller's "saved, sheet warning" handling. Doing this earlier used
-        # to let a refresh failure skip the edge flip and teardown entirely,
+        # to let a refresh failure skip the edge flip and demote entirely,
         # and rendered the sheet against the pre-flip membership regardless.
         default_sm = TYPE_DEFAULTS[new_type]["default_source_mode"]
         await self.set_source_mode(hunt, tag_group, default_sm)
 
-        # Skip the glyph refresh when the target was just deleted: `puzzle` no
-        # longer exists (its DB row was deleted) and its channel was repurposed
-        # into the group's general chat, not renamed to a glyphed puzzle name.
-        # A demoted target still exists, so it is refreshed (the demote already
-        # did once; a duplicate refresh is harmless).
-        if not target_deleted:
+        # Not for a target about to be deleted. A kept one is refreshed (the
+        # demote already did once; a duplicate refresh is harmless).
+        if not deleting:
             await self._refresh_channel_glyph(guild, hunt, puzzle)
             # The channel is a different KIND now, so its pinned welcome is stale:
             # wrong wording, and missing the group code + meta/capstone tagging
@@ -3101,7 +3343,69 @@ class PuzzleService:
         await self._refresh_host_target_glyphs(
             guild, hunt, [gid for gid in host_group_ids if gid != tag_group.id])
 
+        # Last, with everything else saved: the one step that can't be undone.
+        if deleting:
+            deletion, all_gone, delete_error = await self._delete_old_target(
+                guild, hunt, puzzle)
+            sheet_error = self._merge_sheet_errors(sheet_error, delete_error)
+            if not all_gone:
+                raise OldTargetNotDeleted(deletion, sheet_error)
+            if sheet_error is not None:
+                sheet_error.old_target_deletion = deletion
+                sheet_error.channel_deleted = True
+                raise sheet_error
+            summary = f"{summary}. {deletion.note}"
+        elif sheet_error is not None:
+            raise sheet_error
+
         return tag_group, summary
+
+    @staticmethod
+    def can_delete_target(guild, tag_group) -> bool:
+        """Whether a change to a plain Group may delete *tag_group*'s target: only
+        when the group has a Discord category of its own. Otherwise the target's
+        channel is the group's only home, so the puzzle is kept."""
+        return (guild is not None and bool(tag_group.target_puzzle_id)
+                and category_layout.primary_category(guild, tag_group) is not None)
+
+    async def target_chat_used(self, guild, puzzle, *, ignore_message_id=None) -> bool:
+        """Whether people have posted in *puzzle*'s channel, for the warning before
+        it is deleted (group_chat.has_posts)."""
+        channel = guild.get_channel(puzzle.channel_id) if puzzle.channel_id else None
+        return channel is not None and await group_chat.has_posts(
+            channel, self.bot.user.id, ignore_message_id=ignore_message_id)
+
+    async def group_chat_used(self, guild, tag_group) -> bool:
+        """Whether people have posted in *tag_group*'s general chat, for the warning
+        before it is deleted. False when it has none."""
+        chat = group_chat.channel(guild, tag_group) if guild is not None else None
+        return chat is not None and await group_chat.has_posts(chat, self.bot.user.id)
+
+    async def _delete_old_target(self, guild, hunt, old):
+        """Delete *old*, already demoted from its group's target, through
+        delete_puzzle. Returns ``(OldTargetDeletion, all_gone, sheet_error)``:
+        *all_gone* is whether its record, sheet and channel all went;
+        *sheet_error* (a SheetRefreshError or None) says another group's sheet is
+        stale. Never raises: the caller's change is committed by now, so any other
+        failure is logged and told by the OldTargetDeletion."""
+        outcome, sheet_error = "deleted", None
+        try:
+            if await self.delete_puzzle(guild, hunt, old) is False:
+                outcome = "channel_failed"
+        except SheetRefreshError as exc:
+            sheet_error = exc
+            if PuzzleJsonDb.get_by_attr(id=old.id) is not None:
+                outcome = "failed"      # raised by one of its minis' deletes
+            elif exc.channel_deleted is False:
+                outcome = "channel_failed"
+        except HttpError:
+            # Its sheet delete failed before the record went.
+            logger.warning("could not delete old target %s's sheet", old.id, exc_info=True)
+            outcome = "sheet_failed"
+        except Exception:  # noqa: BLE001
+            logger.warning("could not delete old target %s", old.id, exc_info=True)
+            outcome = "failed"
+        return _old_target_deletion(old.name, outcome), outcome == "deleted", sheet_error
 
     async def _refresh_host_target_glyphs(self, guild, hunt, group_ids):
         """Re-glyph the target puzzle of each group in *group_ids*.
@@ -3127,96 +3431,104 @@ class PuzzleService:
                 logger.warning(
                     "could not refresh host glyph for group %s", group_id, exc_info=True)
 
+    def kept_target_for(self, tag_group) -> "PuzzleData | None":
+        """The member of a group with no target that changing its type would
+        offer to make the target, or None. The one place that decides it:
+        the change-type preview, its route and the bang commands all ask here.
+
+        A member called as the group, or as `!r` names a round's meta ("Plum -
+        meta"), by the duplicate-name rule's comparison; the exact name first.
+        Never a mini, nor another group's target (make_group_target refuses
+        both). None too when a member already holds the `target` edge: the
+        promote finishes with that one (_promote_group_to_target)."""
+        if tag_group.target_puzzle_id:
+            return None
+        if any(p.has_edge(tag_group.id, "target")
+               for p in PuzzleJsonDb.get_all_from_tag_group(tag_group.id)):
+            return None
+        name = tag_group.name
+        matches = PuzzleJsonDb.find_in_group_by_names(
+            tag_group.id, [name, name + CREATE_META_NAME_SUFFIX["Round"]])
+        offered = [p for p in matches
+                   if not p.mini_of
+                   and TagGroupJsonDb.get_by_attr(target_puzzle_id=p.id) is None]
+        return min(offered, key=lambda p: (p.name != name, p.id), default=None)
+
     @pushes_board(matching=True)
-    async def convert_tag_group_type(self, guild, hunt, tag_group, new_type):
+    async def convert_tag_group_type(self, guild, hunt, tag_group, new_type, *,
+                                     on_target: Literal["keep", "delete"] = "keep",
+                                     kept_puzzle_id: "int | None" = None,
+                                     new_target: bool = False):
         """Change a TagGroup's type, keyed on the group (not its target puzzle).
 
         - Targeted group → any type: resolve the target and delegate to
-          convert_to_type (which handles retype/re-edge and, for Group, teardown).
-        - Bare Group → targeted type: create a meta (promote).
+          convert_to_type (which handles retype/re-edge and, for Group, keeping or
+          deleting the target per *on_target*).
+        - Bare Group → targeted type: the member kept_target_for offers becomes
+          the target (make_group_target), else a new one is made.
+          *new_target* asks for a new one regardless; *kept_puzzle_id* is the
+          puzzle the user was shown and chose. With neither, the offered one.
+
+        A choice (either of the two) that no longer applies — that puzzle is no
+        longer the one offered, or the group has gained another target — raises
+        RuntimeError("choice_changed") before any change.
+
         Returns (tag_group, summary). Raises RuntimeError("<code>") on recoverable
         problems."""
-        if tag_group.target_puzzle_id:
-            target = PuzzleJsonDb.get_by_attr(id=tag_group.target_puzzle_id)
+        target_id = tag_group.target_puzzle_id
+        if target_id:
+            if new_target or kept_puzzle_id not in (None, target_id):
+                raise RuntimeError("choice_changed")
+            target = PuzzleJsonDb.get_by_attr(id=target_id)
             if target is None:
                 raise RuntimeError("target_missing")
-            return await self.convert_to_type(guild, hunt, target, new_type)
+            return await self.convert_to_type(guild, hunt, target, new_type,
+                                              on_target=on_target)
         if new_type == "Group":
             return tag_group, "no change (already a group)"
-        return await self._promote_group_to_target(guild, hunt, tag_group, new_type)
+        kept = None if new_target else self.kept_target_for(tag_group)
+        if kept_puzzle_id is not None and (kept is None or kept.id != kept_puzzle_id):
+            raise RuntimeError("choice_changed")
+        if kept is None:
+            return await self._promote_group_to_target(guild, hunt, tag_group, new_type)
+        _group, summary, _deletion = await self.make_group_target(
+            guild, hunt, tag_group, kept, new_type=new_type)
+        return tag_group, summary
 
     async def _promote_group_to_target(self, guild, hunt, tag_group, new_type):
-        """Bare Group → targeted type: create a meta puzzle for the group and
-        repurpose the group's existing general chat channel as the meta channel.
+        """Bare Group → targeted type: create a target puzzle for the group, with a
+        channel of its own below the group's general chat, which is left alone. A
+        group with no chat stored gets none here (!reconcile makes it).
 
-        The meta channel name (clean_channel_name(name)) equals the group's general
-        channel name, so create_puzzle's get_or_create_channel finds the existing
-        channel and returns created=False, leaving the puzzle unlinked. We adopt
-        that channel onto the meta and swap its pin to the meta welcome. (In the
-        rare case create_puzzle made a fresh channel instead — e.g. the general
-        channel had gone missing — we retire the leftover general channel.)
-
-        We deliberately do NOT delete-then-recreate: channel.delete() only evicts
-        the channel from discord.py's cache on the later CHANNEL_DELETE gateway
-        event, so a subsequent create could still find the stale channel and skip
-        linking. Repurposing in place sidesteps that race and preserves history.
+        If making the target fails, the group is still what it was. Nothing is
+        written for the group until there is a target to record with its type.
 
         Members are re-tagged to the type's default edge (and the source_mode
         reset) only when the type really changes: a group already typed
         *new_type* but left targetless by a failed swap keeps its members'
         tags, as make_group_target does.
         """
-        re_edge = tag_group.type != new_type
+        old_type = tag_group.type
+        re_edge = old_type != new_type
+        # Not committed yet: the new channel's name shows the type.
         tag_group.type = new_type
-        TagGroupJsonDb.commit(tag_group)
 
         # A promote (or a make_group_target) that failed after giving a member
         # the `target` edge but before recording it as the target left that
         # member behind: finish with that one, or asking again would make a
-        # second meta (and a second sheet). A reused member may be an ordinary
-        # puzzle with its OWN channel, so the general chat is neither
-        # pre-renamed nor retired for it (only a fresh create_puzzle can have
-        # made the duplicate channel that the retire below is for).
+        # second meta (and a second sheet).
         puzzle: Any = next(
             (p for p in PuzzleJsonDb.get_all_from_tag_group(tag_group.id)
              if p.has_edge(tag_group.id, "target")), None)
         created = puzzle is None
-
-        chat = None
-        if guild is not None:
-            # Find the general chat by its bare name FIRST, then pre-rename it to
-            # the glyphed target name so create_puzzle (which now computes the
-            # glyphed name) matches it as created=False and we adopt it in place —
-            # otherwise create_puzzle spawns a fresh glyphed channel and we'd
-            # wrongly retire (delete) this channel and its history.
-            chat = category_layout.group_chat_channel(guild, tag_group)
-            if chat is not None and created:
-                want = self._desired_target_channel_name(guild, hunt, tag_group)
-                if self.needs_rename(chat, want):
-                    await self.safe_rename(chat, want)
-
         if puzzle is None:
-            puzzle = await self.create_puzzle(
-                guild, hunt, tag_group, tag_group.name, is_meta=True, notifier=self.notifier,
-                on_channel_clash="adopt",
-            )
-
-        adopted = False
-        if chat is not None:
-            if puzzle.channel_id and puzzle.channel_id != chat.id:
-                # create_puzzle made a fresh meta channel (general channel was gone):
-                # retire the now-duplicate general channel. A reused member with
-                # its own channel keeps the chat as the group's general chat.
-                if created:
-                    await self._safe_delete_channel(guild, chat.id)
-            elif not puzzle.channel_id:
-                # create_puzzle reused the general channel by name but left it
-                # unlinked (created=False): adopt it as the meta channel.
-                puzzle.channel_id = chat.id
-                puzzle.channel_name = getattr(chat, "name", None)
-                puzzle.channel_mention = getattr(chat, "mention", None)
-                PuzzleJsonDb.commit(puzzle)
-                adopted = True
+            try:
+                puzzle = await self.create_puzzle(
+                    guild, hunt, tag_group, tag_group.name, is_meta=True,
+                    notifier=self.notifier)
+            except Exception:
+                tag_group.type = old_type
+                raise
 
         tag_group.target_puzzle_id = puzzle.id
         TagGroupJsonDb.commit(tag_group)
@@ -3229,12 +3541,10 @@ class PuzzleService:
             self._rehome_minis(hunt, puzzle)
             self._drop_empty_minimeta_group(puzzle.id)
 
-        # The adopted channel still carries the group welcome pin — swap it to the
-        # meta welcome now that the target is set (refresh_info resolves the group
-        # via target_puzzle_id). A fresh channel already got its meta welcome from
-        # create_puzzle, so only refresh when we adopted.
-        if adopted and self.notifier is not None:
-            await self.notifier.refresh_info(guild, hunt, puzzle)
+        if guild is not None:
+            await self._tidy_group_category(guild, tag_group, puzzle)
+            # The welcome pinned in the chat names the target. (Logs, never raises.)
+            await self.notifier.refresh_group_info(guild, hunt, tag_group)
 
         summary = await self._attach_target(hunt, tag_group, puzzle, new_type,
                                             re_edge=re_edge, gained_target=True)
@@ -3306,13 +3616,13 @@ class PuzzleService:
 
         Takes no locks: the caller holds run_group_locked (as for
         convert_tag_group_type). "delete" runs delete_puzzle, which, like the
-        standalone delete route, also touches the old target's minis and the
-        other groups it feeds (their roll-ups are re-rendered) outside the held
-        locks. Returns ``(tag_group, summary, deletion)``: *deletion* is None
-        unless "delete" ran against an old target, else an OldTargetDeletion
-        saying whether it was deleted (a failed delete never fails the
-        committed swap; it is reported there, and on a raised
-        SheetRefreshError as its ``old_target_deletion``). Raises
+        standalone delete route, deletes the old target's minis (the caller
+        holds their locks: target_minis) and re-renders the other groups it
+        feeds, outside the held locks. Returns ``(tag_group, summary,
+        deletion)``: *deletion* is None unless "delete" ran against an old
+        target, else an OldTargetDeletion saying whether it was deleted (a
+        failed delete never fails the committed swap; it is reported there, and
+        on a raised SheetRefreshError as its ``old_target_deletion``). Raises
         RuntimeError("<code>") before any change: not_member, already_target,
         target_elsewhere, is_mini, type_needed, bad_type,
         target_missing. After a committed change, raises SheetRefreshError (a
@@ -3448,24 +3758,9 @@ class PuzzleService:
         # returned OldTargetDeletion.
         deletion = None
         if old is not None and old_target == "delete":
-            outcome = "deleted"
-            try:
-                if await self.delete_puzzle(guild, hunt, old) is False:
-                    outcome = "channel_failed"
-            except SheetRefreshError as exc:
-                sheet_error = self._merge_sheet_errors(sheet_error, exc)
-                if exc.channel_deleted is False:
-                    outcome = "channel_failed"
-            except HttpError:
-                # Its sheet delete failed before the record went.
-                logger.warning("make_group_target: could not delete old target %s's sheet",
-                               old.id, exc_info=True)
-                outcome = "sheet_failed"
-            except Exception:  # noqa: BLE001
-                logger.warning("make_group_target: could not delete old target %s",
-                               old.id, exc_info=True)
-                outcome = "failed"
-            deletion = _old_target_deletion(old.name, outcome)
+            deletion, _all_gone, delete_error = await self._delete_old_target(
+                guild, hunt, old)
+            sheet_error = self._merge_sheet_errors(sheet_error, delete_error)
 
         # 9. Channel placement, best-effort (every DB step has run). "remove":
         # the old target left the group, so its channel leaves the group's
@@ -3480,22 +3775,11 @@ class PuzzleService:
                 guild, hunt, tag_group, puzzle, old if old_target == "remove" else None)
         category_order.schedule(guild, hunt)
 
-        # 10. Tidy the primary category so the new target is pinned on top and
-        # the old one drops among the puzzles. Best-effort; a split round's
+        # 10. Tidy the primary category so the new target is pinned on top (under
+        # the group's chat) and the old one drops among the puzzles. Best-effort; a split round's
         # categories have no divider and are left alone by tidy_category.
         if guild is not None:
-            try:
-                category = category_layout.primary_category(guild, tag_group)
-                if category is not None:
-                    solved_by_channel = PuzzleJsonDb.get_solved_by_channel_ids(
-                        ch.id for ch in category.text_channels)
-                    await category_layout.tidy_category(
-                        guild, category, set(solved_by_channel),
-                        {cid for cid, solved in solved_by_channel.items() if solved},
-                        puzzle.channel_id)
-            except Exception:  # noqa: BLE001
-                logger.warning("make_group_target: could not tidy group %s's category",
-                               tag_group.id, exc_info=True)
+            await self._tidy_group_category(guild, tag_group, puzzle)
 
         # 11. Everything durable is saved; now surface the Sheets failure. A raw
         # Sheets error becomes a SheetRefreshError ("saved, stale sheet"), so
@@ -3521,6 +3805,23 @@ class PuzzleService:
             sheet_error.old_target_deletion = deletion
             raise sheet_error
         return tag_group, summary, deletion
+
+    async def _tidy_group_category(self, guild, tag_group, target):
+        """Put *tag_group*'s primary category in order: its chat, its new *target*,
+        the rest. Best-effort (logged, never raised); a split group's categories
+        have no divider and are left alone by tidy_category."""
+        try:
+            category = category_layout.primary_category(guild, tag_group)
+            if category is None:
+                return
+            solved_by_channel = PuzzleJsonDb.get_solved_by_channel_ids(
+                ch.id for ch in category.text_channels)
+            await category_layout.tidy_category(
+                guild, category, set(solved_by_channel),
+                {cid for cid, solved in solved_by_channel.items() if solved},
+                target.channel_id, group_chat.channel_id(guild, tag_group))
+        except Exception:  # noqa: BLE001
+            logger.warning("could not tidy group %s's category", tag_group.id, exc_info=True)
 
     async def _place_make_target_channels(self, guild, hunt, tag_group, puzzle, removed):
         """make_group_target's channel moves (step 9): *removed* (the old
@@ -3597,146 +3898,6 @@ class PuzzleService:
         await self.set_source_mode(hunt, tag_group, defaults["default_source_mode"])
         return summary
 
-    async def _teardown_group_target(self, guild, hunt, tag_group, target):
-        """Convert a targeted group into a bare Group. Returns True when it
-        DELETED *target*, False when it demoted it.
-
-        Deletes ONLY on positive evidence that the target is the bot-made meta
-        of a `!r`-style round (see _target_is_bot_made): its minis, sheet + DB record
-        go, the group's target is cleared, and its channel is repurposed into
-        the group's general chat (rename + group welcome pin). In every other
-        case the target may be a real puzzle with solver history (adopted from
-        a member by make_group_target, or a hand-named meta), so it is demoted
-        to a plain 'none' member and keeps its channel, sheet and history (see
-        _demote_group_target). The DB mutation is the durable part;
-        Discord/Sheets steps are best-effort.
-        """
-        if not self._target_is_bot_made(guild, hunt, tag_group, target):
-            await self._demote_group_target(guild, hunt, tag_group, target)
-            return False
-
-        # Minis first, through delete_puzzle, as delete_puzzle sweeps its own:
-        # a mini's subpuzzle tag points into the target's group, and nothing
-        # deletes a mini's row when its parent's goes, so deleting the target
-        # alone left them as parentless rows the Meta Matching tab and board
-        # pick up.
-        # Isolated per mini, like delete_minis; the tables their clues were on
-        # are collected and redrawn once below, not once per mini.
-        clue_targets: set = set()
-        for mini in PuzzleJsonDb.get_minis(target.id):
-            try:
-                await self.delete_puzzle(guild, hunt, mini, refresh_parent=False,
-                                         clue_targets=clue_targets)
-            except Exception:
-                logger.exception("_teardown_group_target: failed to delete mini %s", mini.id)
-                # Its parent is deleted below whatever happened here, so the
-                # mini's row goes too (user, 2026-12-13): a stray tab is the
-                # cheaper thing to leave than a mini with no parent, tagged
-                # into a group with no target (as delete_round already does).
-                await self._drop_mini_row(guild, hunt, mini, clue_targets)
-        # The target is deleted directly below: its own clues go with it too.
-        clue_targets |= self._clue_target_ids(hunt, target)
-
-        gsheet_cog = self._gsheet_cog(hunt)
-        if gsheet_cog is not None:
-            try:
-                await gsheet_cog.delete_puzzle_spreadsheet(target)
-            except Exception:
-                logger.exception("_teardown_group_target: sheet delete failed for puzzle %s", target.id)
-
-        channel_id = getattr(target, "channel_id", 0)
-        # Snapshot before the delete: deleting the target cascades its tags rows,
-        # so any group it also fed (the metameta case) loses its edge with no
-        # further notice and keeps a contribution row for a puzzle that no longer
-        # exists. delete_round and delete_puzzle both refresh those groups.
-        other_fed_group_ids = [t for t in getattr(target, "tags", []) if t != tag_group.id]
-        PuzzleJsonDb.delete(target.id)
-        tag_group.target_puzzle_id = 0
-        TagGroupJsonDb.commit(tag_group)
-        category_order.schedule(guild, hunt)
-        if other_fed_group_ids:
-            await self.refresh_targets(
-                hunt, [TagGroupJsonDb.get_by_attr(id=gid) for gid in other_fed_group_ids])
-        # Never raises; a failed redraw is logged like the refresh above is left.
-        clue_failed = await self._settle_clue_targets(
-            hunt, clue_targets - {target.id}, set(other_fed_group_ids) | {tag_group.id})
-        if clue_failed:
-            logger.error("_teardown_group_target: failed to redraw clue targets %s after "
-                         "deleting the target of group %s", clue_failed, tag_group.id)
-
-        if guild is not None and channel_id:
-            channel = guild.get_channel(channel_id)
-            if channel is not None:
-                await self.safe_rename(channel, clean_channel_name(tag_group.name))
-                await self.notifier.refresh_group_info(guild, hunt, tag_group)
-        return True
-
-    async def _drop_mini_row(self, guild, hunt, mini, clue_targets: set) -> None:
-        """Delete *mini*'s row and thread after delete_puzzle failed on it (its
-        tab could not be deleted, say), when its parent is being deleted
-        regardless. No-op when the row already went (delete_puzzle raises its
-        sheet-refresh error after the delete). Best-effort; never raises."""
-        try:
-            if PuzzleJsonDb.get_by_attr(id=mini.id) is None:
-                # Its row went in delete_puzzle, which may have failed before
-                # dropping the mini's own hidden group.
-                self._drop_given_group(mini.id)
-                return
-            clue_targets |= self._clue_target_ids(hunt, mini)
-            PuzzleJsonDb.delete(mini.id)
-            self._drop_given_group(mini.id)
-            if guild is not None and mini.channel_id:
-                await self._safe_delete_channel(guild, mini.channel_id)
-        except Exception:
-            logger.exception("_teardown_group_target: could not drop the row of mini %s",
-                             mini.id)
-
-    def group_convert_deletes_target(self, guild, hunt, puzzle) -> bool:
-        """Whether convert_to_type(guild, hunt, *puzzle*, "Group") would DELETE
-        *puzzle* (its sheet and record) rather than demote it: it is a group's
-        target and _target_is_bot_made says so. Reads only; the bang
-        !convert_to_group asks it before prompting, and again under the lock."""
-        tag_group = TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id)
-        if tag_group is None or tag_group.target_puzzle_id != puzzle.id:
-            return False
-        return self._target_is_bot_made(guild, hunt, tag_group, puzzle)
-
-    @staticmethod
-    def _target_is_bot_made(guild, hunt, tag_group, target):
-        """True only on positive evidence that *target* is the meta the bot made
-        with its group, so a Group convert may delete it: the guild is in hand,
-        the group has NO kept general chat (the meta's channel is the group's
-        only chat), and the target has a name the create command could have
-        given it (bot_made_meta_names: "Alpha" from `!mp Alpha`, "Alpha - meta"
-        from `!r Alpha`) under the same case/accent-insensitive comparison as
-        the duplicate-name check (the `puzzles.name` collation, via
-        check_duplicates_in_hunt: a puzzle with that name exists, and no puzzle
-        but the target has it). Anything less
-        (no guild; a kept chat; a member adopted by make_group_target, or a
-        renamed meta, named unlike the group) answers False, and the caller
-        demotes instead.
-
-        A group whose home is its target's own channel
-        (``tag_group.category_id == target.channel_id``) was made by promoting
-        that puzzle in place (!convert_to_meta, the dashboard's convert, or a
-        consolidate_to into it): positive evidence that the target is a puzzle
-        solvers may have worked in, so it answers False whatever its name (G5).
-        Delete-and-repurpose stays for a meta made WITH its round, whose group
-        owns a category of its own."""
-        if guild is None:
-            return False
-        target_channel_id = getattr(target, "channel_id", 0) or 0
-        if target_channel_id and tag_group.category_id == target_channel_id:
-            return False
-        if category_layout.group_chat_channel(
-                guild, tag_group, target_channel_id) is not None:
-            return False
-        return any(
-            PuzzleJsonDb.check_duplicates_in_hunt(name, hunt.id)
-            and not PuzzleJsonDb.check_duplicates_in_hunt(
-                name, hunt.id, exclude_puzzle_id=target.id)
-            for name in bot_made_meta_names(tag_group.name or ""))
-
     @staticmethod
     def _merge_sheet_errors(first, second):
         """One SheetRefreshError carrying both errors' failed ids (either may
@@ -3755,16 +3916,16 @@ class PuzzleService:
     async def _demote_group_target(self, guild, hunt, tag_group, target,
                                    edge: "str | None" = "none", *, deleting: bool = False):
         """Demote *target* from *tag_group*'s target to an ordinary puzzle: it
-        becomes a member with *edge* (default 'none', a Group's default edge, for
-        the kept-chat branch of _teardown_group_target), or, with ``edge=None``,
-        leaves the group altogether (make_group_target's 'remove'). Never
+        becomes a member with *edge* (default 'none', a Group's default edge), or,
+        with ``edge=None``, leaves the group altogether (make_group_target's
+        'remove', and any target about to be deleted). Never
         deletes or renames anything — this path rescues game state, so a real
         puzzle must survive it. DB first, then Sheets/Discord.
 
         Raises SheetRefreshError (from the untag's host re-render) only after
         every step has run; the tab demote raises whatever it raises.
         ``deleting=True``, for a caller about to delete *target*
-        (make_group_target's "delete"), skips the target's own channel glyph,
+        ("delete" in make_group_target and convert_to_type), skips the target's own channel glyph,
         pin and tab demote (all about to go); its is_target is still cleared
         and committed, and its minis are still moved to its hidden group (so
         delete_puzzle finds and deletes them)."""
@@ -3803,7 +3964,7 @@ class PuzzleService:
         await self._clear_target_status(guild, hunt, target, host_group_ids,
                                         refresh_own=not deleting)
         # The group pin before the tab demote, the only Sheets step: a Sheets
-        # failure there must not leave the kept chat's welcome stale.
+        # failure there must not leave the group chat's welcome stale.
         await self.notifier.refresh_group_info(guild, hunt, tag_group)
         if not deleting:
             await self._demote_tab_if_promoted(hunt, target)
@@ -4794,7 +4955,66 @@ class PuzzleService:
         if joined:
             # One more target now decides which folder the file belongs in.
             await self._settle_group_file_folder(hunt, file_id)
+        await self._name_group_file(hunt, file_id)
         return {"ok": True, "file_id": file_id, "made": not joined, "joined": joined}
+
+    def _group_file_title(self, hunt, file_id) -> "str | None":
+        """The name a group's file should have now, or None when no group names it."""
+        groups = TagGroupJsonDb.groups_of_file(hunt.id, file_id)
+        kind = None
+        if len(groups) == 1 and groups[0].target_puzzle_id:
+            target = PuzzleJsonDb.get_by_attr(id=groups[0].target_puzzle_id)
+            if target is not None and (" ".join(target.name.split()).casefold()
+                                       == " ".join(groups[0].name.split()).casefold()):
+                kind = self.group_meta_kind(groups[0])
+        return sheet_location.group_file_title([g.name for g in groups], kind)
+
+    async def _name_group_file(self, hunt, file_id) -> None:
+        """Name a group's file by the rule (group_file_title). Called wherever the
+        groups whose file it is change; _settle_group_file_names follows the rest.
+        Never raises: the id and link are unchanged, and reconcile puts a stale
+        name right."""
+        try:
+            title = self._group_file_title(hunt, file_id)
+        except Exception:
+            logger.exception("could not work out the name of group file %s", file_id)
+            return
+        if title and self._group_file_names.get(file_id) != title:
+            await self._rename_file_quietly(hunt, file_id, title)
+
+    async def _rename_file_quietly(self, hunt, file_id, name) -> None:
+        """Rename a spreadsheet in Drive; a failure is logged and left stale."""
+        self._group_file_names.pop(file_id, None)
+        try:
+            gsheet_cog = self._gsheet_cog(hunt)
+            if gsheet_cog is not None:
+                await gsheet_cog.rename_file(file_id, name)
+                self._group_file_names[file_id] = name
+        except Exception:
+            logger.exception("could not rename spreadsheet %s", file_id)
+
+    async def _settle_group_file_names(self, hunt) -> None:
+        """Rename each group's file of *hunt* whose name is no longer right. It
+        depends on the group's and the target's names, which puzzle is the target
+        and the group's kind, which a tag alone can change (a meta fed only by
+        metas is a metameta), so it runs with the Meta Matching refresh, after
+        every change that could matter (refreshes_matching). Names are remembered
+        (_group_file_names): Drive is listed only for a file not seen since the
+        start, and written only for a changed name. Never raises."""
+        try:
+            files = [row["spreadsheet_id"] for row in SheetFilesDb.group_files(hunt.id) or []]
+            if any(f not in self._group_file_names for f in files):
+                gsheet_cog = self._gsheet_cog(hunt)
+                if gsheet_cog is None:
+                    return
+                for folder in (hunt.drive_folder_id, hunt.solved_folder_id):
+                    for item in await gsheet_cog.list_folder(folder) if folder else ():
+                        if item["id"] in files:
+                            self._group_file_names.setdefault(item["id"], item.get("name", ""))
+            for file_id in files:
+                await self._name_group_file(hunt, file_id)
+        except Exception:
+            logger.exception("could not settle the group file names of hunt %s", hunt.id)
 
     # The three deliberate moves. Each is move_block plus the "moved once"
     # flag; the locked runs both edges share are in bot/core/sheet_ops.py.
@@ -4944,11 +5164,13 @@ class PuzzleService:
                     row = SheetFilesDb.row_of(hunt.id, old)
                     if row and row.get("forming_group_id") == meta.id:
                         SheetFilesDb.set_forming_group(hunt.id, old, still[0].id)
+                    await self._name_group_file(hunt, old)
                 elif PuzzleJsonDb.get_by_attr(google_sheet_id=old) is None:
                     logger.warning("group file %s of hunt %s is named by nobody after a "
                                    "fold; left in Drive", old, hunt.id)
                     SheetFilesDb.drop_group(hunt.id, old)
             await self._settle_group_file_folder(hunt, file_id)
+            await self._name_group_file(hunt, file_id)
         except Exception:
             logger.exception("fold: could not settle the file of group %s", meta.id)
 
@@ -4975,6 +5197,9 @@ class PuzzleService:
                 SheetMovesDb.rekind_from(hunt.id, file_id, sheet_location.FILE_GROUP,
                                          sheet_location.FILE_OWN)
                 _sync_sheet_files(hunt)
+                target = PuzzleJsonDb.get_by_attr(id=group.target_puzzle_id)
+                if target is not None and target.google_sheet_id == file_id:
+                    await self._rename_file_quietly(hunt, file_id, target.name)
             else:
                 gsheet_cog = self._gsheet_cog(hunt)
                 if gsheet_cog is not None:
@@ -5015,7 +5240,8 @@ class PuzzleService:
             return {"ok": False, "reason": "sheets_error"}
         file_id = ""
         try:
-            file_id, template = await gsheet_cog.new_empty_file(group.name, hunt.drive_folder_id)
+            file_id, template = await gsheet_cog.new_empty_file(
+                sheet_location.group_file_title([group.name]), hunt.drive_folder_id)
             notes_page = await gsheet_cog.create_blank_tab(file_id, group.name, 0)
             await gsheet_cog.finish_empty_file(file_id, template)
         except Exception:
@@ -5339,6 +5565,43 @@ class PuzzleService:
                         "row(s) across %d hunt(s)", added, removed, done)
         return done
 
+    async def ensure_reference_page(self, hunt) -> "int | None":
+        """The id of the REFERENCE tab in the hunt's own spreadsheet: the stored
+        one, else found by its title (one Sheets read) and stored. None when there
+        is no spreadsheet or no such tab. Raises what the read raises."""
+        if hunt.reference_sheet_page_id is not None or not hunt.google_sheet_id:
+            return hunt.reference_sheet_page_id
+        gsheet_cog = self._gsheet_cog(None)
+        if gsheet_cog is None:
+            return None
+        for sheet in (await gsheet_cog.sheet_list(hunt.google_sheet_id))["sheets"]:
+            tab = sheet["properties"]
+            if tab["title"].strip().casefold() == "reference":
+                HuntJsonDb.set_reference_page(hunt.id, tab["sheetId"])
+                hunt.reference_sheet_page_id = tab["sheetId"]
+                return hunt.reference_sheet_page_id
+        logger.info("hunt %s has no Reference tab in its spreadsheet", hunt.id)
+        return None
+
+    async def record_reference_pages(self) -> int:
+        """When the bot starts: find the Reference tab of every unarchived hunt
+        that has none stored, one at a time (a Sheets read each, once per hunt).
+        One hunt failing does not stop the rest. Never raises. Returns how many
+        were found."""
+        found = 0
+        try:
+            for hunt, _guild in await asyncio.to_thread(HuntJsonDb.get_all_active_with_guild):
+                if hunt.reference_sheet_page_id is not None or not hunt.google_sheet_id:
+                    continue
+                try:
+                    if await self.ensure_reference_page(hunt) is not None:
+                        found += 1
+                except Exception:
+                    logger.exception("start-up: no Reference tab read for hunt %s", hunt.id)
+        except Exception:
+            logger.exception("start-up: the search for Reference tabs failed")
+        return found
+
     async def sync_stranded_minis(self) -> int:
         """When the bot starts: carry home every mini whose tab is in the other
         spreadsheet from its parent's. sync_minis_side runs as a background task
@@ -5603,8 +5866,6 @@ class PuzzleService:
                                             answer=added, targets=targets)
 
             failed_group_ids, failed_puzzle_ids = await self._enter_solved(guild, hunt, puzzle)
-            if not was_solved:
-                self._schedule_lower_feeders(guild, hunt, puzzle)
             # Complete now: drop feeds tags to metas holding none of its answers.
             failed_group_ids.extend((await self._untag_unused_feeds(puzzle, guild, hunt))[1])
 
@@ -5644,7 +5905,7 @@ class PuzzleService:
                                     failed_puzzle_ids=failed_puzzle_ids)
 
     @pushes_board(matching=True)
-    async def convert_to_puzzle(self, guild, hunt, puzzle):
+    async def convert_to_puzzle(self, guild, hunt, puzzle, *, warnings=None):
         """Demote a metapuzzle back to an ordinary puzzle (ctx-free seam for the
         !convert_to_puzzle bang and the web endpoint).
 
@@ -5657,7 +5918,9 @@ class PuzzleService:
         it as a non-fatal warning.
 
         Returns the number of feeders orphaned by the round deletion (every puzzle
-        that was tagged to the deleted round, excluding the meta itself)."""
+        that was tagged to the deleted round, excluding the meta itself).
+        *warnings*: a list that what to tell people is added to, whether or not
+        this raises: a chat Discord would not delete, a category left standing."""
         orphaned = len(self.feeders_orphaned_by_convert(puzzle))
         # Their Feeds lines link here; collected before the group delete.
         feeders = self._feeders_of(puzzle) if self._gsheet_cog(hunt) is not None else []
@@ -5672,10 +5935,13 @@ class PuzzleService:
             # delete_round/delete_hunt), or the categories are orphaned with
             # no map left to find them by. Legacy single-category rounds keep
             # today's behaviour: everything stays physically in place.
+            chat = group_chat.channel(guild, target_group) if guild is not None else None
             if guild is not None and category_layout.is_split(
                     target_group, TagGroupCategoryDb):
-                await self._teardown_converted_group_categories(
+                left = await self._teardown_converted_group_categories(
                     guild, hunt, target_group)
+                if warnings is not None:
+                    warnings.extend(self._left_standing_warnings(left))
             # Read before the delete: the minis are found through this
             # group's target, and the delete takes their subpuzzle tags with it.
             minis = PuzzleJsonDb.get_minis(puzzle.id)
@@ -5690,6 +5956,12 @@ class PuzzleService:
                        if isinstance(group_file, str) and group_file
                        and sheet_location.groups_get_files(hunt) else [])
             TagGroupJsonDb.delete(target_group.id)
+            if chat is not None:
+                # The group has ended, so its chat goes, wherever it sits (user,
+                # 2026-12-31). After the row: what was said can't be got back.
+                told = await self._delete_ended_groups_chat(guild, hunt, chat)
+                if told is not None and warnings is not None:
+                    warnings.append(told)
             if members or (isinstance(group_file, str) and group_file
                            and sheet_location.groups_get_files(hunt)):
                 # The group is gone, as if deleted keeping its puzzles (user,
@@ -5776,27 +6048,114 @@ class PuzzleService:
         return {"moved": moved, "skipped": skipped, "failed": failed,
                 "deleted": deleted}
 
-    async def _teardown_converted_group_categories(self, guild, hunt, tag_group):
+    async def _teardown_converted_group_categories(self, guild, hunt, tag_group) -> list:
         """convert_to_puzzle's category handling for a SPLIT round: every member
         puzzle (including the demoted meta itself) keeps its channel, so
         relocate them all out of the doomed categories — into a sibling group
-        they're also tagged to, else the hunt's general container — then tear
-        the categories and join rows down. Best-effort per channel: one that
-        cannot be relocated is left in place and protected from the category
-        teardown, mirroring delete_round's keep_puzzles handling."""
+        they're also tagged to, else the hunt's general container — with the
+        chats and puzzles of other groups folded in here, then tear the
+        categories and join rows down. Best-effort per channel: one that cannot
+        be moved is left in place, and its category with it. Returns the names
+        of the categories left standing."""
         owned = {r.category_id
                  for r in category_layout.group_categories(tag_group, TagGroupCategoryDb)}
-        keep_ids = set()
-        for member in PuzzleJsonDb.get_all_from_tag_group(tag_group.id):
+        members = PuzzleJsonDb.get_all_from_tag_group(tag_group.id)
+        for member in members:
             if not member.channel_id:
                 continue
             channel = guild.get_channel(member.channel_id)
             if channel is None or channel.category_id not in owned:
                 continue
-            if not await self._relocate_kept_puzzle(guild, hunt, tag_group, member, channel):
-                keep_ids.add(member.channel_id)
-        await category_layout.delete_group_categories(
-            guild, tag_group, TagGroupCategoryDb, keep_channel_ids=frozenset(keep_ids))
+            # *owned*: a nested meta's home is one of these categories, and "it is
+            # home already" must not pass for moved out.
+            await self._relocate_kept_puzzle(guild, hunt, tag_group, member, channel, owned)
+        await self._move_out_foreign_puzzles(
+            guild, hunt, owned, {p.channel_id for p in members if p.channel_id})
+        await self._move_out_other_chats(guild, hunt, tag_group)
+        left: list = []
+        # The group's own chat is the caller's to delete, once the group has gone.
+        if not await category_layout.delete_group_categories(
+                guild, tag_group, TagGroupCategoryDb, left=left,
+                keep_channel_ids=frozenset({group_chat.channel_id(guild, tag_group)})):
+            # The moves above shrank the group enough for the background
+            # clean-up to undo its split: one category is left.
+            await category_layout.delete_single_category(
+                guild, tag_group, tag_group.category_id, left=left)
+        return left
+
+    async def _delete_ended_groups_chat(self, guild, hunt, chat) -> "str | None":
+        """Delete the general chat of a group that no longer exists. When Discord
+        refuses, move it to the hunt's general category, where !reconcile looks
+        for channels that belong to nothing. Returns what to tell people, or None
+        when it has gone."""
+        if await group_chat.delete(chat):
+            return None
+        told = f"Discord refused to delete the group's general chat ({chat.mention})."
+        if await category_layout.move_channel_to_owner(guild, hunt, HuntCategoryDb, chat, False):
+            return told + " It belongs to no group now; `!reconcile` lists it."
+        return told + " It belongs to no group now: delete it by hand."
+
+    @staticmethod
+    def _left_standing_warnings(names) -> list:
+        return [f"The Discord category {name} was not deleted: a channel in it is still in use, "
+                "or that couldn't be checked." for name in names]
+
+    async def _move_out_other_chats(self, guild, hunt, tag_group) -> list:
+        """Move every other group's chat in *tag_group*'s categories to the hunt's
+        general category, as those groups' own puzzle channels are. Called last
+        before the categories are torn down, so a group folded in while the rest
+        was going on is seen too. Returns the chats that would not move; the
+        teardown leaves those, and their category."""
+        chats = []
+        for category_id in {tag_group.category_id} | {
+                row.category_id for row in TagGroupCategoryDb.get_for_group(tag_group.id)}:
+            category = category_layout._category_by_id(guild, category_id)
+            if category is not None:
+                chats += group_chat.other_groups_chats(category, tag_group)
+        stuck = []
+        for chat in chats:
+            was_in = chat.category_id
+            if not await category_layout.move_channel_to_owner(
+                    guild, hunt, HuntCategoryDb, chat, False):
+                logger.warning("chat %s could not be moved out of category %s", chat.id, was_in)
+                stuck.append(chat)
+                continue
+            await self._wait_until_left(chat, was_in)
+            await self._name_moved_chat(chat, TagGroupJsonDb.get_by_chat_channel(chat.id))
+        return stuck
+
+    async def _name_moved_chat(self, chat, tag_group):
+        """Give *chat*, just moved, the name it should have where it is now: the
+        plain one may be taken there, or free again. Logs, never raises."""
+        try:
+            want = group_chat.name_for(chat, tag_group.name)
+            if self.needs_rename(chat, want):
+                await self.safe_rename(chat, want)
+        except Exception:  # noqa: BLE001
+            logger.warning("could not rename the moved chat %s", chat.id, exc_info=True)
+
+    async def _move_out_foreign_puzzles(self, guild, hunt, category_ids,
+                                        member_channel_ids) -> list:
+        """Move the puzzle channels in *category_ids* that are not in
+        *member_channel_ids* (a folded group's own puzzles) to the hunt's general
+        category. Returns the puzzles whose channels would not move."""
+        not_moved = []
+        for category_id in category_ids:
+            category = category_layout._category_by_id(guild, category_id)
+            if category is None:
+                continue
+            for channel in list(category.channels):
+                if getattr(channel, "name", "") == self._SOLVE_DIVIDER_NAME:
+                    continue
+                if channel.id in member_channel_ids:
+                    continue
+                foreign_puzzle = PuzzleJsonDb.get_by_attr(channel_id=channel.id)
+                if foreign_puzzle is None:
+                    continue
+                if not await category_layout.move_channel_to_owner(
+                        guild, hunt, HuntCategoryDb, channel, foreign_puzzle.solved):
+                    not_moved.append(foreign_puzzle)
+        return not_moved
 
     def feeders_orphaned_by_convert(self, puzzle):
         """Read-only: the feeders that converting *puzzle* back to a feeder would
@@ -5852,6 +6211,8 @@ class PuzzleService:
                             clue_targets=None):
         """Delete a puzzle: sheet tab, DB record, Discord channel, then refresh any
         parent metas. Ctx-free seam for !delete_puzzle and the web endpoint.
+        The group's file stays, also when its tab is the last one there
+        (_leave_a_notes_tab).
         Guild may be None (skips channel deletion).
         A mini's parent is refreshed here too (_after_minis_removed: its roll-up
         re-rendered, or its tab put back once no mini is left), so !delete_puzzle
@@ -5907,6 +6268,7 @@ class PuzzleService:
             await self._delete_additional_sheet(hunt, puzzle, sheet)
         gsheet_cog = self._gsheet_cog(hunt)
         if gsheet_cog is not None:
+            await self._leave_a_notes_tab(hunt, gsheet_cog, puzzle)
             await gsheet_cog.delete_puzzle_spreadsheet(puzzle)
         target_groups = [TagGroupJsonDb.get_by_attr(id=tag) for tag in puzzle.tags]
         parent = (PuzzleJsonDb.get_by_attr(id=puzzle.mini_of)
@@ -5953,6 +6315,26 @@ class PuzzleService:
             error.channel_deleted = channel_deleted
             raise error
         return channel_deleted
+
+    async def _leave_a_notes_tab(self, hunt, gsheet_cog, puzzle) -> None:
+        """Before *puzzle*'s tab is deleted: when it is the ONLY one in a group's
+        file, give the file a notes tab, as a plain group's is made with. The
+        group lives on and keeps its spreadsheet, and Google refuses to delete a
+        spreadsheet's last tab. Raises when that fails, so nothing is deleted;
+        a second try finds two tabs and adds none."""
+        file_id = puzzle.google_sheet_id
+        if (not sheet_location.in_group_file(puzzle)
+                or file_id in (hunt.google_sheet_id, hunt.solved_sheet_id)):
+            return
+        tabs = [s["properties"] for s in (await gsheet_cog.sheet_list(file_id))["sheets"]]
+        if [str(tab["sheetId"]) for tab in tabs] != [str(puzzle.google_page_id)]:
+            return
+        groups = TagGroupJsonDb.groups_of_file(hunt.id, file_id)
+        # A target made with its group has the group's name, and so has its tab.
+        title = gsheet_cog._unique_name(groups[0].name if groups else "Notes",
+                                        [tab["title"] for tab in tabs])
+        page = await gsheet_cog.create_blank_tab(file_id, title, 0)
+        SheetFilesDb.set_notes_page(hunt.id, file_id, page)
 
     @staticmethod
     def _clue_target_ids(hunt, puzzle) -> set:
@@ -6171,7 +6553,6 @@ class PuzzleService:
                 "delete_round: failed to redraw clue targets %s after deleting "
                 "member puzzles of group %s", clue_failed, tag_group.id)
 
-        relocation_failed_channel_ids = set()
         if to_keep and guild is not None:
             owned_category_ids = {tag_group.category_id} if tag_group.category_id else set()
             owned_category_ids |= {
@@ -6186,21 +6567,13 @@ class PuzzleService:
                 if not await self._relocate_kept_puzzle(
                         guild, hunt, tag_group, puzzle, channel, owned_category_ids):
                     failed_channels.append(puzzle.name)
-                    relocation_failed_channel_ids.add(puzzle.channel_id)
 
         # Both modes: the group's chat is part of its own footprint. A full
         # delete used to skip it, and the legacy single-category teardown below
         # only deletes the divider and the category (Discord does not cascade),
         # so the chat was orphaned at guild root.
         if guild is not None:
-            # The target's row is already deleted, so hand its channel id over
-            # rather than let group_chat_channel look it up (and miss it).
-            target_channel_id = next(
-                (p.channel_id for p in all_puzzles
-                 if tag_group.target_puzzle_id and p.id == tag_group.target_puzzle_id),
-                None) or 0
-            group_chat_ch = category_layout.group_chat_channel(
-                guild, tag_group, target_channel_id=target_channel_id)
+            group_chat_ch = group_chat.channel(guild, tag_group)
             if group_chat_ch is not None:
                 if not await self._safe_delete_channel(guild, group_chat_ch.id):
                     failed_channels.append(tag_group.name)
@@ -6209,58 +6582,38 @@ class PuzzleService:
         # categories whose puzzle is NOT a member of this group at all (e.g. a
         # channel-home meta consolidated/promoted into this category, plus its
         # feeders). all_puzzles/to_delete/to_keep only cover this group's own
-        # members, so these would otherwise be missed here and then swept up
-        # (deleted) by the blanket per-category delete below. Move them to the
+        # members, so these would otherwise be missed here and then be
+        # left where they are, and the category with them. Move them to the
         # hunt's general category BEFORE that teardown; their DB rows/edges
-        # belong to another group and are left untouched.
+        # belong to another group and are left untouched. Then those groups'
+        # chats: here, last, so one folded in while the puzzles above were being
+        # deleted is moved too.
         if guild is not None:
             foreign_owned_category_ids = {tag_group.category_id} if tag_group.category_id else set()
             foreign_owned_category_ids |= {
                 row.category_id for row in TagGroupCategoryDb.get_for_group(tag_group.id)
             }
-            member_channel_ids = {p.channel_id for p in all_puzzles if p.channel_id}
-            for category_id in foreign_owned_category_ids:
-                category = category_layout._category_by_id(guild, category_id)
-                if category is None:
-                    continue
-                for channel in list(category.channels):
-                    if getattr(channel, "name", "") == self._SOLVE_DIVIDER_NAME:
-                        continue
-                    if channel.id in member_channel_ids:
-                        continue
-                    foreign_puzzle = PuzzleJsonDb.get_by_attr(channel_id=channel.id)
-                    if foreign_puzzle is None:
-                        continue
-                    if not await category_layout.move_channel_to_owner(
-                            guild, hunt, HuntCategoryDb, channel, foreign_puzzle.solved):
-                        failed_channels.append(foreign_puzzle.name)
-                        relocation_failed_channel_ids.add(channel.id)
+            for foreign_puzzle in await self._move_out_foreign_puzzles(
+                    guild, hunt, foreign_owned_category_ids,
+                    {p.channel_id for p in all_puzzles if p.channel_id}):
+                failed_channels.append(foreign_puzzle.name)
+            failed_channels += [chat.name for chat in
+                                await self._move_out_other_chats(guild, hunt, tag_group)]
 
         if guild is not None:
             # Split rounds own several categories (unsolved/solved/overflow); delete
             # them all + drop the join rows. delete_group_categories returns False for
             # single-category rounds, which keep the legacy divider+category teardown.
-            # keep_channel_ids protects any narrow-mode relocation failure from being
-            # swept up in the blanket per-category channel delete. Must run BEFORE
+            # Neither deletes a channel that is still a puzzle's or another group's
+            # chat: the rows of what is going went above. Must run BEFORE
             # TagGroupJsonDb.delete below: tag_group_category rows FK-cascade off the
             # tag_group row, so deleting that first would wipe the rows this reads.
+            left: list = []
             if not await category_layout.delete_group_categories(
-                guild, tag_group, TagGroupCategoryDb,
-                keep_channel_ids=frozenset(relocation_failed_channel_ids),
-            ) and tag_group.category_id:
-                category = discord.utils.get(guild.categories, id=tag_group.category_id)
-                if category is not None:
-                    for ch in list(category.channels):
-                        if getattr(ch, "name", "") == self._SOLVE_DIVIDER_NAME:
-                            try:
-                                await ch.delete(reason=self._DISCORD_DELETE_REASON)
-                            except Exception:
-                                logger.exception("delete_round: could not delete divider channel")
-                    try:
-                        await category.delete(reason=self._DISCORD_DELETE_REASON)
-                    except Exception:
-                        logger.exception("delete_round: could not delete category %s",
-                                         tag_group.category_id)
+                    guild, tag_group, TagGroupCategoryDb, left=left):
+                await category_layout.delete_single_category(
+                    guild, tag_group, tag_group.category_id, left=left)
+            failed_channels += [f"the category {name}" for name in left]
 
         TagGroupJsonDb.delete(tag_group.id)
         category_order.schedule(guild, hunt)
@@ -6376,7 +6729,6 @@ class PuzzleService:
                                         targets=new_targets)
             # _enter_solved ends with its own commit (after the sheet move).
             failed_group_ids, failed_puzzle_ids = await self._enter_solved(guild, hunt, puzzle)
-            self._schedule_lower_feeders(guild, hunt, puzzle)
             # Now complete: drop feeds tags to metas holding none of its answers.
             failed_group_ids.extend((await self._untag_unused_feeds(puzzle, guild, hunt))[1])
         elif was_solved and not puzzle.solved:
@@ -6797,7 +7149,8 @@ class PuzzleService:
 
     @pushes_board()
     async def update_puzzle_field(self, hunt, puzzle, field, value):
-        """Set status, priority, or puzzle_type on *puzzle* and commit.
+        """Set status, priority, or puzzle_type on *puzzle* and commit. A priority
+        that may not be set raises PriorityRefused (see _set_priority).
 
         Validates *field* against the allowed set and validates *value* against
         the known constants for status and priority.  Raises ValueError on bad
@@ -6831,12 +7184,47 @@ class PuzzleService:
             # verbatim is what left the column holding both "Stuck" and "stuck".
             value = value.lower()
         elif field == "priority":
-            if value.lower() not in {p.lower() for p in PRIORITIES}:
-                raise ValueError(f"Invalid priority {value!r}; must be one of {PRIORITIES}")
-            value = value.lower()   # same canonicalisation as status, same reason
+            self._set_priority(puzzle, value)
+            return
 
         setattr(puzzle, field, value)
         PuzzleJsonDb.commit(puzzle)
+
+    @staticmethod
+    def _set_priority(puzzle, value: str) -> None:
+        """Store what a person set for *puzzle*: one of PRIORITIES, or FOLLOW for
+        nobody's choice. Nothing else is written: what it and every other puzzle
+        shows is worked out (bot/core/priority.py)."""
+        value = _known_priority(value)
+        if puzzle.solved:
+            raise PriorityRefused("puzzle_solved")
+        if value == FOLLOW:
+            PuzzleJsonDb.set_priority(puzzle.id, None, kept=False)
+            puzzle.priority, puzzle.priority_kept = None, False
+            # A group given this target lends it what the group had been set to.
+            group = TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle.id)
+            if group is not None and group.priority:
+                TagGroupJsonDb.set_priority(group.id, None)
+            return
+        shown = priority_facts.hunt_priorities(puzzle.hunt_id).puzzles.get(puzzle.id)
+        if shown is not None and shown.floor is not None and rank(value) < rank(shown.floor):
+            raise PriorityRefused("priority_too_low", shown.floor, shown.floor_from)
+        kept = shown is not None and shown.unneeded
+        PuzzleJsonDb.set_priority(puzzle.id, value, kept=kept)
+        puzzle.priority, puzzle.priority_kept = value, kept
+
+    @pushes_board()
+    async def set_group_priority(self, hunt, group, value: str) -> None:
+        """Set a group's priority: its target's when it has one (the caller holds
+        that puzzle's lock), else its own. Raises PriorityRefused."""
+        target = (PuzzleJsonDb.get_by_attr(id=group.target_puzzle_id)
+                  if group.target_puzzle_id else None)
+        if target is not None:
+            self._set_priority(target, value)
+            return
+        value = _known_priority(value)
+        TagGroupJsonDb.set_priority(group.id, None if value == FOLLOW else value)
+
     @pushes_board()
     async def add_note(self, hunt, puzzle, text, attribution):
         """Append a note to the puzzle.  Each surface passes its own attribution
@@ -7191,18 +7579,21 @@ class PuzzleService:
         return max(0, MAX_CATEGORIES - len(guild.categories))
 
     @pushes_board()
-    async def extract_target_to_category(self, guild, hunt, meta):
+    async def extract_target_to_category(self, guild, hunt, meta, *, warnings=None):
         """Give a channel-home *meta* its own Discord category.
 
         Moves meta's target channel + exclusive plain feeders into a freshly cloned
         category, flips ``meta.category_id`` from the target channel id to the new
         category id (so the group becomes an ordinary single-category owner), and
-        triggers consolidation on any source categories it emptied.
+        triggers consolidation on any source categories it emptied. The group's
+        general chat heads the category: the one it kept from an earlier fold,
+        else a new one.
 
         Raises RuntimeError("already_own_category") if meta already owns a real
         category, "no_category_space" at the guild category cap, or
         "no_template_category" if the hunt template category is missing.
-        Returns the new discord category.
+        Returns the new discord category. A chat that could not be made or moved
+        does not stop it: what to tell people is added to the list *warnings*.
         """
         if category_layout._category_by_id(guild, meta.category_id) is not None:
             raise RuntimeError("already_own_category")
@@ -7223,6 +7614,14 @@ class PuzzleService:
                 new_name = new_name + " — " + clean_category_name(hunt.name)
             new_category = await ref_category.clone(name=new_name)
             await new_category.edit(position=ref_category.position + 1)
+            # The chat first: a later channel can't then share its place at the top.
+            chat, chat_made, chat_source = await self._chat_into_new_category(
+                guild, meta, new_category)
+            if chat_source is not None:
+                sources.add(chat_source)
+            if chat is None and warnings is not None:
+                warnings.append("The group's general chat could not be put in the new "
+                                "category. `!reconcile apply` will finish it.")
             divider = None
             if SOLVE_CATEGORY is False:
                 divider, _ = await get_or_create_channel(
@@ -7232,10 +7631,9 @@ class PuzzleService:
 
             # Ordering: target + unsolved feeders, then the divider, then solved
             # feeders. Sub-metas never appear here (excluded by select_extract_puzzles).
-            unsolved = [p for p in puzzles if not p.solved]
-            solved = [p for p in puzzles if p.solved]
-            pos = 0
-            for p in unsolved:
+            # One order, worked out once: see category_layout.apply_category_order.
+            unsolved, solved = [], []
+            for p in puzzles:
                 channel = guild.get_channel(p.channel_id)
                 if channel is None:
                     logger.warning(
@@ -7245,27 +7643,26 @@ class PuzzleService:
                 src = getattr(channel, "category", None)
                 if src is not None and src.id != new_category.id:
                     sources.add(src.id)
-                await channel.edit(category=new_category, position=pos)
-                pos += 1
-            if divider is not None:
-                await divider.edit(position=pos)
-                pos += 1
-            for p in solved:
-                channel = guild.get_channel(p.channel_id)
-                if channel is None:
-                    logger.warning(
-                        "extract_target_to_category: channel %s for puzzle %s not "
-                        "found; skipping", p.channel_id, p.id)
-                    continue
-                src = getattr(channel, "category", None)
-                if src is not None and src.id != new_category.id:
-                    sources.add(src.id)
-                await channel.edit(category=new_category, position=pos)
-                pos += 1
+                (solved if p.solved else unsolved).append(channel)
+            await category_layout.apply_category_order(
+                guild, new_category,
+                ([chat] if chat is not None else []) + unsolved
+                + ([divider] if divider is not None else []) + solved,
+                reason="extract_target_to_category")
 
             meta.category_id = new_category.id
             TagGroupJsonDb.commit(meta)
             await self._refresh_channel_glyph(guild, hunt, target_puzzle)
+
+        if chat is not None:
+            await self._name_moved_chat(chat, meta)
+        if chat_made:
+            try:
+                await self.notifier.welcome(
+                    guild, hunt, tag_group=meta, puzzle=None, channel=chat)
+            except Exception:  # noqa: BLE001
+                logger.warning("extract_target_to_category: no welcome in the chat of group %s",
+                               meta.id, exc_info=True)
 
         # Consolidate each vacated source so the previous owner folds/un-splits.
         for cid in sources:
@@ -7275,8 +7672,30 @@ class PuzzleService:
         category_order.schedule(guild, hunt)
         return new_category
 
-    def _channels_to_consolidate(self, guild, hunt, meta):
+    async def _chat_into_new_category(self, guild, meta, category):
+        """Put *meta*'s general chat at the top of *category*, just made for it by
+        an extract: the chat it has, else a new one. Returns ``(chat, made,
+        source_category_id)``, or ``(None, False, None)`` when that failed: the
+        extract goes on, a chat that would not move stays the group's where it is,
+        and !reconcile makes a missing one. Caller holds layout_lock."""
+        chat = group_chat.channel(guild, meta)
+        try:
+            if chat is None:
+                return await group_chat.make(guild, meta, category, position=0), True, None
+            source = chat.category_id
+            await category_layout.place_channel(
+                guild, category, chat, category_layout.TOP,
+                reason="extract_target_to_category")
+        except Exception:  # noqa: BLE001
+            logger.exception("extract_target_to_category: no chat in group %s's new category",
+                             meta.id)
+            return None, False, None
+        return chat, False, source
+
+    def _channels_to_consolidate(self, guild, hunt, meta, chat=None):
         """(channels_with_puzzle, owned_categories) to move when consolidating *meta*.
+        *chat*: the group's own chat, first, when it moves too; one that is not
+        given is left out. Other groups' chats in its categories always ride along.
 
         Category-owning meta: every non-divider channel across its owned categories
         (primary + split rows); nested channel-home metas ride along. Channel-home
@@ -7290,7 +7709,7 @@ class PuzzleService:
             all_groups = TagGroupJsonDb.get_all(hunt.id)
             target_ids = {g.target_puzzle_id for g in all_groups if g.target_puzzle_id}
             puzzles = select_extract_puzzles(meta, target_puzzle, members, target_ids)
-            moves = []
+            moves: list[tuple[Any, Any]] = [(chat, None)] if chat is not None else []
             for p in puzzles:
                 ch = guild.get_channel(p.channel_id)
                 if ch is not None:
@@ -7302,10 +7721,11 @@ class PuzzleService:
                 cat = category_layout._category_by_id(guild, row.category_id)
                 if cat is not None and cat.id not in {c.id for c in owned}:
                     owned.append(cat)
-        moves = []
+        own_chat_id = group_chat.channel_id(guild, meta)
+        moves = [(chat, None)] if chat is not None else []
         for cat in owned:
             for ch in list(cat.channels):
-                if ch.name == SOLVE_DIVIDER:
+                if ch.name == SOLVE_DIVIDER or ch.id == own_chat_id:
                     continue
                 moves.append((ch, PuzzleJsonDb.get_by_attr(channel_id=ch.id)))
         return moves, owned
@@ -7318,13 +7738,10 @@ class PuzzleService:
         left in place (and protected by keep_ids) rather than aborting the drain."""
         try:
             async with category_layout.layout_lock:
-                divider_pos = solve_divider_position(category)
-                if divider_pos is not False:
-                    pos = (max((c.position for c in category.channels), default=0) + 1
-                           if solved else divider_pos)
-                else:
-                    pos = max((c.position for c in category.channels), default=-1) + 1
-                await channel.edit(category=category, position=pos)
+                await category_layout.place_channel(
+                    category.guild, category, channel,
+                    category_layout.END if solved else category_layout.ABOVE_LINE,
+                    reason="place channel")
         except Exception:
             logger.exception(
                 "_place_channel_in_category: could not place channel %s",
@@ -7333,15 +7750,23 @@ class PuzzleService:
         return True
 
     @pushes_board()
-    async def consolidate_to(self, guild, hunt, meta, destination, force=False):
+    async def consolidate_to(self, guild, hunt, meta, destination, force=False, *,
+                             warnings=None):
         """Fold *meta* into *destination*'s category, reverting meta to channel-home.
 
+        Its general chat is deleted if nobody has posted in it. A used one moves
+        with the group's channels and stays its chat, as do the used chats of
+        groups folded in here before (user, 2026-12-31).
+
         Raises RuntimeError("no_target_puzzle") if meta's target is missing,
-        "discord_error" if the one request that moves the channels failed
-        (channels moved before the failed request stay moved; try again),
-        "bad_destination" if the destination has no category, or "would_overflow"
-        if placing the channels would push the destination past the soft cap and not
-        *force*. Returns *destination*."""
+        "discord_error" if the one request that moves the channels failed, or a
+        chat would not move (channels already moved stay moved; try again),
+        "bad_destination" (a FoldRefused, whose message says why) if the destination
+        has no category or lives in one this fold deletes, "destination_full" if
+        it lives in another group's category that has no room for every channel that moves,
+        or "would_overflow" if placing the channels would push the destination past
+        the soft cap and not *force*. Returns *destination*. *warnings*: a list that
+        what to tell people about a category left standing is added to."""
         target_puzzle = PuzzleJsonDb.get_by_attr(id=meta.target_puzzle_id)
         if target_puzzle is None:
             raise RuntimeError("no_target_puzzle")
@@ -7349,9 +7774,37 @@ class PuzzleService:
         if dest_primary is None:
             dest_primary = category_layout._home_category(guild, destination)
         if dest_primary is None:
-            raise RuntimeError("bad_destination")
+            raise FoldRefused(
+                "bad_destination",
+                f"{destination.name} has no Discord category to fold into. "
+                "Choose another group.")
 
-        moves, owned = self._channels_to_consolidate(guild, hunt, meta)
+        chat = group_chat.channel(guild, meta)
+        used_chat = (chat if chat is not None
+                     and await group_chat.has_posts(chat, self.bot.user.id) else None)
+        moves, owned = self._channels_to_consolidate(guild, hunt, meta, used_chat)
+        if dest_primary.id in {category.id for category in owned}:
+            raise FoldRefused(
+                "bad_destination",
+                f"{destination.name} is in {meta.name}'s own Discord category, and a fold "
+                f"deletes that category. Give {destination.name} its own category first, or "
+                "choose another group.")
+        moving_chats: list[tuple[Any, Any]] = (
+            [(used_chat, meta)] if used_chat is not None else [])
+        for category in owned:
+            moving_chats += [(other, TagGroupJsonDb.get_by_chat_channel(other.id))
+                             for other in group_chat.other_groups_chats(category, meta)]
+
+        def no_room_for(channels):
+            """The destination's own category can be split to make room; one it
+            only shares can't."""
+            arriving = [c for c in channels if c.category_id != dest_primary.id]
+            return bool(arriving) and (
+                category_layout._category_by_id(guild, destination.category_id) is None
+                and category_layout.puzzle_count(dest_primary) + len(arriving)
+                > category_layout.CATEGORY_SOFT_LIMIT)
+        if no_room_for([channel for channel, _puzzle in moves]):
+            raise RuntimeError("destination_full")
         incoming = sum(1 for _c, p in moves if not getattr(p, "solved", False))
         if (not force and not category_layout.is_split(destination, TagGroupCategoryDb)
                 and category_layout.puzzle_count(dest_primary) + incoming
@@ -7394,28 +7847,31 @@ class PuzzleService:
         # Otherwise the destination is split, or will have to split to take
         # them: each channel is placed by the layout's own rules, one at a time.
         for channel, puzzle in ([] if together else moves):
-            solved = getattr(puzzle, "solved", False)
-            was_in = getattr(channel, "category_id", None)
-            if getattr(puzzle, "is_target", False):
-                moved = await self._place_channel_in_category(dest_primary, channel, solved)
-            else:
-                moved = await category_layout.move_channel_to_owner(
-                    guild, destination, TagGroupCategoryDb, channel, solved)
-            if moved:
-                # Each single move renumbers every text channel in the server
-                # from the cache: wait until the cache shows THIS move before
-                # the next one is worked out from it.
-                await self._wait_until_left(channel, was_in)
-            if not moved or getattr(channel, "category_id", None) in owned_ids:
+            if not await self._fold_one_channel(
+                    guild, destination, dest_primary, channel, puzzle, owned_ids):
                 keep_ids.add(channel.id)
-                logger.warning(
-                    "consolidate_to: channel %s not relocated out of the source; "
-                    "leaving it in place", getattr(channel, "id", "?"))
+
+        # A chat still in a doomed category stops the fold: the group keeps its
+        # category, nothing is deleted, and a second try moves the rest.
+        if any(moving.id in keep_ids for moving, _owner in moving_chats):
+            raise RuntimeError("discord_error")
+        if chat is not None and used_chat is None:
+            # Nobody had posted when the fold began: read again, now that it is
+            # about to go.
+            if not await group_chat.delete_if_unused(chat, meta, self.bot.user.id):
+                if not await self._fold_one_channel(
+                        guild, destination, dest_primary, chat, None, owned_ids):
+                    raise RuntimeError(
+                        "destination_full" if no_room_for([chat]) else "discord_error")
+                moving_chats.append((chat, meta))
+            # Gone, or moved: the cache may not show it yet.
+            keep_ids.add(chat.id)
 
         if owned:
+            left: list = []
             if not await category_layout.delete_group_categories(
                     guild, meta, TagGroupCategoryDb,
-                    keep_channel_ids=frozenset(keep_ids)):
+                    keep_channel_ids=frozenset(keep_ids), left=left):
                 # non-split fallback: only delete a category with no real leftover.
                 for cat in owned:
                     remaining = [ch for ch in list(cat.channels)
@@ -7425,20 +7881,39 @@ class PuzzleService:
                             "consolidate_to: category %s still holds %d channel(s); "
                             "not deleting", getattr(cat, "id", "?"), len(remaining))
                         continue
-                    try:
-                        for ch in list(cat.channels):
-                            if ch.id in keep_ids:
-                                continue
-                            await ch.delete(reason=self._DISCORD_DELETE_REASON)
-                        await cat.delete(reason=self._DISCORD_DELETE_REASON)
-                    except Exception:
-                        logger.warning("consolidate_to: failed to delete category %s",
-                                       getattr(cat, "id", "?"), exc_info=True)
+                    await category_layout.delete_single_category(guild, meta, cat.id, left=left)
+            if warnings is not None:
+                warnings.extend(self._left_standing_warnings(left))
 
         meta.category_id = target_puzzle.channel_id
         TagGroupJsonDb.commit(meta)
         await self._refresh_channel_glyph(guild, hunt, target_puzzle)
+        for moved_chat, owner in moving_chats:
+            await self._name_moved_chat(moved_chat, owner)
         return destination
+
+    async def _fold_one_channel(self, guild, destination, dest_primary, channel, puzzle,
+                                owned_ids) -> bool:
+        """Move one channel of a fold by the layout's own rules. False (logged)
+        when it is still in one of *owned_ids*, the categories about to go, or
+        would not move."""
+        solved = getattr(puzzle, "solved", False)
+        was_in = getattr(channel, "category_id", None)
+        if getattr(puzzle, "is_target", False):
+            moved = await self._place_channel_in_category(dest_primary, channel, solved)
+        else:
+            moved = await category_layout.move_channel_to_owner(
+                guild, destination, TagGroupCategoryDb, channel, solved)
+        if moved:
+            # The caller goes on to ask what is left in the old category:
+            # wait until the cache shows that this channel is not.
+            await self._wait_until_left(channel, was_in)
+        if not moved or getattr(channel, "category_id", None) in owned_ids:
+            logger.warning(
+                "consolidate_to: channel %s not relocated out of the source; "
+                "leaving it in place", getattr(channel, "id", "?"))
+            return False
+        return True
 
     @pushes_board(matching=_not_a_mini)
     async def rename_puzzle(self, guild, hunt, puzzle, name, on_channel_clash="suffix"):
@@ -7578,7 +8053,8 @@ class PuzzleService:
 
     @pushes_board(matching=True)
     async def rename_group(self, guild, hunt, tag_group, name):
-        """Rename a group: rename its Discord container(s) and set tag_group.name.
+        """Rename a group: rename its Discord container(s), set tag_group.name and
+        rename its spreadsheet, which is named after it.
 
         GROUP ONLY — never renames the target puzzle, its channel, or its sheet
         tab. Caller must check for duplicate names before calling. Discord renames
@@ -7606,6 +8082,9 @@ class PuzzleService:
                 await refresh()
             except Exception:
                 logger.exception("rename_group: pin refresh failed for group %s", tag_group.id)
+
+        if tag_group.google_sheet_id:
+            await self._name_group_file(hunt, tag_group.google_sheet_id)
 
     def get_minis(self, minimeta_id):
         """Return ordered list of mini-puzzle PuzzleData for a minimeta."""
@@ -7780,7 +8259,6 @@ class PuzzleService:
             hunt_id=hunt.id,
             start_time=datetime.datetime.now(tz=pytz.UTC),
             status='unstarted',
-            priority='low' if minimeta.solved else 'medium',
             # In hand before the tag exists: the sheet code reads it to place
             # the mini's tab in its parent's file.
             mini_of=minimeta.id,
@@ -7907,6 +8385,69 @@ class PuzzleService:
         SheetsJsonDb.commit(sheet)
         await self._announce_sheet(puzzle.channel_id, sheet.puzzle_name,
                                    additional_sheet_location(hunt, sheet).url, added_by)
+        return sheet
+
+    async def list_templates(self) -> list:
+        """The puzzle templates on offer (sheet_templates.Template), [] when the
+        site has no template workbook. Remembered for CACHE_SECONDS."""
+        if not config.template_spreadsheet:
+            return []
+        until, templates = self._templates
+        if time.monotonic() < until:
+            return templates
+        gsheet_cog = self.bot.get_cog("GoogleSheets")
+        if gsheet_cog is None:
+            raise RuntimeError("gsheet_unavailable")
+        sheets = (await gsheet_cog.sheet_list(config.template_spreadsheet))["sheets"]
+        templates = sheet_templates.offered(sheets)
+        self._templates = (time.monotonic() + sheet_templates.CACHE_SECONDS, templates)
+        return templates
+
+    @pushes_board()
+    async def add_template(self, guild, hunt, puzzle, template_id, *, added_by=""):
+        """Copy a template into *puzzle*'s spreadsheet, right after its own tab, as
+        an extra sheet titled "Template (Puzzle)". It is a solver tab, recorded as
+        a registered one is (register_tabs.is_registered): the bot never writes
+        its cells, and it follows the puzzle's renames and moves.
+
+        The caller holds the puzzle's lock (sheet_ops.add_template). Announces it
+        and refreshes the pin. Raises RuntimeError(slug), refusals.TEMPLATE_REFUSALS."""
+        if puzzle.solved:
+            raise RuntimeError("solved_no_sheets")
+        gsheet_cog = self._gsheet_cog(hunt)
+        if gsheet_cog is None:
+            raise RuntimeError("gsheet_unavailable")
+        if not puzzle.google_page_id:
+            raise RuntimeError("puzzle_has_no_sheet")
+        templates = await self.list_templates()
+        if not templates and not config.template_spreadsheet:
+            raise RuntimeError("no_templates")
+        template = next((t for t in templates if t.page_id == str(template_id)), None)
+        if template is None:
+            raise RuntimeError("template_not_found")
+
+        home, page = gsheet_cog.spreadsheet_of(puzzle), int(template.page_id)
+        title = gsheet_cog._extra_tab_title(template.title, puzzle.name)
+        index = await gsheet_cog.get_puzzle_sheet_index(puzzle, home) + 1
+        new_page = await gsheet_cog.copy_tab(page, title, config.template_spreadsheet, home,
+                                             index=index)
+        sheet = AdditionalSheetData(
+            puzzle_id=puzzle.id, puzzle_name=template.title, solver_tab=True,
+            google_page_id=str(new_page), google_sheet_id=puzzle.google_sheet_id or "",
+            on_solved_sheet=bool(puzzle.on_solved_sheet))
+        try:
+            sheet.tab_title = await gsheet_cog.get_page_name_by_id(new_page, home) or title
+            SheetsJsonDb.commit(sheet)
+        except Exception:
+            await gsheet_cog._remove_copy(new_page, home, page)
+            raise
+        puzzle.additional_sheets.append(sheet)
+        await self._announce_sheet(puzzle.channel_id, sheet.puzzle_name,
+                                   additional_sheet_location(hunt, sheet).url, added_by)
+        try:
+            await self.notifier.refresh_info(guild, hunt, puzzle)
+        except Exception:
+            logger.exception("add_template: pin refresh failed for puzzle %s", puzzle.id)
         return sheet
 
     @pushes_board()
@@ -8411,9 +8952,7 @@ class PuzzleService:
                    change; only a create that must split/allocate first is
                    checked after that (the new layout is needed to know
                    which category it lands in);
-          "suffix" use the next free ``-N`` name;
-          "adopt"  reuse the existing channel by name, leaving the puzzle
-                   unlinked for the caller to link (_promote_group_to_target).
+          "suffix" use the next free ``-N`` name.
         A clash that only appears after the "ask" check (a race) is suffixed.
         """
         if on_channel_clash == "ask":
@@ -8458,14 +8997,9 @@ class PuzzleService:
             hunt_id=hunt.id,
             start_time=datetime.datetime.now(tz=pytz.UTC),
             status='unstarted',
-            priority='medium',
         )
         if is_meta:
             new_puzzle.is_target = True
-        elif (round_data is not None and (round_data.target_puzzle_id or 0) > 0
-                and default_edge_for_group(round_data) == "feeds"
-                and _feeds_only_solved(_feeds_targets_from([round_data.id]))):
-            new_puzzle.priority = "low"
         new_puzzle.header_layout = self._header_layout_for(hunt)
         # Another team's hand-set URL beats the bot's guess (and applies even
         # when this hunt has no base URL of its own).
@@ -8542,6 +9076,7 @@ class PuzzleService:
             PuzzleJsonDb.tag_puzzle_with_edge(new_puzzle.id, round_data.id, edge)
             new_puzzle.add_edge(round_data.id, edge)
 
+        made_channel = None
         try:
             channel_name = self.desired_channel_name(
                 guild, hunt, new_puzzle, group=round_data if is_meta else None)
@@ -8557,18 +9092,21 @@ class PuzzleService:
                 else (hunt, HuntCategoryDb))
             category = await category_layout.pick_unsolved_category(
                 guild, owner, owner_dao)
-            if on_channel_clash != "adopt" \
-                    and text_channel_named(category, channel_name) is not None:
+            if text_channel_named(category, channel_name) is not None:
                 channel_name = free_suffixed_name(category, channel_name)
             text_channel, created = await get_or_create_channel(
                 guild=guild, category=category, channel_name=channel_name,
                 channel_type="text",
             )
             if created:
+                made_channel = text_channel
                 if category is not None:
-                    divider = solve_divider_position(category)
-                    if divider is not False:
-                        await text_channel.edit(position=divider)
+                    async with category_layout.layout_lock:
+                        # With no solved line it is at the end already.
+                        if solve_divider_position(category) is not False:
+                            await category_layout.place_channel(
+                                guild, category, text_channel, category_layout.ABOVE_LINE,
+                                reason="create_puzzle")
                 new_puzzle.channel_mention = text_channel.mention
                 new_puzzle.channel_id = text_channel.id
                 new_puzzle.channel_name = text_channel.name
@@ -8583,8 +9121,10 @@ class PuzzleService:
                     )
         except Exception:
             # Channel create (or post-create work) failed after the sheet + DB row
-            # were committed — clean up both so we don't strand an orphan.
+            # were committed — clean up all three so we don't strand an orphan.
             await self._cleanup_orphan_puzzle(hunt, new_puzzle)
+            if made_channel is not None:
+                await self._safe_delete_channel(guild, made_channel.id)
             raise
 
         # Per-puzzle voice channel (best-effort; metas included). The flag reads
@@ -8619,7 +9159,10 @@ class PuzzleService:
     async def create_tag_group(self, guild, hunt, name, notifier=None,
                                meta_puzzle_name=None, round_type="Metapuzzle",
                                sheet_group=None):
-        """Create a new metapuzzle/round: category clone + group row + optional meta puzzle.
+        """Create a new metapuzzle/round: category clone + group row + general chat +
+        optional meta puzzle. Every group made here has a chat
+        (``new_round.chat_channel_id``). Raises RuntimeError("guild_full") before
+        anything is created when the server cannot take all its channels.
 
         Returns (TagGroupData, PuzzleData) when ``meta_puzzle_name`` is not False,
         else (TagGroupData, None).  Raises RuntimeError("<code>") on recoverable
@@ -8649,6 +9192,11 @@ class PuzzleService:
             raise RuntimeError("puzzle_name_clash")
         if len(guild.categories) >= MAX_CATEGORIES:
             raise RuntimeError("no_category_space")
+        # The category (Discord counts it as a channel, and so does
+        # guild.channels), the chat, the target's channel and the solved divider.
+        channels_needed = 2 + int(create_meta) + int(SOLVE_CATEGORY is False)
+        if len(guild.channels) + channels_needed > MAX_CHANNELS_PER_GUILD:
+            raise RuntimeError("guild_full")
 
         new_category_name = clean_category_name(name)
         existing_category = discord.utils.get(guild.categories, name=new_category_name)
@@ -8664,30 +9212,15 @@ class PuzzleService:
 
         new_category = None
         group_text_channel = None
+        divider = None
         new_round = None
         puzzle = None
         is_group = round_type == "Group"
         try:
-            # Every group clones the hunt's template category and gets the solved
-            # divider. A Group (no target) also gets a plain text channel for chat,
-            # made first so it sits above the divider.
+            # Every group clones the hunt's template category and gets a general
+            # chat and the solved divider, the chat made first so it sits on top.
             new_category = await ref_category.clone(name=new_category_name)
             await new_category.edit(position=ref_category.position + 1)
-            if is_group:
-                group_text_channel, _created_flag = await get_or_create_channel(
-                    guild=guild, category=new_category,
-                    channel_name=clean_channel_name(name), channel_type="text",
-                )
-            if SOLVE_CATEGORY is False:
-                # Below everything: a Group's just-made chat channel may not be
-                # in the category cache yet, so go one past its own position.
-                divider_position = (group_text_channel.position + 1
-                                    if group_text_channel is not None
-                                    else bottom_position(new_category))
-                await get_or_create_channel(
-                    guild=guild, category=new_category, channel_name=SOLVE_DIVIDER,
-                    channel_type="text", position=divider_position,
-                )
 
             # Store the cloned category so puzzles assigned to the group land under
             # it (category_layout resolves category_id against guild.categories;
@@ -8706,6 +9239,18 @@ class PuzzleService:
             )
             # Initial commit so the row has an id (rollback safety).
             TagGroupJsonDb.commit(new_round)
+            group_link.fill_from_teams(hunt, new_round)
+
+            group_text_channel = await group_chat.make(guild, new_round, new_category)
+            if SOLVE_CATEGORY is False:
+                # Below everything: the just-made chat may not be in the
+                # category cache yet, so go at least one past its own position.
+                divider_position = max(group_text_channel.position + 1,
+                                       bottom_position(new_category))
+                divider, _ = await get_or_create_channel(
+                    guild=guild, category=new_category, channel_name=SOLVE_DIVIDER,
+                    channel_type="text", position=divider_position,
+                )
 
             if is_group:
                 # Its own spreadsheet, in a groups hunt (user, 2026-12-25).
@@ -8737,6 +9282,12 @@ class PuzzleService:
                 await self.ensure_group_file(hunt, new_round)
             elif new_round.target_puzzle_id:
                 await self._group_gained_target(hunt, new_round)
+            # Last, so it can name the target and link the group's file.
+            if notifier is not None:
+                await notifier.welcome(
+                    guild, hunt, tag_group=new_round,
+                    puzzle=None, channel=group_text_channel,
+                )
 
             return new_round, puzzle
         except Exception:
@@ -8750,17 +9301,21 @@ class PuzzleService:
             if puzzle is not None:
                 await self._cleanup_orphan_puzzle(hunt, puzzle)
             if new_category is not None:
-                try:
-                    for ch in list(new_category.channels):
+                # The chat and divider by hand too: Discord may not have shown
+                # them in the category yet.
+                channels = list(new_category.channels)
+                listed = {ch.id for ch in channels}
+                channels += [ch for ch in (group_text_channel, divider)
+                             if ch is not None and ch.id not in listed]
+                for ch in channels:
+                    try:
                         await ch.delete(reason="create_round rollback")
+                    except Exception:
+                        logger.exception("create_round: rollback of channel %s failed", ch.id)
+                try:
                     await new_category.delete(reason="create_round rollback")
                 except Exception:
                     logger.exception("create_round: rollback of orphan category failed")
-            if group_text_channel is not None:
-                try:
-                    await group_text_channel.delete(reason="create_round rollback")
-                except Exception:
-                    logger.exception("create_round: rollback of group text channel failed")
             raise
 
     def _sole_informs_target(self, puzzle):
@@ -9709,8 +10264,13 @@ class PuzzleService:
             while True:
                 st["queued"] = False
                 try:
-                    problems = await self.refresh_matching_tab(
-                        HuntJsonDb.get_by_attr(id=hunt.id) or hunt)
+                    fresh = HuntJsonDb.get_by_attr(id=hunt.id) or hunt
+                except Exception:
+                    logger.exception("could not reload hunt %s", hunt.id)
+                    fresh = hunt
+                await self._settle_group_file_names(fresh)
+                try:
+                    problems = await self.refresh_matching_tab(fresh)
                     if problems:
                         logger.error("background refresh_matching_tab for hunt %s: %s",
                                      hunt.id, "; ".join(problems))
@@ -10670,6 +11230,10 @@ class PuzzleService:
         except Exception:
             logger.exception("create_hunt: could not store header_style for %s", name)
         try:
+            await self.ensure_reference_page(new_hunt)
+        except Exception:
+            logger.exception("create_hunt: could not find the Reference tab for %s", name)
+        try:
             await voice.ensure_hunt_voice(guild, new_hunt)
         except Exception:
             logger.exception("create_hunt: hunt voice channel failed for %s", name)
@@ -10700,7 +11264,6 @@ class PuzzleService:
         # file when on_solved_sheet — and on_solved_sheet is only ever set when the
         # hunt has a solved sheet, which is deleted here too (review M20).
         puzzles = PuzzleJsonDb.get_all_from_hunt(hunt.id)
-        channel_by_puzzle = {p.id: p.channel_id for p in puzzles}
         for puzzle in puzzles:
             PuzzleJsonDb.delete(puzzle.id)
             if guild is not None and puzzle.channel_id:
@@ -10726,15 +11289,16 @@ class PuzzleService:
 
         # Delete each group's category + DB row
         tag_groups = TagGroupJsonDb.get_all(hunt.id)
+        # All of them are going, so a chat folded into another's category is not
+        # one the teardown should keep (their puzzles' rows went above).
+        going = frozenset(g.chat_channel_id for g in tag_groups if g.chat_channel_id)
+        standing_categories: list = []
         for tag_group in tag_groups:
             # TagGroupJsonDb.delete happens at the end of this iteration: tag_group_category
             # rows FK-cascade off the tag_group row, so deleting it first would wipe the
             # rows delete_group_categories below needs to read.
             if guild is not None and tag_group.category_id:
-                # Puzzle rows are already deleted: pass the target's channel id.
-                group_chat_ch = category_layout.group_chat_channel(
-                    guild, tag_group,
-                    target_channel_id=channel_by_puzzle.get(tag_group.target_puzzle_id) or 0)
+                group_chat_ch = group_chat.channel(guild, tag_group)
                 if group_chat_ch is not None:
                     await self._safe_delete_channel(guild, group_chat_ch.id)
                 # Split rounds own several categories (unsolved/solved/overflow);
@@ -10743,7 +11307,8 @@ class PuzzleService:
                 # explicit API call). Returns False for single-category groups,
                 # which keep the legacy divider+category teardown below.
                 if not await category_layout.delete_group_categories(
-                    guild, tag_group, TagGroupCategoryDb,
+                    guild, tag_group, TagGroupCategoryDb, going=going,
+                    left=standing_categories,
                 ):
                     category = discord.utils.get(guild.categories, id=tag_group.category_id)
                     if category is not None:
@@ -10829,7 +11394,7 @@ class PuzzleService:
                 # Returns False for a still-single-category hunt, which keeps the
                 # legacy divider+category teardown below.
                 if not await category_layout.delete_group_categories(
-                    guild, hunt, HuntCategoryDb,
+                    guild, hunt, HuntCategoryDb, left=standing_categories,
                 ):
                     category = discord.utils.get(guild.categories, id=hunt.category_id)
                     if category is not None:
@@ -10848,7 +11413,7 @@ class PuzzleService:
         # reclaims from rows, so files not removed here become unreachable.
         media_gc.remove_hunt_media(hunt.id)
         HuntJsonDb.delete(hunt.id)
-        return failed_channels
+        return failed_channels + [f"the category {name}" for name in standing_categories]
 
     def _hunt_categories(self, guild, hunt):
         """Every live category the hunt owns: main + solved-by-name + any
@@ -11018,7 +11583,7 @@ class PuzzleService:
         server) and a category holding a failed channel is kept. A re-run
         finishes a partial one: the hub channel is found again by its topic, and
         threads already completely written are skipped (see
-        _archive_channel_into). Puzzle channels outside the swept categories
+        _archive_channel_into). Puzzle channels and group chats outside the swept categories
         (e.g. orphaned by a partial run) are archived too."""
         report = hunt_archive.HuntArchiveReport()
         team = hunt_archive.resolve_team_name(guild, hunt, invoker)
@@ -11038,6 +11603,10 @@ class PuzzleService:
         stragglers = {}
         candidate_ids = [
             p.channel_id for p in PuzzleJsonDb.get_all_from_hunt(hunt.id) if p.channel_id]
+        # A group's chat left in a category nothing owns any more: the bot is
+        # about to leave this server.
+        candidate_ids += [
+            g.chat_channel_id for g in TagGroupJsonDb.get_all(hunt.id) if g.chat_channel_id]
         for cid in candidate_ids:
             ch = guild.get_channel(cid)
             if ch is None or ch.id in stragglers:

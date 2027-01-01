@@ -1,6 +1,7 @@
 import { memo } from "react";
 import { Badge } from "@mantine/core";
-import type { Puzzle } from "../types";
+import { groupTarget } from "../lib/groupTarget";
+import type { BoardGroup, Puzzle } from "../types";
 
 // Single label per target puzzle, by precedence Runaround > Metameta > Meta >
 // Capstone. meta_kind is derived server-side (bot/web/data.py derive_meta_kind).
@@ -27,6 +28,18 @@ export function getKind(puzzle: Puzzle): Kind | null {
     return puzzle.is_minimeta ? KINDS.minimeta : null;
   }
   return KINDS[puzzle.meta_kind ?? "meta"] ?? KINDS.meta;
+}
+
+export const PLAIN_GROUP: Kind = { label: "GROUP", color: "green" };
+
+// The kind whose colour a group's line has: its target puzzle's, or green for a
+// plain group (user, 2027-01-01). Null for the Unassigned and Feeds Nothing
+// buckets, and for a target that a filter has hidden.
+export function groupKind(group: BoardGroup): Kind | null {
+  if (group.bucket) return null;
+  if (!group.target_puzzle_id) return PLAIN_GROUP;
+  const target = groupTarget(group);
+  return target ? getKind(target) : null;
 }
 
 // A KINDS color ("grape" or "grape.4") as a Mantine CSS variable, for use in

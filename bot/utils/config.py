@@ -67,6 +67,9 @@ class Config:
         # container can point at a different database without a config edit.
         self.database = os.getenv("DB_DSN")
         self.master_spreadsheet = self.config.get("master_spreadsheet", None)
+        # Optional: the workbook whose visible tabs are the puzzle templates
+        # (bot/core/sheet_templates.py). Unset: no templates are offered.
+        self.template_spreadsheet = self.config.get("template_spreadsheet", None)
         self.puzzle_cell_name = self.config.get("puzzle_cell_name", None)
         self.puzzle_cell_solution = self.config.get("puzzle_cell_solution", None)
         self.puzzle_cell_progress = self.config.get("puzzle_cell_progress", None)

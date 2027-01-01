@@ -3,8 +3,8 @@
 // page, and coming back to the page (or its trailing-slash or #fragment form) finds it again.
 import { normalisePageUrl } from "./pageKeys.js";
 
-// `general: true` (R-E): the page is the hunt's general chat, not a puzzle.
-const copy = (t) => ({ huntUid: t.huntUid ?? null, puzzleId: t.puzzleId ?? null, sheetUrl: t.sheetUrl ?? null, ...(t.general === true ? { general: true } : {}) });
+// `general: true` (R-E): the page is the hunt's general chat, not a puzzle. `groupId`: a group's.
+const copy = (t) => ({ huntUid: t.huntUid ?? null, puzzleId: t.puzzleId ?? null, sheetUrl: t.sheetUrl ?? null, ...(t.general === true ? { general: true } : {}), ...(t.groupId ? { groupId: t.groupId } : {}) });
 
 // `initial` is an entries() result (restored from session storage): [[tabId, [[pageUrl, target], ...]], ...].
 export function createPageOverrides(initial = []) {

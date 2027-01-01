@@ -194,7 +194,7 @@ async def test_group_keyed_convert_route_holds_target_and_members():
     tag_group = make_round(id=5009, name="Old", target_puzzle_id=5050)
     seen = {}
 
-    async def fake_convert(_guild, _hunt, tg, _new_type):
+    async def fake_convert(_guild, _hunt, tg, _new_type, **_kw):
         seen["held"] = _held(5048, 5050)
         return (tg, "ok")
 
@@ -319,6 +319,154 @@ async def test_bang_convert_holds_target_and_members():
             Puzzles.convert_to_capstone.callback(cog, make_ctx()), timeout=5)
 
     assert seen["held"] == {5248, 5250}
+
+
+# ---------------------------------------------------------------------------
+# Whatever deletes a mini holds that mini's lock (user, 2026-12-13): an edge that
+# deletes a group's target deletes its minis too, so it takes theirs in the same
+# acquisition, and takes the lot again if one has appeared while it waited.
+# ---------------------------------------------------------------------------
+
+TARGET, MEMBER, MINI, LATE_MINI, GROUP = 5350, 5348, 5351, 5352, 5309
+
+
+class _MinisWorld:
+    """A group whose target has a mini. *late* gives the target a second mini
+    once the first reading of its minis is done, as an answer-count change that
+    held the target's lock would; *growing* gives it one more at every reading."""
+
+    def __init__(self, *, late=False, growing=False):
+        self.group = make_round(id=GROUP, name="Orchard", target_puzzle_id=TARGET)
+        self.puzzles = {TARGET: make_puzzle(id=TARGET, name="Plum", is_target=True),
+                        MEMBER: make_puzzle(id=MEMBER, name="Pip", tags=[GROUP])}
+        self.late, self.growing, self.readings, self.held = late, growing, 0, None
+        self.cog = MagicMock()
+        self.cog.service.refresh_matching_tab_safe = AsyncMock()
+        self.cog.service.convert_tag_group_type = self._service_call((self.group, "ok"))
+        self.cog.service.convert_to_type = self._service_call((self.group, "ok"))
+        self.cog.service.make_group_target = self._service_call((self.group, "ok", None))
+        self.pdb = MagicMock()
+        self.pdb.get_by_attr.side_effect = lambda **kw: self.puzzles.get(kw.get("id"))
+        self.pdb.get_all_from_tag_group.return_value = list(self.puzzles.values())
+        self.pdb.get_minis.side_effect = self._minis
+        self.rdb = MagicMock()
+        self.rdb.get_by_attr.return_value = self.group
+
+    def _minis(self, puzzle_id):
+        assert puzzle_id == TARGET
+        self.readings += 1
+        if self.growing:
+            return [MagicMock(id=MINI + n) for n in range(self.readings)]
+        return [MagicMock(id=MINI)] + (
+            [MagicMock(id=LATE_MINI)] if self.late and self.readings > 1 else [])
+
+    def _service_call(self, result):
+        async def call(*_args, **_kwargs):
+            self.held = _held(TARGET, MEMBER, MINI, LATE_MINI)
+            return result
+        return call
+
+    def stores(self):
+        return [patch("bot.store.PuzzleJsonDb", self.pdb), patch("bot.store.TagGroupJsonDb", self.rdb),
+                patch("bot.cogs.puzzles.PuzzleJsonDb", self.pdb),
+                patch("bot.cogs.puzzles.TagGroupJsonDb", self.rdb)]
+
+    async def post(self, path, body):
+        hdb = MagicMock(); hdb.get_by_attr.return_value = make_hunt()
+        app = make_web_app("actions", cog=self.cog)
+        patches = self.stores() + [
+            patch("bot.web.auth.session", {"user": {"id": 1, "username": "t"}}),
+            patch("bot.web.actions._visible_hunt_for_tag_group",
+                  AsyncMock(return_value=(make_hunt_ctx(), None))),
+            patch("bot.web.actions.require_organiser", AsyncMock(return_value=None)),
+            patch("bot.web.actions._audit", AsyncMock()),
+            patch("bot.store.HuntJsonDb", hdb)]
+        start_patches(patches)
+        try:
+            return await asyncio.wait_for(
+                app.test_client().post(f"/api/tag_groups/{GROUP}/{path}", json=body), timeout=5)
+        finally:
+            stop_patches(patches)
+
+    async def bang(self, command, puzzle_id):
+        """Run a command in *puzzle_id*'s channel, answering Delete and then yes."""
+        from bot.cogs.puzzles import Puzzles
+        from tests.conftest import make_ctx
+
+        class _Delete:
+            def __init__(self, *_args, **_kwargs):
+                self.value = self.message = None
+
+            async def wait(self):
+                self.value = "delete"
+
+        cog, service = _make_cog(), self.cog.service
+        cog.bot.get_channel.return_value = None      # replies then go to ctx
+        cog.get_puzzle = lambda ctx: self.puzzles[puzzle_id]
+        cog.get_tag_group = lambda ctx: self.group
+        cog.get_hunt = lambda ctx: make_hunt()
+        cog.info = AsyncMock()
+        cog.set_tag_group = cog.set_puzzle = cog.set_channel_type = lambda ctx, value: None
+        cog.service = service
+        service.target_chat_used = AsyncMock(return_value=False)
+        ctx = make_ctx()
+        ctx.interaction = None
+        ctx.channel.send = ctx.send
+        patches = self.stores() + [patch("bot.cogs.puzzles.ChoiceView", _Delete),
+                                   patch("bot.cogs.puzzles.ConfirmView", _Delete)]
+        start_patches(patches)
+        try:
+            await asyncio.wait_for(getattr(Puzzles, command).callback(cog, ctx), timeout=5)
+        finally:
+            stop_patches(patches)
+        return [c.args[0] for c in ctx.send.await_args_list if c.args]
+
+
+_DELETING_EDGES = {
+    "web change-type": lambda w: w.post("change-type", {
+        "type": "Group", "on_target": "delete", "expected_target_id": TARGET}),
+    "web make-target": lambda w: w.post("make-target", {
+        "puzzle_id": MEMBER, "old_target": "delete", "expected_target_id": TARGET}),
+    "!convert_to_group": lambda w: w.bang("convert_to_group", TARGET),
+    "!make_target": lambda w: w.bang("make_target", MEMBER),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("edge", _DELETING_EDGES)
+async def test_deleting_a_groups_target_holds_its_minis_too(edge):
+    w = _MinisWorld()
+    await _DELETING_EDGES[edge](w)
+    assert w.held == {TARGET, MEMBER, MINI}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("edge", _DELETING_EDGES)
+async def test_a_mini_that_appears_while_waiting_is_locked_before_the_delete(edge):
+    w = _MinisWorld(late=True)
+    await _DELETING_EDGES[edge](w)
+    assert w.held == {TARGET, MEMBER, MINI, LATE_MINI}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("edge", _DELETING_EDGES)
+async def test_minis_that_never_stop_appearing_refuse_the_delete(edge):
+    w = _MinisWorld(growing=True)
+    said = await _DELETING_EDGES[edge](w)
+    assert w.held is None          # the service was never called
+    if edge.startswith("web"):
+        assert said.status_code == 409
+        assert (await said.get_json())["error"] == "group_busy"
+    else:
+        assert said[-1] == ":x: The group kept changing while I waited — try again."
+
+
+@pytest.mark.asyncio
+async def test_keeping_the_target_does_not_wait_for_its_minis():
+    """Only a delete takes them: Keep holds what it always has."""
+    w = _MinisWorld()
+    await w.post("change-type", {"type": "Group", "on_target": "keep"})
+    assert w.held == {TARGET, MEMBER}
 
 
 # ---------------------------------------------------------------------------

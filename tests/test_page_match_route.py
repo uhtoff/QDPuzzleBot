@@ -30,7 +30,7 @@ class Env:
 def make_env():
     patches = []
 
-    def build(hunts, puzzles_by_hunt, urls=(), invisible=(), guilds=None):
+    def build(hunts, puzzles_by_hunt, urls=(), invisible=(), guilds=None, groups=()):
         env = Env(hunts, puzzles_by_hunt, urls, invisible)
         patches.extend([
             patch("bot.web.auth.session", {"user": {"id": 1, "username": "t"}}),
@@ -43,6 +43,7 @@ def make_env():
             patch("bot.web.api.data.get_puzzle_urls_for_hunts",
                   AsyncMock(return_value=env.urls)),
             patch("bot.web.api.data.get_hunt_puzzles", env.get_hunt_puzzles),
+            patch("bot.web.api.data.get_link_groups", AsyncMock(return_value=list(groups))),
         ])
         start_patches(patches)
         return env, make_web_app("api").test_client()
@@ -72,7 +73,9 @@ async def test_route_picks_hunt_and_ranks(make_env):
     assert [p["id"] for p in body["puzzles"]] == [1, 3, 2]
     assert [p["url_is_guess"] for p in body["puzzles"]] == [True, False, False]
     assert set(body["puzzles"][0]) == {"id", "name", "url", "url_is_guess",
-                                       "solved", "sheet_url"}
+                                       "solved", "sheet_url", "score", "kind"}
+    assert [p["score"] for p in body["puzzles"]] == [0.0, 0.5, 0.0]
+    assert body["groups"] == []
 
 
 @pytest.mark.asyncio
@@ -212,3 +215,62 @@ async def test_route_labels_team_by_role_on_shared_guild(make_env):
         code, body = await _get(c, url="https://a.ex/x", title="t")
     assert {x["uid"]: x["team"] for x in body["candidates"]} == {"A": "Red", "B": "Blue"}
     assert body["hunt"]["team"] == "Red"
+
+def _grp(gid, hunt_id, name, url="", solved=False):
+    return {"id": gid, "hunt_id": hunt_id, "name": name, "url": url, "target_puzzle_id": None,
+            "solved": solved}
+
+
+@pytest.mark.asyncio
+async def test_route_lists_the_chosen_hunts_groups_ranked(make_env):
+    a = _hunt("A", "Alpha", "https://a.ex/", 1)
+    b = _hunt("B", "Beta", "https://b.ex/", 2)
+    groups = [_grp(1, 1, "Plum", "https://a.ex/round/plum"), _grp(2, 1, "Olive"),
+              _grp(3, 1, "Bad Leads"), _grp(4, 2, "Fig")]
+    env, c = make_env([a, b], {"A": [], "B": []}, groups=groups)
+    _, body = await _get(c, url="https://a.ex/xyz", title="Bad Leads")
+    assert [g["name"] for g in body["groups"]] == ["Bad Leads", "Olive", "Plum"]
+    assert body["groups"][2] == {"id": 1, "name": "Plum", "url": "https://a.ex/round/plum",
+                                 "solved": False, "score": 0.0, "kind": None}
+    assert body["groups"][0]["score"] > 0
+    _, body = await _get(c, url="https://zzz.ex/", title="Bad Leads")
+    assert body["hunt"] is None and body["groups"] == []
+
+
+@pytest.mark.asyncio
+async def test_route_finds_the_hunt_by_a_site_only_a_groups_link_is_on(make_env):
+    a = _hunt("A", "Alpha", "https://a.ex/", 1)
+    b = _hunt("B", "Beta", "https://b.ex/", 2)
+    env, c = make_env([a, b], {"A": [], "B": []},
+                      groups=[_grp(4, 2, "Fig", "https://rounds.ex/fig")])
+    _, body = await _get(c, url="https://rounds.ex/other", title="t")
+    assert body["hunt"]["uid"] == "B"
+
+
+@pytest.mark.asyncio
+async def test_each_puzzle_says_what_kind_it_is_as_the_board_badges_it(make_env):
+    """The same label the dashboard's MetaBadge picks (getKind)."""
+    a = _hunt("A", "Alpha", "https://alpha.ex/hunt/", 1)
+    rows = [{**_pz(1, "Apple", ""), "is_meta": False, "meta_kind": None, "is_minimeta": False},
+            {**_pz(2, "Plum", ""), "is_meta": True, "meta_kind": "meta", "is_minimeta": False},
+            {**_pz(3, "Cedar", ""), "is_meta": True, "meta_kind": "capstone", "is_minimeta": True},
+            {**_pz(4, "Minis", ""), "is_meta": False, "meta_kind": None, "is_minimeta": True},
+            {**_pz(5, "Run", ""), "is_meta": True, "meta_kind": "runaround", "is_minimeta": False},
+            {**_pz(6, "Top", ""), "is_meta": True, "meta_kind": "metameta", "is_minimeta": False},
+            {**_pz(7, "New", ""), "is_meta": True, "meta_kind": None, "is_minimeta": False}]
+    _, c = make_env([a], {"A": rows})
+    _, body = await _get(c, url="https://alpha.ex/hunt/x")
+    assert {p["name"]: p["kind"] for p in body["puzzles"]} == {
+        "Apple": None, "Plum": "meta", "Cedar": "capstone", "Minis": "minimeta",
+        "Run": "runaround", "Top": "metameta", "New": "meta"}
+
+
+@pytest.mark.asyncio
+async def test_each_group_has_its_targets_kind(make_env):
+    rows = [{**_pz(2, "Plum", ""), "is_meta": True, "meta_kind": "meta", "is_minimeta": False},
+            {**_pz(3, "Cedar", ""), "is_meta": True, "meta_kind": "capstone", "is_minimeta": False}]
+    groups = [{"id": 10 + i, "hunt_id": 1, "name": n, "url": "", "target_puzzle_id": t, "solved": False}
+              for i, (n, t) in enumerate([("Plum", 2), ("Cedar", 3), ("Olive", None)])]
+    _env, c = make_env([_hunt("A", "Alpha", "https://a.ex/", 1)], {"A": rows}, groups=groups)
+    _code, body = await _get(c, url="https://a.ex/x", title="t", hunt_uid="A")
+    assert {g["name"]: g["kind"] for g in body["groups"]} == {"Plum": "meta", "Cedar": "capstone", "Olive": None}

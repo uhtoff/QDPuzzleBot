@@ -33,6 +33,41 @@ export function reconcilePartNote(part: ReconcilePart | undefined): string | nul
   return null;
 }
 
+// Kinds of action that change nothing: they ask someone to look
+// (NEEDS_A_PERSON in bot/core/reconcile.py).
+const NEEDS_A_PERSON = ["group_chat_unclear", "round_category_broken"];
+
+/** What an apply says it did. */
+export function reconcileAppliedMessage(actions: { kind: string }[]): string {
+  const asking = actions.filter((a) => NEEDS_A_PERSON.includes(a.kind)).length;
+  const applied = `Reconcile applied ${actions.length - asking} fix(es).`;
+  if (!asking) return applied;
+  return `${applied} ${asking} ${asking === 1 ? "item needs" : "items need"} a person: see the list.`;
+}
+
+/** What the orphan delete says it did, and what it left (as !reconcile does:
+ *  _format_orphans_deleted in bot/cogs/puzzles.py). */
+export function orphansDeletedMessage(
+  result: Pick<
+    ReconcileResult, "deleted" | "kept_channels" | "kept_tabs" | "in_use_unknown" | "failed"
+  >,
+): string {
+  const channels = result.kept_channels ?? 0;
+  const tabs = result.kept_tabs ?? 0;
+  const kept = [
+    channels && `${channels} channel${channels === 1 ? "" : "s"}`,
+    tabs && `${tabs} tab${tabs === 1 ? "" : "s"}`,
+  ].filter(Boolean).join(" and ");
+  let text = `Deleted ${result.deleted} orphan(s).`;
+  if (kept) text += ` ${kept} ${channels + tabs === 1 ? "was" : "were"} kept: in use now.`;
+  if (result.failed) text += ` ${result.failed} could not be deleted.`;
+  if (result.in_use_unknown) {
+    text += " The bot couldn't check what is in use, so nothing more was deleted. " +
+      "Run it again to finish.";
+  }
+  return text;
+}
+
 export function ReconcilePanel({ uid }: { uid: string }) {
   const reconcileMut = useReconcile(uid);
   const [report, setReport] = useState<ReconcileResult | null>(null);
@@ -60,7 +95,7 @@ export function ReconcilePanel({ uid }: { uid: string }) {
       onSuccess: (data) => {
         setReport(data);
         notifications.show({
-          message: `Reconcile applied ${data.actions.length} fix(es).`,
+          message: reconcileAppliedMessage(data.actions),
           color: "green",
         });
       },
@@ -78,8 +113,8 @@ export function ReconcilePanel({ uid }: { uid: string }) {
       onSuccess: (data) => {
         setReport(data);
         notifications.show({
-          message: `Deleted ${data.deleted} orphan(s).`,
-          color: "green",
+          message: orphansDeletedMessage(data),
+          color: data.in_use_unknown || data.failed ? "yellow" : "green",
         });
         setOrphanConfirmOpen(false);
       },

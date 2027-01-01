@@ -22,7 +22,7 @@ def _cog(hunt, service):
 
 def _ctx(category=None):
     return types.SimpleNamespace(
-        channel=types.SimpleNamespace(category=category),
+        channel=types.SimpleNamespace(id=1234, category=category),
         send=AsyncMock(),
     )
 
@@ -37,6 +37,7 @@ async def test_hunt_wide_rebuilds_only_metas():
     metas = [make_round(id=1, target_puzzle_id=100), make_round(id=2, target_puzzle_id=101)]
     non_meta = make_round(id=3, target_puzzle_id=0)
     with patch("bot.cogs.puzzles.TagGroupJsonDb") as rdb:
+        rdb.get_by_chat_channel.return_value = None   # not a group's chat
         rdb.get_all.return_value = metas + [non_meta]
         await Puzzles.rebuild.callback(cog, ctx)
     assert service.refresh_target.await_count == 2  # the non-meta round is skipped
@@ -51,6 +52,7 @@ async def test_targeted_when_in_a_meta_category():
     ctx = _ctx(category=types.SimpleNamespace(id=999))
     target = make_round(id=5, target_puzzle_id=50, category_id=999)
     with patch("bot.cogs.puzzles.TagGroupJsonDb") as rdb:
+        rdb.get_by_chat_channel.return_value = None   # not a group's chat
         rdb.get_by_attr.return_value = target
         await Puzzles.rebuild.callback(cog, ctx)
     rdb.get_all.assert_not_called()
@@ -67,6 +69,7 @@ async def test_summary_reports_failures():
     metas = [make_round(id=1, target_puzzle_id=100, group_code="AAA"),
              make_round(id=2, target_puzzle_id=101, group_code="BBB")]
     with patch("bot.cogs.puzzles.TagGroupJsonDb") as rdb:
+        rdb.get_by_chat_channel.return_value = None   # not a group's chat
         rdb.get_all.return_value = metas
         await Puzzles.rebuild.callback(cog, ctx)
     msg = ctx.send.call_args[0][0]
@@ -106,6 +109,7 @@ async def test_hunt_wide_rebuild_also_refreshes_an_unpromoted_parent():
     parent, puzzles = _parent_and_others()
     with patch("bot.cogs.puzzles.TagGroupJsonDb") as rdb, \
          patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb:
+        rdb.get_by_chat_channel.return_value = None   # not a group's chat
         rdb.get_all.return_value = [meta]
         pdb.get_all_from_hunt.return_value = puzzles
         await Puzzles.rebuild.callback(cog, ctx)
@@ -128,6 +132,7 @@ async def test_a_failed_parent_refresh_is_reported_and_the_groups_still_run():
     parent, puzzles = _parent_and_others()
     with patch("bot.cogs.puzzles.TagGroupJsonDb") as rdb, \
          patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb:
+        rdb.get_by_chat_channel.return_value = None   # not a group's chat
         rdb.get_all.return_value = metas
         pdb.get_all_from_hunt.return_value = puzzles
         await Puzzles.rebuild.callback(cog, ctx)
@@ -150,6 +155,7 @@ async def test_a_hunt_with_only_an_unpromoted_parent_rebuilds_its_table():
     parent, puzzles = _parent_and_others()
     with patch("bot.cogs.puzzles.TagGroupJsonDb") as rdb, \
          patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb:
+        rdb.get_by_chat_channel.return_value = None   # not a group's chat
         rdb.get_all.return_value = []
         pdb.get_all_from_hunt.return_value = puzzles
         await Puzzles.rebuild.callback(cog, ctx)
@@ -168,6 +174,7 @@ async def test_targeted_rebuild_does_not_touch_parents():
     target = make_round(id=5, target_puzzle_id=50, category_id=999)
     with patch("bot.cogs.puzzles.TagGroupJsonDb") as rdb, \
          patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb:
+        rdb.get_by_chat_channel.return_value = None   # not a group's chat
         rdb.get_by_attr.return_value = target
         await Puzzles.rebuild.callback(cog, ctx)
     service.refresh_parent_rollup.assert_not_awaited()

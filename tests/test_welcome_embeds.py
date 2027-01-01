@@ -434,13 +434,15 @@ async def test_group_chat_has_no_links_field_repeating_the_title():
 
 async def test_unset_status_fields_are_omitted_and_set_ones_kept():
     p = _puzzle()
-    p.status, p.puzzle_type, p.priority = "", "", ""
+    p.status, p.puzzle_type, p.priority = "", "", None
     names = [f.name for f in (await puzzle_embed(p)).fields]
-    assert not {"Status", "Type", "Priority"} & set(names)
+    assert not {"Status", "Type"} & set(names)
     p.puzzle_type = "Word"
     fields = {f.name: f for f in (await puzzle_embed(p)).fields}
     assert fields["Type"].value == "Word" and fields["Type"].inline
-    assert "Status" not in fields and "Priority" not in fields
+    assert "Status" not in fields
+    # A priority nobody set is still shown: it is worked out (bot/core/priority.py).
+    assert fields["Priority"].value == "Medium"
     assert not any(f.value == "?" for f in (await puzzle_embed()).fields)
 
 
@@ -623,7 +625,7 @@ async def test_a_minis_pin_offers_several_answers_and_says_p_asks_which():
 async def test_an_ordinary_puzzles_pin_is_unchanged_by_minis_taking_answers():
     embed = await puzzle_embed()
     assert [(f.name, f.value) for f in embed.fields if f.name != "Links"] == [
-        ("Status", "In Progress"), ("Type", "Word"),
+        ("Status", "In Progress"), ("Type", "Word"), ("Priority", "Medium"),
         ("Solving",
          "`!s ANSWER` solve it (moves this channel to Solved) \u00b7 `!mark_as_complete` solved, no answer\n"
          "`!ps ANSWER` add one of several answers \u00b7 `!answers N` how many (`N?` a guess; "
@@ -761,3 +763,26 @@ async def test_a_group_with_a_spreadsheet_links_it_and_one_without_has_no_links_
     assert with_file["Links"] == (
         "[Group spreadsheet](https://docs.google.com/spreadsheets/d/GROUPFILE1)")
     assert "Links" not in {f.name for f in (await embed_for("")).fields}
+
+
+# Every group with its own category now has a chat (user, 2026-12-31), so this
+# welcome is also read by groups that already have a target.
+
+async def test_the_chat_of_a_group_with_a_target_does_not_offer_to_make_one():
+    for gtype in ("Metapuzzle", "Capstone", "Runaround"):
+        targeted = await group_embed(gtype, 70)
+        assert "<#555000111222333444>" in targeted.description
+        assert "!make_target" not in _field(targeted, "Organisers")
+        assert "`!sync`" in _field(targeted, "Organisers")
+    plain = await group_embed("Group", 0)
+    assert "`!make_target`" in _field(plain, "Organisers")
+
+
+async def test_the_chat_of_a_capstone_recommends_informs():
+    capstone = await group_embed("Capstone", 70)
+    tagging = _field(capstone, "Tagging (run in the other puzzle's channel)")
+    assert tagging.startswith("`!informs LH42XY` inform this capstone")
+    assert "!informs" in capstone.footer.text and "!feeds" not in capstone.footer.text
+    meta = await group_embed("Metapuzzle", 70)
+    assert _field(meta, "Tagging (run in the other puzzle's channel)").startswith(
+        "`!feeds_only LH42XY` join this group")

@@ -262,7 +262,7 @@ async def test_demote_route_holds_target_and_members():
     tag_group = make_round(id=5309, target_puzzle_id=5350)
     seen = {}
 
-    async def fake_demote(_guild, _hunt, _puzzle):
+    async def fake_demote(_guild, _hunt, _puzzle, *, warnings):
         seen["held"] = {pid for pid in (5348, 5349, 5350)
                         if _PUZZLE_LOCKS[pid].locked()}
         return 2

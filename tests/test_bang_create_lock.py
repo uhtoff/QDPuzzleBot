@@ -201,6 +201,7 @@ async def test_two_concurrent_bang_group_creates_make_one_group():
         _n[0] += 1
         channel = MagicMock(id=990200 + _n[0], mention=f"<#{990200 + _n[0]}>")
         channel.name = f"lockm28-group-{_n[0]}"
+        channel.position = _n[0]    # the divider goes below the chat
         return channel
 
     ref_category = MagicMock(id=990001, position=0)
@@ -209,6 +210,7 @@ async def test_two_concurrent_bang_group_creates_make_one_group():
     guild = MagicMock()
     guild.channels = []
     guild.categories = [ref_category]
+    guild.create_text_channel = AsyncMock(side_effect=lambda *a, **kw: _group_channel())
 
     try:
         with _null_notifier(), \

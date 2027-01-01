@@ -112,12 +112,16 @@ origin, so it must be listed explicitly in the `web` block of `config.json`:
 ## Using it
 
 - Chrome cannot open the side panel by itself: click the extension icon. Once open (and pinned)
-  the panel follows the active tab. A tab that is not a known puzzle sheet shows "not a puzzle",
+  the panel follows the active tab. A tab that is not a known puzzle sheet says it isn't linked,
   except a hunt puzzle page the extension opened ("Open puzzle as a tab group", or the
   dashboard's "Puzzle page" link), which shows its puzzle's chat. With this copy installed
   a plain click on the dashboard's "Puzzle page" link (`openPage`) goes through the
   extension; ctrl/cmd/shift/middle clicks stay ordinary links.
-- The panel header's Spreadsheet, Discord and Puzzle page icons (1.6.0) reuse a tab already on
+- **Group pages (1.9.0).** A page linked to a group shows the group's general chat, even when it is
+  also a puzzle's link. The link list ("Link this page to…") mixes puzzles and groups
+  (`pickerRows`), and a saved link is written into the key table at once (`applyLink` in
+  `lib/pageKeys.js`), so the chat shows without waiting for the table to reload.
+- The panel header's Spreadsheet, Discord, Puzzle page (1.6.0) and Reference sheet (1.9.0) icons reuse a tab already on
   them (`openLink` in the background; `lib/linkTabs.js` picks the tab, the puzzle page goes
   through `openPage`). Discord tabs are readable only once `https://discord.com/*` is granted:
   the panel asks on the first Discord click (remembered as `discordTabsAsked`, so a decline is

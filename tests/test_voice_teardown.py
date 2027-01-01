@@ -159,6 +159,8 @@ async def test_delete_round_deletes_member_puzzle_voice():
     guild.get_channel_or_thread = guild.get_channel
 
     with patch.object(store, "TagGroupCategoryDb", MagicMock()), \
+         patch.object(store, "PuzzleJsonDb", MagicMock()), \
+         patch.object(store, "TagGroupJsonDb", MagicMock()), \
          patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
          patch("bot.core.puzzle_service.TagGroupJsonDb"), \
          patch("bot.core.puzzle_service.TagGroupCategoryDb") as tgcdb, \

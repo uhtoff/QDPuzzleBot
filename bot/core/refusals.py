@@ -2,6 +2,8 @@
 shared by the Discord cog and the web routes."""
 from __future__ import annotations
 
+from bot.core.constants import PRIORITIES, format_priority
+from bot.core.errors import PriorityRefused
 from bot.store.puzzle_data import PuzzleData
 
 # `!solve` / `!solve_mini` on a puzzle whose answers are all in.
@@ -24,6 +26,17 @@ def below_minis_message(n: int) -> str:
     """The sentence for ValueError("below_minis"): a hand-set Expect under the
     *n* answers the group's minis give."""
     return f"It can't be set below the {n} answers its minis give."
+
+
+def priority_refusal(exc: PriorityRefused) -> str:
+    """Why a priority was not set."""
+    if exc.code == "puzzle_solved":
+        return "A solved puzzle's priority is always Solved."
+    if exc.code == "priority_too_low":
+        return (f"It can't be lower than {format_priority(exc.floor)}: "
+                f"{', '.join(exc.floor_from)} {'is' if len(exc.floor_from) == 1 else 'are'} "
+                f"{format_priority(exc.floor)}.")
+    return f"Priority should be one of {', '.join(PRIORITIES)}, or follow."
 
 
 def evidence_target_refusal(source: PuzzleData | None,
@@ -99,5 +112,16 @@ REGISTER_REFUSALS = {
     "puzzle_has_no_sheet": "This puzzle has no sheet of its own yet, so a tab can't be put with it.",
     "register_failed": "Google Sheets refused the change, so the tab was left as it was. "
                        "Try again shortly.",
+    "gsheet_unavailable": "Google Sheets isn't available right now.",
+}
+
+# Why a puzzle template was not added (sheet_ops.add_template).
+TEMPLATE_REFUSALS = {
+    "solved_no_sheets": "You can't add sheets to a solved puzzle.",
+    "no_templates": "There are no templates set up on this site.",
+    "template_not_found": "That template isn't there any more. Try again and pick from the list.",
+    "puzzle_not_found": "That puzzle no longer exists.",
+    "puzzle_has_no_sheet": "This puzzle has no sheet of its own yet, so a template can't be put with it.",
+    "template_failed": "Google Sheets refused the copy, so nothing was added. Try again shortly.",
     "gsheet_unavailable": "Google Sheets isn't available right now.",
 }

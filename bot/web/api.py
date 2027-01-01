@@ -198,6 +198,7 @@ async def page_match_route():
     rows = [h for h in await data.get_all_hunts()
             if not h["archived"] and hunt_visible(h, membership, roles_by_guild, guilds_map)]
     by_uid = {h["uid"]: h for h in rows}
+    groups_by_hunt = _by_hunt(await data.get_link_groups([h["id"] for h in rows]))
     if hint_uid not in by_uid:
         hint_uid = None
 
@@ -216,7 +217,8 @@ async def page_match_route():
                     for hid, rs in url_rows.items()}
         cands = [page_match.HuntCandidate(
             h["uid"], h["name"], h["url"] or "",
-            page_match.hunt_sites(h["url"] or "", hand_set.get(h["id"], [])))
+            page_match.hunt_sites(h["url"] or "", hand_set.get(h["id"], [])
+                                  + [g["url"] for g in groups_by_hunt.get(h["id"], [])]))
             for h in rows]
         chosen, tied_c = page_match.detect_hunt(page_url, cands, hint_uid)
         chosen_row = by_uid[chosen.uid] if chosen else None
@@ -232,26 +234,45 @@ async def page_match_route():
     candidates = [{"uid": h["uid"], "name": h["name"], "team": _team(h)} for h in ordered]
 
     puzzles: list = []
+    groups: list = []
     if chosen_row is not None:
+        hunt_groups = groups_by_hunt.get(chosen_row["id"], [])
         snowflake = guilds_map.get(chosen_row["guild_id"], {}).get("guild_snowflake")
-        ranked = page_match.rank_puzzles(
-            await data.get_hunt_puzzles(chosen_row, snowflake), chosen_row, title, page_url)
+        hunt_puzzles = await data.get_hunt_puzzles(chosen_row, snowflake)
+        kinds = {p["id"]: page_match.puzzle_kind(p) for p in hunt_puzzles}
+        # A group's kind is its target's: the extension colours its badge by it.
+        targets = {g["id"]: g["target_puzzle_id"] for g in hunt_groups}
+        groups = [{**g, "kind": kinds.get(targets[g["id"]])}
+                  for g in page_match.rank_groups(hunt_groups, title, page_url)]
+        ranked = page_match.rank_puzzles(hunt_puzzles, chosen_row, title, page_url)
         puzzles = [{"id": r.id, "name": r.name, "url": r.url,
                     "url_is_guess": r.url_is_guess, "solved": r.solved,
-                    "sheet_url": r.sheet_url} for r in ranked]
+                    "sheet_url": r.sheet_url, "score": r.score,
+                    "kind": kinds[r.id]} for r in ranked]
     return jsonify({
         "hunt": ({"uid": chosen_row["uid"], "name": chosen_row["name"],
                  "team": _team(chosen_row)} if chosen_row else None),
         "candidates": candidates,
         "puzzles": puzzles,
+        "groups": groups,
     })
+
+
+def _by_hunt(rows):
+    """{hunt_id: its rows}, in the order given."""
+    out: dict[int, list[dict]] = {}
+    for r in rows:
+        out.setdefault(r["hunt_id"], []).append(r)
+    return out
 
 
 @api_bp.route("/page-keys")
 @login_required
 async def page_keys_route():
     """Every visible, unarchived hunt's sites and the URL tokens that single out
-    its puzzles and target groups, for the extension's chat on any page."""
+    its puzzles and target groups, for the extension's chat on any page. Every
+    group is listed with its own page (``url``), plain ones and empty ones too;
+    1.8.0 skips a group whose target it cannot find."""
     user = current_user()
     assert user is not None  # @login_required
     membership, roles_by_guild = await resolve_membership(user["id"])
@@ -259,36 +280,35 @@ async def page_keys_route():
     rows = [h for h in await data.get_all_hunts()
             if not h["archived"] and hunt_visible(h, membership, roles_by_guild, guilds_map)]
     puzzle_rows, tag_rows = await data.get_page_key_rows(rows)
-    pz_by_hunt: dict[int, list[dict]] = {}
-    for r in puzzle_rows:
-        pz_by_hunt.setdefault(r["hunt_id"], []).append(r)
-    tags_by_hunt: dict[int, list[dict]] = {}
-    for t in tag_rows:
-        tags_by_hunt.setdefault(t["hunt_id"], []).append(t)
+    pz_by_hunt = _by_hunt(puzzle_rows)
+    tags_by_hunt = _by_hunt(tag_rows)
+    groups_by_hunt = _by_hunt(await data.get_link_groups([h["id"] for h in rows]))
     team = _team_labeller(rows, guilds_map)
 
     hunts = []
     for h in rows:
         pzs = pz_by_hunt.get(h["id"], [])
         tags = tags_by_hunt.get(h["id"], [])
+        groups = groups_by_hunt.get(h["id"], [])
+        kinds = data.target_kinds(tags)
         group_ids: dict[int, set[int]] = {}
-        group_info: dict[int, dict] = {}
         for t in tags:
             group_ids.setdefault(t["puzzle_id"], set()).add(t["group_id"])
-            group_info.setdefault(t["group_id"], t)
         guess = {p["id"]: url_is_guess(
             p["url"], h["url"], h.get("puzzle_prefix"),
             sep_or_default(h.get("url_sep")), p["name"]) for p in pzs}
-        # The hand-set links, as page_match.hand_set_urls picks them, from the one guess pass.
+        # The hand-set links, as page_match.hand_set_urls picks them, from the one guess pass,
+        # and the groups' own.
         sites = page_match.hunt_sites(h["url"] or "", [
-            p["url"] for p in pzs if (p["url"] or "").strip() and not guess[p["id"]]])
+            p["url"] for p in pzs if (p["url"] or "").strip() and not guess[p["id"]]]
+            + [g["url"] for g in groups])
         keys = page_match.derive_keys(
             h["url"] or "", sites,
             [page_match.KeySource(p["id"], p["url"] or "",
                                   frozenset(group_ids.get(p["id"], ())), guess[p["id"]],
                                   p["name"] or "")
              for p in pzs],
-            {gid: t["target_puzzle_id"] for gid, t in group_info.items()})
+            {g["id"]: g["target_puzzle_id"] for g in groups})
         hunts.append({
             "uid": h["uid"], "name": h["name"], "team": team(h),
             "sites": sorted(sites),
@@ -296,10 +316,11 @@ async def page_keys_route():
                          "url": p["url"] or "", "url_is_guess": guess[p["id"]],
                          "solved": p["solved"], "keys": keys.puzzles.get(p["id"], [])}
                         for p in pzs],
-            "groups": [{"id": gid, "name": t["name"],
-                        "target_puzzle_id": t["target_puzzle_id"],
-                        "keys": keys.groups.get(gid, [])}
-                       for gid, t in group_info.items() if t["target_puzzle_id"]],
+            "groups": [{"id": g["id"], "name": g["name"], "url": g["url"],
+                        "target_puzzle_id": g["target_puzzle_id"],
+                        "kind": kinds.get(g["target_puzzle_id"]),
+                        "keys": keys.groups.get(g["id"], [])}
+                       for g in groups],
         })
     return jsonify({"hunts": hunts})
 
@@ -367,6 +388,7 @@ async def hunt_detail(uid):
     hunt_sheets = await data.get_hunt_sheets(hunt)
     # Before the board is built: its groups hold these same puzzle dicts.
     data.attach_group_files(puzzles, all_groups)
+    data.attach_priorities(puzzles, all_groups)
     board = data.build_board(puzzles, rollups, all_groups)
     solved = sum(1 for p in puzzles if p["solved"])
     # Archived hunts are read-only even for organisers.
@@ -501,11 +523,45 @@ async def puzzle_chat(puzzle_id):
     return await _puzzle_chat_reply(user, await data.find_puzzle_by_id(puzzle_id))
 
 
-async def _puzzle_chat_reply(user, found, *, moved_to=None):
+@api_bp.route("/groups/<int:group_id>/chat")
+@login_required
+async def group_chat_route(group_id):
+    """What a group's own page shows: its general chat or, when it has none, its
+    target's chat (that puzzle's own reply, so a post goes to the chat on screen)."""
+    user = current_user()
+    assert user is not None
+    not_found = (jsonify({"error": "not_found_or_forbidden"}), 404)
+    found = await data.find_group_by_id(group_id)
+    if found is None:
+        return not_found
+    group, hunt = found["group"], found["hunt"]
+    membership, roles_by_guild = await resolve_membership(user["id"])
+    guilds_map = await data.get_guilds_map()
+    if not hunt_visible(hunt, membership, roles_by_guild, guilds_map):
+        return not_found
+    if not group["chat_channel_id"] and group["target_puzzle_id"]:
+        target = await data.find_puzzle_by_id(group["target_puzzle_id"])
+        if target is not None:
+            return await _puzzle_chat_reply(user, target, group_id=group_id)
+    await _maybe_schedule_hunt_share(int(user["id"]), hunt)
+    return _general_chat_reply(
+        hunt, guilds_map.get(hunt["guild_id"], {}).get("guild_snowflake"),
+        name=group["name"] or "", channel_id=group["chat_channel_id"],
+        page_url=group["url"] or None, group_id=group_id, group_chat=True)
+
+
+def _hunt_sheet_url(hunt):
+    """The hunt's Reference TAB, for the extension's header. None until the bot has
+    found the tab: a link to the spreadsheet alone could land on a puzzle's tab."""
+    return SheetLocation(hunt.get("google_sheet_id") or "",
+                         hunt.get("reference_sheet_page_id")).url
+
+
+async def _puzzle_chat_reply(user, found, *, moved_to=None, **extra):
     """The extension's puzzle-chat reply for a lookup result, or the 404 shared
     by unknown and hidden puzzles (don't reveal which). *moved_to*: the address
     asked for is an old one, and this is the link to the tab's current place
-    (top-level ``moved`` and ``moved_to``)."""
+    (top-level ``moved`` and ``moved_to``). *extra*: more keys for the puzzle."""
     not_found = (jsonify({"error": "not_found_or_forbidden"}), 404)
     if found is None:
         return not_found
@@ -540,6 +596,8 @@ async def _puzzle_chat_reply(user, found, *, moved_to=None):
                 data._hunt_sheets_view(hunt), SimpleNamespace(
                     google_sheet_id=puzzle["google_sheet_id"],
                     on_solved_sheet=bool(puzzle["on_solved_sheet"])))),
+            "hunt_sheet_url": _hunt_sheet_url(hunt),
+            **extra,
             # The extension's Close solved may close the last tab of the solved
             # spreadsheet, never of the hunt's live one (tabs hunts).
             "on_solved_sheet": bool(puzzle["on_solved_sheet"]),
@@ -564,23 +622,28 @@ async def hunt_chat(uid):
 
 
 def _hunt_chat_reply(hunt, guild_snowflake, **extra):
-    """The hunt's general channel in the extension's puzzle-chat shape (no id,
-    never solved, no sheet), plus any *extra* keys (``hunt_sheet``)."""
-    channel_id = hunt.get("channel_id")
+    """The hunt's general channel, plus any *extra* keys (``hunt_sheet``)."""
+    return _general_chat_reply(hunt, guild_snowflake, name=hunt["name"],
+                               channel_id=hunt.get("channel_id"), hunt_chat=True, **extra)
+
+
+def _general_chat_reply(hunt, guild_snowflake, *, name, channel_id, page_url=None, **extra):
+    """A general chat, the hunt's or a group's, in the extension's puzzle-chat
+    shape: no id, never solved, no sheet. *extra* says whose it is."""
     return jsonify({
         "puzzle": {
             "id": None,
-            "name": f"{hunt['name']} (general)",
+            "name": f"{name} (general)",
             "solved": False,
             "channel_id": str(channel_id) if channel_id else None,
             "discord_url": (f"https://discord.com/channels/{guild_snowflake}/{channel_id}"
                             if guild_snowflake and channel_id else None),
             "sheet_url": None,
-            "page_url": None,
+            "page_url": page_url,
             "hunt_uid": hunt["uid"],
             "hunt_archived": bool(hunt["archived"]),
             "sheet_mode": None,
-            "hunt_chat": True,
+            "hunt_sheet_url": _hunt_sheet_url(hunt),
             **extra,
         },
         "bridge_enabled": bool(config.web_bridge_enabled),
@@ -606,7 +669,9 @@ async def hunt_unread(uid):
     baseline, read = parsed
     guild_snowflake = guild_or_status.get("guild_snowflake")
     puzzles = await data.get_hunt_puzzles(hunt, guild_snowflake)
+    groups = await data.get_group_chats(hunt["id"])
     ids = ([int(hunt["channel_id"])] if hunt.get("channel_id") else []) + [
+        int(g["chat_channel_id"]) for g in groups] + [
         int(p["channel_id"]) for p in puzzles
         if p.get("channel_id") and not p.get("mini_of")]
     own = await data.get_own_last_message_ids(ids, int(user["id"]), baseline)
@@ -615,12 +680,13 @@ async def hunt_unread(uid):
     lasts = await data.get_messages_by_ids([c["last_id"] for c in counts.values()])
     return jsonify({"channels": unread.build_channels(
         hunt, puzzles, guild_snowflake, markers, counts, lasts,
-        solve_markers=unread.effective_markers(ids, baseline, read, {})),
+        solve_markers=unread.effective_markers(ids, baseline, read, {}), groups=groups),
         # A string: a Discord id outgrows a JS number. The extension uses it to
         # treat the user's own live messages as read, as `own` does here.
         "self_id": str(user["id"]),
         # The panel names the hunt when it shows this list on a tab outside it.
         "hunt_name": hunt["name"],
+        "hunt_sheet_url": _hunt_sheet_url(hunt),
         # This server's clock. Read markers are made in the extension but judged
         # here (against message ids and solve times), so it corrects its own
         # clock by this rather than trusting the machine it runs on.
@@ -691,7 +757,8 @@ async def _member_channel_gate(user, channel_id: int, hunt, *,
 @api_bp.route("/channels/<int:channel_id>/messages", methods=["POST"])
 @login_required
 async def post_channel_message(channel_id):
-    """Reply into a puzzle channel as the logged-in member, via a relay webhook.
+    """Reply into a puzzle channel, hunt general channel or group chat as the
+    logged-in member, via a relay webhook.
 
     A webhook ignores Discord permissions, so every gate is enforced here."""
     body = await request.get_json(silent=True)
@@ -1234,6 +1301,7 @@ async def hunt_puzzles(uid):
         return jsonify({"error": "not_found_or_forbidden"}), guild_or_status
     assert isinstance(guild_or_status, dict)  # the (hunt, guild_info) branch
     puzzles = await data.get_hunt_puzzles(hunt, guild_or_status.get("guild_snowflake"))
+    data.attach_priorities(puzzles, await data.get_all_tag_groups(hunt["id"]))
     return jsonify({"puzzles": puzzles})
 
 

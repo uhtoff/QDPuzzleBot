@@ -29,6 +29,7 @@ import {
   useDeleteRound,
   useRebuildRollup,
   useRollupAnswers,
+  useSetGroupPriority,
   useUpdatePuzzle,
 } from "../api";
 import { DeleteRoundModal } from "./DeleteRoundModal";
@@ -37,17 +38,16 @@ import { VoiceBadge } from "./VoiceBadge";
 import { PresenceBadge } from "./PresenceBadge";
 import { puzzlePresenceCount, type LivePresence } from "../lib/presence";
 import { puzzleVoiceCount, voiceRowBg, type LiveVoice } from "../lib/voice";
-import { MetaBadge, getKind, kindAccentVar } from "./MetaBadge";
+import { MetaBadge, getKind, groupKind, kindAccentVar } from "./MetaBadge";
 import { MiniCountBadge } from "./MiniCountBadge";
-import type { MiniBadges } from "../lib/matching";
+import { headerProgress, type MiniBadges } from "../lib/matching";
 import { MiniPuzzlePanel } from "./MiniPuzzlePanel";
-import { StatusCell } from "./PuzzleEditCells";
+import { PriorityCell, StatusCell } from "./PuzzleEditCells";
 import { PuzzleRowActionButtons, PuzzleRowActions } from "./PuzzleRowActions";
-import { formatStatus, notifyError, relativeTime, sortPuzzles, statusBadgeProps } from "../util";
+import { formatPriority, formatStatus, notifyError, priorityBadgeProps, relativeTime, sortPuzzles, statusBadgeProps } from "../util";
 import { trackInToast } from "../lib/progressToast";
 import { extensionSupports, openRound } from "../lib/extension";
 import { ownSheetUrls } from "../lib/sheetMode";
-import { groupTarget } from "../lib/groupTarget";
 import { GroupFileLink } from "./GroupFile";
 import { greyedAnswerIds, isRealGroup } from "../lib/placements";
 import { latestActivity } from "../lib/sparkline";
@@ -310,6 +310,7 @@ export const BoardGroup = memo(function BoardGroup({
   sort,
 }: Props) {
   const solvedAll = group.target_solved;
+  const progress = headerProgress(group);
   const stacked = useStackedRows();
   const editable = !detail.hunt.archived;
   const isOrganiser = detail.hunt.can_manage;
@@ -330,11 +331,9 @@ export const BoardGroup = memo(function BoardGroup({
   // Rows are skipped while the group is collapsed, but must outlive the
   // Accordion's collapse animation or it shrinks an already-empty panel.
   const showRows = useLingering(isOpen ? true : null, 250).value != null;
-  // A plain group / Unassigned Feeders has no target, so no kind bar — only a
-  // group with a target (meta/capstone/metameta/runaround) carries one, in the
-  // target puzzle's own kind colour. Mirrors the Arrange board's group lines.
-  const targetPuzzle = groupTarget(group);
-  const groupKind = targetPuzzle ? getKind(targetPuzzle) : null;
+  // The group's line: its target puzzle's kind colour, or a plain group's own.
+  // Unassigned Feeders has none. Mirrors the Arrange board's group lines.
+  const kind = groupKind(group);
 
   // Reset the scope choice once the modal has gone, so a reopen (this round
   // or another) starts from "keep" rather than a stale "all" selection.
@@ -347,6 +346,12 @@ export const BoardGroup = memo(function BoardGroup({
     (puzzleId: number, status: string) =>
       updateMutate({ puzzleId, patch: { status } }, { onError: notifyError }),
     [updateMutate],
+  );
+
+  const { mutate: priorityMutate } = useSetGroupPriority(detail.hunt.uid);
+  const onPriorityChange = useCallback(
+    (priority: string) => priorityMutate({ groupId: group.tag_group_id, priority }, { onError: notifyError }),
+    [priorityMutate, group.tag_group_id],
   );
 
   // The live feed only matters to the Activity sort; other sorts don't re-run on each message.
@@ -407,7 +412,7 @@ export const BoardGroup = memo(function BoardGroup({
         // Same full-height kind line as an Arrange group Paper: on the whole
         // accordion item, so it runs down the expanded puzzle list too — not
         // just a header-row stub.
-        borderLeft: groupKind ? `4px solid ${kindAccentVar(groupKind)}` : undefined,
+        borderLeft: kind ? `4px solid ${kindAccentVar(kind)}` : undefined,
       }}
     >
       <Box style={{ display: "flex", alignItems: "center" }}>
@@ -435,10 +440,20 @@ export const BoardGroup = memo(function BoardGroup({
               </Tooltip>
             )}
             <Text c="dimmed" size="sm">
-              {group.num_solved_feeders}/{group.num_feeders} feeders solved
+              {progress.count} {progress.noun}
             </Text>
           </Group>
         </Accordion.Control>
+        {/* Beside the heading, not in it: that is a button, and this opens a menu. */}
+        {group.priority && (
+          <Box mr="sm" style={{ flexShrink: 0 }} data-testid="group-priority">
+            {editable ? (
+              <PriorityCell value={group.priority} info={group.priority_info} onChange={onPriorityChange} />
+            ) : (
+              <Badge {...priorityBadgeProps(group.priority)}>{formatPriority(group.priority)}</Badge>
+            )}
+          </Box>
+        )}
         {group.rollup_stale && editable && detail.hunt.can_manage && (
           <ActionIcon
             variant="subtle"

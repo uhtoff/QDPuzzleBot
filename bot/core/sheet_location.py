@@ -138,6 +138,23 @@ def has_own_file(puzzle) -> bool:
             and getattr(puzzle, "shared_file", False) is not True)
 
 
+def group_file_title(names, kind: "str | None" = None) -> "str | None":
+    """What a group's spreadsheet is called in Drive, and so in its browser tab
+    (user, 2027-01-01): the name of the group whose file it is, and "Plum's Meta
+    Sheet" when its target puzzle has that name too, so the file is not taken for
+    the puzzle's own. *kind* (matching.MetaKind) is given only in that case. A
+    file several groups share has their *names*, oldest first, worded as the
+    dashboard does (groupFile.ts, narrow). None when no group names it."""
+    names = list(names)
+    if not names:
+        return None
+    if len(names) == 1:
+        return f"{names[0]}'s {kind.capitalize()} Sheet" if kind else names[0]
+    if len(names) == 2:
+        return f"{names[0]} and {names[1]}"
+    return f"{names[0]}, {names[1]} and {len(names) - 2} more"
+
+
 def in_group_file(puzzle) -> bool:
     """Is *puzzle*'s tab in a group's file (its own tab, or its parent's block
     there)? The file then behaves as a shared one: solving moves a tab, not the

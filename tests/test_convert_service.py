@@ -10,12 +10,18 @@ and the rename of ``convert_to_feeder`` -> ``convert_to_puzzle``.
 Phase 1 expectation: these error with ``AttributeError`` (the methods do not exist
 yet, and ``convert_to_puzzle`` is not yet the name). Helpers are local to this file.
 """
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import discord
 import pytest
+from googleapiclient.errors import HttpError
 
+from bot.core.discord_channels import SOLVE_DIVIDER
+from bot.core.errors import SheetRefreshError
 from bot.core.puzzle_service import default_edge_for_group
 from tests.conftest import make_hunt, make_puzzle, make_round
+from tests.test_create_service import _FakeGuild, _service_with_sheets, _svc_hunt
 
 
 class TestDefaultEdgeForGroup:
@@ -62,14 +68,13 @@ def _new_edge_passed(mock):
     return call.args[1]
 
 
-def _bot_made_names(mpdb, *puzzles):
-    """Fake check_duplicates_in_hunt over *puzzles*, case-insensitively like
-    the puzzles.name collation, so _target_is_bot_made sees whether the target
-    is the only puzzle named like its group."""
-    def dupes(name, hunt_id, exclude_puzzle_id=None):
-        return any((p.name or "").casefold() == (name or "").casefold()
-                   and p.id != exclude_puzzle_id for p in puzzles)
-    mpdb.check_duplicates_in_hunt.side_effect = dupes
+def _guild_with_category(category_id=999):
+    """A guild where the group has a category of its own (so its target may be
+    deleted) and any channel id resolves."""
+    guild = MagicMock()
+    guild.categories = [MagicMock(id=category_id, text_channels=[], channels=[])]
+    guild.get_channel.return_value.category = None     # nothing to consolidate
+    return guild
 
 
 async def _run_convert(cog, puzzle, new_type, existing_group=None, summary="flipped 0 → x"):
@@ -81,6 +86,7 @@ async def _run_convert(cog, puzzle, new_type, existing_group=None, summary="flip
     cog.service.notifier = MagicMock()
     cog.service.notifier.board_changed = AsyncMock()
     cog.service.notifier.refresh_info = AsyncMock()
+    cog.service.notifier.refresh_group_info = AsyncMock()
     hunt = make_hunt()
 
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as mpdb, \
@@ -195,7 +201,6 @@ class TestConvertToType:
         # A target's group retyped to Group (G4: an UNGROUPED puzzle can no
         # longer be promoted into a Group, so this drives the grouped path).
         puz = make_puzzle(id=7, is_target=True)
-        cog.service._teardown_group_target = AsyncMock(return_value=True)
         await _run_convert(cog, puz, "Group",
                            existing_group=make_round(id=3, target_puzzle_id=7))
         cog.service.bulk_re_edge.assert_called_once()
@@ -242,7 +247,7 @@ class TestConvertToGroupTeardown:
         return _make_cog_convert()
 
     async def _run(self, cog, gsheet=None):
-        # The bot-made meta of `!r Alpha`: named like its round, no kept chat.
+        # The user chose to delete the meta along with the type change.
         puz = make_puzzle(id=7, name="Alpha", is_target=True, channel_id=555)
         group = make_round(id=42, name="Alpha", target_puzzle_id=7, category_id=999)
         group.type = "Metapuzzle"
@@ -256,13 +261,8 @@ class TestConvertToGroupTeardown:
         if gsheet is not None:
             cog.bot.get_cog.return_value = gsheet
         hunt = make_hunt()
-        guild = MagicMock()
-        # No Discord category for the group, so no kept chat: the delete-and-
-        # repurpose teardown branch. (A bare MagicMock's categories is async-
-        # iterable, so the real lookup would return a coroutine.)
-        guild.categories = []
-        channel = MagicMock(); channel.id = 555
-        guild.get_channel.return_value = channel
+        guild = _guild_with_category()
+        cog.service._safe_delete_channel = AsyncMock(return_value=True)
         with patch("bot.core.puzzle_service.PuzzleJsonDb") as mpdb, \
              patch("bot.core.puzzle_service.TagGroupJsonDb") as mrdb, \
              patch("bot.core.puzzle_service.HuntJsonDb") as mhdb:
@@ -270,8 +270,8 @@ class TestConvertToGroupTeardown:
             mrdb.commit.side_effect = lambda r: None
             mrdb.get_by_attr.return_value = group
             mhdb.get_by_attr.return_value = hunt
-            _bot_made_names(mpdb, puz)
-            await cog.service.convert_to_type(guild, hunt, puz, "Group")
+            mpdb.get_minis.return_value = []
+            await cog.service.convert_to_type(guild, hunt, puz, "Group", on_target="delete")
         return puz, group, mpdb, guild
 
     @pytest.mark.asyncio
@@ -288,9 +288,11 @@ class TestConvertToGroupTeardown:
         assert group.target_puzzle_id == 0
 
     @pytest.mark.asyncio
-    async def test_renames_channel_and_refreshes_group_pin(self, cog):
-        _puz, _group, _mpdb, _guild = await self._run(cog)
-        cog.service.safe_rename.assert_awaited_once()
+    async def test_deletes_its_channel_and_refreshes_group_pin(self, cog):
+        _puz, group, _mpdb, guild = await self._run(cog)
+        cog.service._safe_delete_channel.assert_awaited_once_with(guild, 555)
+        cog.service.safe_rename.assert_not_awaited()     # no channel turns into the chat
+        assert group.chat_channel_id == 0
         cog.service.notifier.refresh_group_info.assert_awaited_once()
 
     @pytest.mark.asyncio
@@ -315,10 +317,8 @@ class TestConvertToGroupTeardown:
 
 
 class TestTeardownWithKeptChat:
-    """A Group convert on a group whose target is NOT its chat (the target was
-    adopted from a member and the group kept its general chat): the old target
-    is a real puzzle with solver history, so it is demoted to a plain 'none'
-    member, never deleted, and its channel is never renamed."""
+    """A Group convert with no choice given keeps the old target: demoted to a
+    plain 'none' member, never deleted, and its channel is never renamed."""
 
     @pytest.fixture
     def cog(self):
@@ -338,6 +338,7 @@ class TestTeardownWithKeptChat:
         cog.service.notifier.refresh_info = AsyncMock()
         cog.service.notifier.refresh_group_info = AsyncMock()
         cog.service.safe_rename = AsyncMock(return_value=True)
+        cog.service._safe_delete_channel = AsyncMock(return_value=True)
         cog.service._refresh_host_target_glyphs = AsyncMock()
         cog.service._refresh_channel_glyph = AsyncMock()
         seen = {}
@@ -354,22 +355,19 @@ class TestTeardownWithKeptChat:
             cog.bot.get_cog.return_value = gsheet
         hunt = make_hunt()
         guild = MagicMock()
-        chat = MagicMock(); chat.id = 321
         with patch("bot.core.puzzle_service.PuzzleJsonDb") as mpdb, \
              patch("bot.core.puzzle_service.TagGroupJsonDb") as mrdb, \
-             patch("bot.core.puzzle_service.HuntJsonDb") as mhdb, \
-             patch("bot.core.puzzle_service.category_layout") as mcl:
+             patch("bot.core.puzzle_service.HuntJsonDb") as mhdb:
             mpdb.commit.side_effect = lambda p: None
             mrdb.commit.side_effect = lambda r: committed_targets.append(r.target_puzzle_id)
             mrdb.get_by_attr.return_value = group
             mhdb.get_by_attr.return_value = hunt
-            mcl.group_chat_channel.return_value = chat
             if raises is None:
                 await cog.service.convert_to_type(guild, hunt, puz, "Group")
             else:
                 with pytest.raises(raises):
                     await cog.service.convert_to_type(guild, hunt, puz, "Group")
-        return puz, group, mpdb, mcl, guild, seen
+        return puz, group, mpdb, mrdb, guild, seen
 
     @pytest.mark.asyncio
     async def test_tab_demote_failure_still_refreshes_group_pin_and_saves(self, cog):
@@ -390,9 +388,25 @@ class TestTeardownWithKeptChat:
         mpdb.delete.assert_not_called()
 
     @pytest.mark.asyncio
+    async def test_a_sheets_failure_in_the_tab_demote_is_a_saved_change(self, cog):
+        """Google refusing the tab demote is reported like any other stale sheet:
+        the board is pushed and the steps after it still run."""
+        gsheet = MagicMock()
+        gsheet.demote_tab_to_puzzle = AsyncMock(
+            side_effect=HttpError(MagicMock(status=503), b"down"))
+        cog.service._has_contribution_table = AsyncMock(return_value=True)
+        with pytest.raises(SheetRefreshError) as caught:
+            await self._run(cog, gsheet=gsheet, real_tab_demote=True)
+        assert caught.value.stale_target_tab_ids == [7]
+        assert caught.value.old_target_deletion is None
+        cog.service.notifier.board_changed.assert_awaited_once()
+        cog.service.set_source_mode.assert_awaited_once()
+        assert cog.service._refresh_channel_glyph.await_count == 2
+
+    @pytest.mark.asyncio
     async def test_teardown_with_kept_chat_demotes_not_deletes(self, cog):
         gsheet = MagicMock(); gsheet.delete_puzzle_spreadsheet = AsyncMock()
-        puz, group, mpdb, mcl, guild, _seen = await self._run(cog, gsheet=gsheet)
+        puz, group, mpdb, mrdb, _guild, _seen = await self._run(cog, gsheet=gsheet)
         gsheet.delete_puzzle_spreadsheet.assert_not_awaited()
         mpdb.delete.assert_not_called()
         cog.service.safe_rename.assert_not_awaited()
@@ -401,8 +415,9 @@ class TestTeardownWithKeptChat:
         mpdb.delete_tag_edge.assert_called_once_with(7, 42, "target")
         assert puz.edges_for(42) == {"none"}
         assert group.target_puzzle_id == 0
-        # The lookup excluded the target's own channel.
-        mcl.group_chat_channel.assert_called_once_with(guild, group, 555)
+        # Nothing about the chat decides it, and nothing touches the chat.
+        cog.service._safe_delete_channel.assert_not_awaited()
+        mrdb.set_chat_channel.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_kept_chat_demote_is_db_first_and_refreshes_welcomes(self, cog):
@@ -434,102 +449,64 @@ class TestConvertTagGroupType:
             g, summary = await cog.service.convert_tag_group_type(None, make_hunt(), group, "Group")
         cog.service.convert_to_type.assert_awaited_once()
         assert cog.service.convert_to_type.await_args.args[3] == "Group"
+        assert cog.service.convert_to_type.await_args.kwargs == {"on_target": "keep"}
         assert summary == "ok"
 
     @pytest.mark.asyncio
     async def test_bare_group_to_metapuzzle_creates_meta(self, cog):
         group = make_round(id=42, name="Bag", target_puzzle_id=0, category_id=999)
-        group.type = "Group"
+        group.type, group.chat_channel_id = "Group", 321
         new_meta = make_puzzle(id=99, is_target=True)
         cog.service.create_puzzle = AsyncMock(return_value=new_meta)
         cog.service.set_source_mode = AsyncMock()
         cog.service.bulk_re_edge = AsyncMock(return_value="flipped 3 none → feeds")
         cog.service._safe_delete_channel = AsyncMock(return_value=True)
         cog.service.safe_rename = AsyncMock(return_value=True)
-        cog.service.notifier = MagicMock(); cog.service.notifier.board_changed = AsyncMock()
+        cog.service.notifier = MagicMock()
+        cog.service.notifier.board_changed = AsyncMock()
+        cog.service.notifier.refresh_group_info = AsyncMock()
         guild = MagicMock()
         with patch("bot.core.puzzle_service.PuzzleJsonDb") as mpdb, \
              patch("bot.core.puzzle_service.TagGroupJsonDb") as mrdb, \
-             patch("bot.core.puzzle_service.category_layout") as mcl:
+             patch("bot.core.puzzle_service.category_layout"):
             mpdb.commit.side_effect = lambda p: None
             mrdb.commit.side_effect = lambda r: None
-            chat = MagicMock(); chat.id = 321
-            mcl.group_chat_channel.return_value = chat
             g, summary = await cog.service.convert_tag_group_type(guild, make_hunt(), group, "Metapuzzle")
         cog.service.create_puzzle.assert_awaited_once()
-        # create_puzzle returned a puzzle with its own channel (id 111) != the
-        # general channel (321) — the fresh-channel branch retires the leftover.
-        cog.service._safe_delete_channel.assert_awaited_once_with(guild, 321)
+        # The chat is neither renamed, deleted nor handed to the meta.
+        cog.service.safe_rename.assert_not_awaited()
+        cog.service._safe_delete_channel.assert_not_awaited()
+        mrdb.set_chat_channel.assert_not_called()
+        assert group.chat_channel_id == 321 != new_meta.channel_id
         assert group.target_puzzle_id == 99
         assert group.type == "Metapuzzle"
 
     @pytest.mark.asyncio
-    async def test_bare_group_promote_adopts_existing_channel(self, cog):
-        # The common path: create_puzzle reuses the general channel by name and
-        # leaves the meta unlinked (channel_id 0). Promote adopts that channel onto
-        # the meta and swaps its pin to the meta welcome — no delete, no race.
-        group = make_round(id=42, name="Bag", target_puzzle_id=0, category_id=999)
-        group.type = "Group"
-        new_meta = make_puzzle(id=99, is_target=True, channel_id=0)
-        cog.service.create_puzzle = AsyncMock(return_value=new_meta)
+    async def test_bare_group_promote_never_retires_a_channel_homes_chat(self, cog):
+        # A group with no category lives in its chat: a fresh meta channel
+        # elsewhere must not delete it, and it stays recorded as the chat.
+        group = make_round(id=42, name="Bag", target_puzzle_id=0, category_id=321)
+        group.type, group.chat_channel_id = "Group", 321
+        cog.service.create_puzzle = AsyncMock(
+            return_value=make_puzzle(id=99, is_target=True, channel_id=111))
         cog.service.set_source_mode = AsyncMock()
-        cog.service.bulk_re_edge = AsyncMock(return_value="flipped 3 none → feeds")
+        cog.service.bulk_re_edge = AsyncMock(return_value="")
         cog.service._safe_delete_channel = AsyncMock(return_value=True)
         cog.service.safe_rename = AsyncMock(return_value=True)
         cog.service.notifier = MagicMock()
         cog.service.notifier.board_changed = AsyncMock()
-        cog.service.notifier.refresh_info = AsyncMock()
-        cog.service.notifier.refresh_info = AsyncMock()
-        guild = MagicMock()
-        with patch("bot.core.puzzle_service.PuzzleJsonDb") as mpdb, \
+        cog.service.notifier.refresh_group_info = AsyncMock()
+        with patch("bot.core.puzzle_service.PuzzleJsonDb"), \
              patch("bot.core.puzzle_service.TagGroupJsonDb") as mrdb, \
-             patch("bot.core.puzzle_service.category_layout") as mcl:
-            mpdb.commit.side_effect = lambda p: None
-            mrdb.commit.side_effect = lambda r: None
-            chat = MagicMock(); chat.id = 321; chat.name = "bag"; chat.mention = "<#321>"
-            mcl.group_chat_channel.return_value = chat
-            await cog.service.convert_tag_group_type(guild, make_hunt(), group, "Metapuzzle")
-        assert new_meta.channel_id == 321                       # adopted in place
-        cog.service._safe_delete_channel.assert_not_awaited()   # nothing to retire
-        cog.service.notifier.refresh_info.assert_awaited_once()  # pin -> meta welcome
-        assert group.target_puzzle_id == 99
-
-    @pytest.mark.asyncio
-    async def test_bare_group_promote_prerenames_chat_to_glyph_and_adopts(self, cog):
-        # Regression: create_puzzle now computes a GLYPHED channel name, so the
-        # bare-named general chat ("bag") no longer matches unless we pre-rename it
-        # to the glyphed name ("🧩-bag") first. Without the pre-rename, create_puzzle
-        # would spawn a fresh 🧩-bag channel and we'd wrongly DELETE the chat +
-        # history. Assert we (a) pre-rename the chat to the glyph and (b) do NOT
-        # retire it.
-        group = make_round(id=42, name="Bag", target_puzzle_id=0, category_id=999)
-        group.type = "Group"
-        # create_puzzle returns the meta unlinked (channel_id 0 => created=False
-        # adopt case), simulating get_or_create_channel matching the renamed chat.
-        new_meta = make_puzzle(id=99, is_target=True, channel_id=0)
-        cog.service.create_puzzle = AsyncMock(return_value=new_meta)
-        cog.service.set_source_mode = AsyncMock()
-        cog.service.bulk_re_edge = AsyncMock(return_value="flipped 3 none → feeds")
-        cog.service._safe_delete_channel = AsyncMock(return_value=True)
-        cog.service.safe_rename = AsyncMock(return_value=True)
-        cog.service.notifier = MagicMock()
-        cog.service.notifier.board_changed = AsyncMock()
-        cog.service.notifier.refresh_info = AsyncMock()
-        cog.service.notifier.refresh_info = AsyncMock()
-        guild = MagicMock()
-        chat = MagicMock(); chat.id = 321; chat.name = "bag"; chat.mention = "<#321>"
-        with patch("bot.core.puzzle_service.PuzzleJsonDb") as mpdb, \
-             patch("bot.core.puzzle_service.TagGroupJsonDb") as mrdb, \
-             patch("bot.core.puzzle_service.category_layout") as mcl:
-            mpdb.commit.side_effect = lambda p: None
-            mrdb.commit.side_effect = lambda r: None
-            mcl.group_chat_channel.return_value = chat
-            await cog.service.convert_tag_group_type(guild, make_hunt(), group, "Metapuzzle")
-        # A promoted bare Group owns its category, so it's a primary target -> starred.
-        cog.service.safe_rename.assert_awaited_once_with(chat, "⭐🧩-bag")  # pre-rename
-        cog.service._safe_delete_channel.assert_not_awaited()            # adopted, not retired
-        assert new_meta.channel_id == 321
-        assert group.target_puzzle_id == 99
+             patch("bot.core.puzzle_service.category_layout") as mcl, \
+             patch("bot.core.puzzle_service.group_chat") as mgc:
+            mcl.primary_category.return_value = None
+            mgc.channel.return_value = MagicMock(id=321)
+            await cog.service.convert_tag_group_type(
+                MagicMock(), make_hunt(), group, "Metapuzzle")
+        cog.service._safe_delete_channel.assert_not_awaited()
+        mrdb.set_chat_channel.assert_not_called()
+        assert group.chat_channel_id == 321
 
     @pytest.mark.asyncio
     async def test_bare_group_to_group_is_noop(self, cog):
@@ -553,7 +530,7 @@ class TestConvertToPuzzleSplitRound:
         bot = MagicMock(); bot.get_cog.return_value = None
         svc = PuzzleService(bot)
         svc.safe_rename = AsyncMock()
-        guild = MagicMock()
+        guild = MagicMock(categories=[])
         hunt = make_hunt(id=10, category_id=500)
         meta = make_puzzle(id=1, is_target=True, channel_id=901, tags=[5])
         feeder = make_puzzle(id=2, channel_id=902, tags=[5])
@@ -698,7 +675,7 @@ class TestTeardownGroupTargetRefreshesOtherGroups:
         hunt = make_hunt()
         group = make_round(id=10, name="Inner")
         group.target_puzzle_id = 1
-        target = make_puzzle(id=1, name="Inner")   # bot-made: named like its round
+        target = make_puzzle(id=1, name="Inner", is_target=True)
         # The target feeds its own group (10) AND an outer metameta (20).
         target.tags = [10, 20]
 
@@ -707,21 +684,25 @@ class TestTeardownGroupTargetRefreshesOtherGroups:
         svc.safe_rename = AsyncMock()
         svc.notifier = MagicMock()
         svc.notifier.refresh_group_info = AsyncMock()
+        svc.notifier.board_changed = AsyncMock()
+        svc.set_source_mode = AsyncMock()
+        svc._refresh_host_target_glyphs = AsyncMock()
+        svc._safe_delete_channel = AsyncMock(return_value=True)
 
         with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
              patch("bot.core.puzzle_service.TagGroupJsonDb") as rdb, \
              patch.object(svc, "_gsheet_cog", return_value=None):
             rdb.get_by_attr.side_effect = lambda **kw: (
-                outer if kw.get("id") == 20 else group if kw.get("id") == 10 else None)
-            _bot_made_names(pdb, target)
-            # A guild with no category for the group: no kept chat. (With no
-            # guild at all the teardown cannot tell, so it demotes.)
-            guild = MagicMock()
-            guild.categories = []
-            await svc._teardown_group_target(guild, hunt, group, target)
+                outer if kw.get("id") == 20
+                else group if kw.get("id") == 10 or kw.get("target_puzzle_id") == 1
+                else None)
+            pdb.get_minis.return_value = []
+            await svc.convert_to_type(
+                _guild_with_category(group.category_id), hunt, target, "Group",
+                on_target="delete")
             pdb.delete.assert_called_once_with(1)
 
-        svc.refresh_targets.assert_awaited_once()
+        # The last refresh is the delete's own.
         refreshed = svc.refresh_targets.await_args.args[1]
         ids = [g.id for g in refreshed if g is not None]
         assert 20 in ids, "the outer metameta was never told its feeder vanished"
@@ -749,9 +730,12 @@ class TestConvertSurvivesEdgeFlipSheetFailure:
         puz = make_puzzle(id=7, name="Alpha", is_target=True, channel_id=555)
         group = make_round(id=42, name="Alpha", target_puzzle_id=7, category_id=999)
         group.type = "Metapuzzle"
-        # The real bulk_re_edge runs; only the sheet render fails.
-        cog.service.refresh_target = AsyncMock(
-            side_effect=HttpError(MagicMock(status=500), b"boom"))
+        # The real bulk_re_edge runs; only the sheet render fails. (A group with
+        # no target has nothing to render, so its refresh can't.)
+        def render(_hunt, tag_group):
+            if tag_group.target_puzzle_id:
+                raise HttpError(MagicMock(status=500), b"boom")
+        cog.service.refresh_target = AsyncMock(side_effect=render)
         cog.service.set_source_mode = AsyncMock()
         cog.service.notifier = MagicMock()
         cog.service.notifier.board_changed = AsyncMock()
@@ -759,13 +743,8 @@ class TestConvertSurvivesEdgeFlipSheetFailure:
         cog.service.notifier.refresh_group_info = AsyncMock()
         cog.service.safe_rename = AsyncMock(return_value=True)
         hunt = make_hunt()
-        guild = MagicMock()
-        # No Discord category for the group, so no kept chat: the delete-and-
-        # repurpose teardown branch. (A bare MagicMock's categories is async-
-        # iterable, so the real lookup would return a coroutine.)
-        guild.categories = []
-        channel = MagicMock(); channel.id = 555
-        guild.get_channel.return_value = channel
+        guild = _guild_with_category()
+        cog.service._safe_delete_channel = AsyncMock(return_value=True)
         with patch("bot.core.puzzle_service.PuzzleJsonDb") as mpdb, \
              patch("bot.core.puzzle_service.TagGroupJsonDb") as mrdb, \
              patch("bot.core.puzzle_service.HuntJsonDb") as mhdb:
@@ -778,8 +757,8 @@ class TestConvertSurvivesEdgeFlipSheetFailure:
             mrdb.commit.side_effect = lambda r: None
             mrdb.get_by_attr.return_value = group
             mhdb.get_by_attr.return_value = hunt
-            _bot_made_names(mpdb, puz, member)
-            await cog.service.convert_to_type(guild, hunt, puz, "Group")
+            mpdb.get_minis.return_value = []
+            await cog.service.convert_to_type(guild, hunt, puz, "Group", on_target="delete")
         return puz, group, mpdb
 
     @pytest.mark.asyncio
@@ -916,13 +895,8 @@ class TestConvertRefreshesPinAndHostGlyphs:
         self._prepare(cog)
         cog.service.safe_rename = AsyncMock(return_value=True)
         hunt = make_hunt()
-        guild = MagicMock()
-        # No Discord category for the group, so no kept chat: the delete-and-
-        # repurpose teardown branch. (A bare MagicMock's categories is async-
-        # iterable, so the real lookup would return a coroutine.)
-        guild.categories = []
-        channel = MagicMock(); channel.id = 555
-        guild.get_channel.return_value = channel
+        guild = _guild_with_category()
+        cog.service._safe_delete_channel = AsyncMock(return_value=True)
         tg_by_attr, pz_by_attr = self._dbs(host, host_target, own_group=own)
         with patch("bot.core.puzzle_service.PuzzleJsonDb") as mpdb, \
              patch("bot.core.puzzle_service.TagGroupJsonDb") as mrdb, \
@@ -932,11 +906,11 @@ class TestConvertRefreshesPinAndHostGlyphs:
             mrdb.commit.side_effect = lambda r: None
             mrdb.get_by_attr.side_effect = tg_by_attr
             mhdb.get_by_attr.return_value = hunt
-            _bot_made_names(mpdb, puz, host_target)
-            await cog.service.convert_to_type(guild, hunt, puz, "Group")
+            mpdb.get_minis.return_value = []
+            await cog.service.convert_to_type(guild, hunt, puz, "Group", on_target="delete")
         cog.service.notifier.refresh_info.assert_not_awaited()
         reglyphed = [c.args[2] for c in cog.service._refresh_channel_glyph.await_args_list]
-        assert reglyphed == [host_target]
+        assert reglyphed and all(p is host_target for p in reglyphed)
 
     @pytest.mark.asyncio
     async def test_demote_refreshes_pin_and_host_glyph(self, cog):
@@ -1136,20 +1110,22 @@ class TestPromoteRecoversAHalfDonePromote:
         service._safe_delete_channel = AsyncMock(return_value=True)
         service.notifier = MagicMock()
         service.notifier.refresh_info = AsyncMock()
-        guild = MagicMock()
+        service.notifier.refresh_group_info = AsyncMock()
+        guild = MagicMock(categories=[])
         chat = MagicMock(); chat.id = 321; chat.name = "g"; chat.mention = "<#321>"
         with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
-                patch("bot.core.puzzle_service.TagGroupJsonDb"), \
+                patch("bot.core.puzzle_service.TagGroupJsonDb") as rdb, \
                 patch("bot.core.puzzle_service.HuntJsonDb"), \
-                patch("bot.core.puzzle_service.category_layout") as mcl:
+                patch("bot.core.puzzle_service.group_chat") as mgc:
             pdb.get_all_from_tag_group.return_value = puzzles
-            mcl.group_chat_channel.return_value = chat
+            mgc.channel.return_value = chat
             await service._promote_group_to_target(guild, MagicMock(), group, "Metapuzzle")
         service.create_puzzle.assert_not_awaited()
         service._safe_delete_channel.assert_not_awaited()
         service.safe_rename.assert_not_awaited()
         assert puzzles[1].channel_id == 444
         assert group.target_puzzle_id == 42
+        rdb.set_chat_channel.assert_not_called()
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("leftover", [True, False])
@@ -1185,3 +1161,166 @@ class TestPromoteRecoversAHalfDonePromote:
         assert group.type == "Metapuzzle"
         assert _new_edge_passed(service.bulk_re_edge) == "feeds"
         service.set_source_mode.assert_awaited_once()
+
+
+# --------------------------------------------------------------------------
+# Plain Group -> targeted, for real: the target gets a channel of its own and
+# the group's chat is left alone (user, 2026-12-31).
+# --------------------------------------------------------------------------
+
+class _PlumGuild(_FakeGuild):
+    """Plum, a plain group with its own category: a chat, two puzzles and the
+    divider."""
+
+    def __init__(self):
+        super().__init__()
+        category = self._clone("Plum")
+        for name in ("plum-general", "ash", "birch", SOLVE_DIVIDER):
+            self._create(name, category=category)
+        self.chat = self.named("plum-general")
+        self.chat.reset_mock()
+        self.create_text_channel.reset_mock()
+
+    def get_channel(self, channel_id):
+        return next((c for c in self.made if c.id == channel_id), None)
+
+    get_channel_or_thread = get_channel
+
+
+async def _promote_plum(guild, new_type="Metapuzzle", *, stored_chat=True, welcome=None):
+    """convert_tag_group_type on Plum over *guild*, through the real create_puzzle.
+    Returns (group, service, DAOs, error)."""
+    svc, gsheet = _service_with_sheets()
+    group = make_round(id=5, name="Plum", target_puzzle_id=0, category_id=guild.category.id)
+    group.type = "Group"
+    group.chat_channel_id = guild.chat.id if stored_chat else 0
+    svc.notifier = MagicMock(welcome=welcome or AsyncMock(), board_changed=AsyncMock(),
+                             refresh_group_info=AsyncMock(), refresh_info=AsyncMock())
+    svc.bulk_re_edge = AsyncMock(return_value="2 members")
+    svc.set_source_mode = AsyncMock()
+    svc._group_gained_target = AsyncMock()
+    saved = []
+    ids = {guild.named(n).id: False for n in ("ash", "birch")}
+    with patch("bot.core.puzzle_service.TagGroupJsonDb") as rdb, \
+         patch("bot.core.group_chat.TagGroupJsonDb") as chat_db, \
+         patch("bot.core.puzzle_service.TagGroupCategoryDb") as cdb, \
+         patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb:
+        cdb.get_for_group.return_value = []
+        rdb.get_by_attr.return_value = None
+        rdb.commit.side_effect = lambda g: saved.append((g.type, g.target_puzzle_id))
+        pdb.commit.side_effect = lambda p: setattr(p, "id", 77)
+        pdb.get_all_from_hunt.return_value = []
+        pdb.get_all_from_tag_group.return_value = []
+        pdb.get_solved_by_channel_ids.side_effect = lambda wanted: {
+            cid: False for cid in wanted
+            if cid in ids or (guild.get_channel(cid).name.endswith("🧩-plum"))}
+        error = None
+        try:
+            await svc.convert_tag_group_type(guild, _svc_hunt(), group, new_type)
+        except Exception as exc:  # noqa: BLE001 -- the test asserts on it
+            error = exc
+    return SimpleNamespace(group=group, svc=svc, gsheet=gsheet, saved=saved, error=error,
+                           pdb=pdb, stored=(rdb.set_chat_channel, chat_db.set_chat_channel))
+
+
+def _assert_plums_chat_untouched(guild, run, chat_id):
+    guild.chat.edit.assert_not_awaited()
+    guild.chat.delete.assert_not_awaited()
+    assert guild.chat.name == "plum-general"
+    assert run.group.chat_channel_id == chat_id
+    for write in run.stored:
+        write.assert_not_called()
+
+
+@pytest.mark.parametrize("new_type", ["Metapuzzle", "Capstone", "Runaround"])
+async def test_a_plain_groups_new_target_gets_its_own_channel_under_the_chat(new_type):
+    guild = _PlumGuild()
+    run = await _promote_plum(guild, new_type)
+    assert run.error is None
+    guild.create_text_channel.assert_awaited_once()
+    names = guild.names()
+    assert names[0] == "plum-general" and names[2:] == ["ash", "birch", SOLVE_DIVIDER]
+    made = guild.named(names[1])
+    welcome = run.svc.notifier.welcome.await_args.kwargs
+    assert welcome["channel"] is made and welcome["puzzle"].channel_id == made.id
+    assert run.saved[-1] == (new_type, 77)
+    _assert_plums_chat_untouched(guild, run, guild.chat.id)
+    # The welcome pinned in the chat now names the target.
+    run.svc.notifier.refresh_group_info.assert_awaited()
+
+
+async def test_a_plain_group_with_no_stored_chat_still_changes_type():
+    """Deleted by hand, or not adopted yet: !reconcile makes the chat, not this."""
+    guild = _PlumGuild()
+    run = await _promote_plum(guild, stored_chat=False)
+    assert run.error is None and run.saved[-1] == ("Metapuzzle", 77)
+    guild.create_text_channel.assert_awaited_once()      # the target's, no chat
+    _assert_plums_chat_untouched(guild, run, 0)
+
+
+@pytest.mark.parametrize("fails", ["create", "welcome"])
+async def test_a_failed_target_channel_leaves_the_plain_group_as_it_was(fails):
+    guild = _PlumGuild()
+    boom = discord.HTTPException(MagicMock(), "boom")
+    if fails == "create":
+        guild.create_text_channel.side_effect = boom
+    run = await _promote_plum(
+        guild, welcome=AsyncMock(side_effect=boom) if fails == "welcome" else None)
+    assert run.error is boom
+    assert (run.group.type, run.group.target_puzzle_id) == ("Group", 0)
+    assert run.saved == []                                  # never written as a Metapuzzle
+    assert guild.names() == ["plum-general", "ash", "birch", SOLVE_DIVIDER]
+    run.gsheet.delete_puzzle_spreadsheet.assert_awaited_once()
+    run.pdb.delete.assert_called_once_with(77)
+    run.svc.bulk_re_edge.assert_not_awaited()
+    _assert_plums_chat_untouched(guild, run, guild.chat.id)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("row_left", [True, False])
+async def test_the_old_target_is_deleted_only_when_its_own_row_is_gone(row_left):
+    """delete_puzzle takes the minis first: a refresh that fails there is raised
+    with the parent still in place, and is no word of the parent's deletion."""
+    svc = _make_cog_convert().service
+    old = make_puzzle(id=7, name="Plum")
+    error = SheetRefreshError(failed_group_ids=[9])
+    error.channel_deleted = True             # the mini's channel
+    svc.delete_puzzle = AsyncMock(side_effect=error)
+    with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb:
+        pdb.get_by_attr.return_value = old if row_left else None
+        deletion, all_gone, sheet_error = await svc._delete_old_target(
+            MagicMock(), make_hunt(), old)
+    assert deletion.deleted is all_gone is not row_left
+    assert sheet_error is error              # the stale sheet is told either way
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("posts, used", [
+    ([42], True), ([99], False), (discord.Forbidden(MagicMock(status=403), "no access"), True),
+    (None, False)], ids=["used", "unused", "unreadable", "channel gone"])
+async def test_target_chat_used(posts, used):
+    """*posts*: who posted (99 is the bot), the error reading gives, or None when
+    the channel is gone: with nothing there, nothing is lost."""
+    svc = _make_cog_convert().service
+    svc.bot.user.id = 99
+
+    async def history(limit=None):
+        if isinstance(posts, Exception):
+            raise posts
+        for n, author in enumerate(posts):
+            yield MagicMock(id=n, author=MagicMock(id=author))
+    channel = None if posts is None else MagicMock(id=555, history=history)
+    guild = MagicMock()
+    guild.get_channel.side_effect = {555: channel}.get
+    assert await svc.target_chat_used(guild, make_puzzle(id=7, channel_id=555)) is used
+    if used and posts == [42]:       # the command that asks is not a post
+        assert await svc.target_chat_used(
+            guild, make_puzzle(id=7, channel_id=555), ignore_message_id=0) is False
+
+
+@pytest.mark.asyncio
+async def test_target_chat_used_with_no_channel_recorded():
+    guild = MagicMock()
+    assert await _make_cog_convert().service.target_chat_used(
+        guild, make_puzzle(id=7, channel_id=0)) is False
+    guild.get_channel.assert_not_called()

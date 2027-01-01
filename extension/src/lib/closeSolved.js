@@ -87,6 +87,7 @@ export function closeVerdict(item, tab, isBoardUrl = () => false, judge = () => 
   if (item.kind === "page") {
     if (unsettled()) return keep(unsettled());
     const g = tab.url ? judge(tab) : null;
+    if (g?.group) return keep("a group's page");
     if (g) {
       // "Show its chat here" named another puzzle on this page: the solver says it is not this one.
       if (g.override && g.puzzleId !== item.puzzleId) return keep("its override names another puzzle");
@@ -121,10 +122,10 @@ export function closeVerdict(item, tab, isBoardUrl = () => false, judge = () => 
 }
 
 // The key table Close solved judges pages with after its refetch failed: nothing in it can name a
-// page's puzzle (no keys, no groups, no stored links), so a remembered page closes only on the URL
+// page's puzzle (no keys, no stored links; a group's own page is kept, as it only ever keeps a tab), so a remembered page closes only on the URL
 // it was opened with or a hand override. Keeping the stale links let the last-segment rule close a
 // tab that had moved on to another page (review 2026-12-08).
 export function keylessTable(table) {
   return { ...table, hunts: (table?.hunts || []).map((h) => ({
-    ...h, groups: [], puzzles: (h.puzzles || []).map((p) => ({ ...p, keys: [], url: "" })) })) };
+    ...h, groups: (h.groups || []).map((g) => ({ ...g, keys: [] })), puzzles: (h.puzzles || []).map((p) => ({ ...p, keys: [], url: "" })) })) };
 }

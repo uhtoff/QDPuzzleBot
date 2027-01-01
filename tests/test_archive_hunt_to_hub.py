@@ -278,3 +278,16 @@ async def test_archive_to_hub_keeps_the_mod_invite_when_the_bot_stays():
             "bot.core.puzzle_service.mod_invite.delete", new=AsyncMock()) as delete:
         await _run(svc, hunt, t, m)
     delete.assert_not_awaited()
+
+
+async def test_a_groups_chat_left_outside_every_hunt_category_is_archived():
+    """Its category belonged to a group that has gone and the chat would not move
+    out of it: the bot is about to leave this server, so it is copied first."""
+    svc, hunt, t = _service(), _hunt(), _team()
+    chat, known = _text(80), t.guild.get_channel.side_effect
+    chat.category = MagicMock(id=99)
+    t.guild.get_channel.side_effect = lambda cid: chat if cid == 80 else known(cid)
+    with _patched(svc) as m:
+        m.tgdb.get_all.return_value[0].chat_channel_id = 80
+        await _run(svc, hunt, t, m)
+    assert [c.args[3] for c in m.archive.await_args_list] == [t.puzzle, chat, t.general]

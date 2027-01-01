@@ -18,16 +18,24 @@ def _pz(pid, hunt_id, name, url, solved=False):
             "solved": solved, "sheet_url": f"sh{pid}"}
 
 
-def _tag(pid, gid, hunt_id, target, name="G"):
+def _tag(pid, gid, hunt_id, target, name="G", edge="feeds", type_="Meta"):
     return {"puzzle_id": pid, "group_id": gid, "hunt_id": hunt_id, "name": name,
-            "target_puzzle_id": target}
+            "target_puzzle_id": target, "edge_type": edge, "group_type": type_}
+
+
+def _grp(gid, hunt_id, name="G", url="", target=None, solved=False):
+    return {"id": gid, "hunt_id": hunt_id, "name": name, "url": url,
+            "target_puzzle_id": target, "solved": solved}
 
 
 @pytest.fixture
 def make_env():
     patches = []
 
-    def build(hunts, puzzles=(), tags=(), invisible=(), guilds=None):
+    def build(hunts, puzzles=(), tags=(), invisible=(), guilds=None, groups=None):
+        if groups is None:      # the groups the tags speak of, none with a link
+            groups = {t["group_id"]: _grp(t["group_id"], t["hunt_id"], t["name"],
+                                          target=t["target_puzzle_id"]) for t in tags}.values()
         patches.extend([
             patch("bot.web.auth.session", {"user": {"id": 1, "username": "t"}}),
             patch("bot.web.api.resolve_membership", AsyncMock(return_value=({}, {}))),
@@ -38,6 +46,7 @@ def make_env():
             patch("bot.web.api.data.get_all_hunts", AsyncMock(return_value=hunts)),
             patch("bot.web.api.data.get_page_key_rows",
                   AsyncMock(return_value=(list(puzzles), list(tags)))),
+            patch("bot.web.api.data.get_link_groups", AsyncMock(return_value=list(groups))),
         ])
         start_patches(patches)
         return make_web_app("api").test_client()
@@ -62,7 +71,7 @@ async def test_page_keys_shape(make_env):
     assert set(hunt) == {"uid", "name", "team", "sites", "puzzles", "groups"}
     assert all(set(p) == {"id", "name", "sheet_url", "url", "url_is_guess", "solved", "keys"} for p in hunt["puzzles"])
     assert hunt["groups"] and all(
-        set(g) == {"id", "name", "target_puzzle_id", "keys"} for g in hunt["groups"])
+        set(g) == {"id", "name", "url", "target_puzzle_id", "kind", "keys"} for g in hunt["groups"])
 
 
 @pytest.mark.asyncio
@@ -137,8 +146,9 @@ async def test_page_keys_group_with_target_listed(make_env):
     c = make_env([h], pzs, tags)
     _, body = await _get(c)
     assert body["hunts"][0]["groups"] == [
-        {"id": 10, "name": "Young", "target_puzzle_id": 3, "keys": ["younglink"]},
-        {"id": 11, "name": "Adult", "target_puzzle_id": 6, "keys": ["adultlink"]}]
+        {"id": 10, "name": "Young", "url": "", "target_puzzle_id": 3, "kind": "meta", "keys": ["younglink"]},
+        {"id": 11, "name": "Adult", "url": "", "target_puzzle_id": 6, "kind": "meta", "keys": ["adultlink"]},
+        {"id": 12, "name": "NoTarget", "url": "", "target_puzzle_id": None, "kind": None, "keys": []}]
 
 
 @pytest.mark.asyncio
@@ -174,3 +184,51 @@ async def test_page_keys_generic_word_keys_only_the_puzzle_named_with_it(make_en
     keys = {p["id"]: p["keys"] for p in body["hunts"][0]["puzzles"]}
     assert keys == {1: ["flight", "risks", "rmplv"], 2: ["abcde", "finder", "view"],
                     3: ["face", "wkgnk"]}
+
+
+@pytest.mark.asyncio
+async def test_page_keys_lists_a_group_with_no_puzzles_and_its_link(make_env):
+    hunts = [_hunt("A", "Alpha", "https://a.ex/", 1), _hunt("B", "Beta", "https://b.ex/", 2)]
+    groups = [_grp(20, 1, "Plum", "https://a.ex/round/plum"), _grp(21, 2, "Fig")]
+    _, body = await _get(make_env(hunts, groups=groups))
+    assert [h["groups"] for h in body["hunts"]] == [
+        [{"id": 20, "name": "Plum", "url": "https://a.ex/round/plum",
+          "target_puzzle_id": None, "kind": None, "keys": []}],
+        [{"id": 21, "name": "Fig", "url": "", "target_puzzle_id": None, "kind": None, "keys": []}]]
+
+
+@pytest.mark.asyncio
+async def test_page_keys_a_groups_link_adds_its_site_but_never_a_shared_host(make_env):
+    h = _hunt("A", "Alpha", "https://a.ex/", 1)
+    groups = [_grp(20, 1, "Plum", "https://rounds.ex/plum"),
+              _grp(21, 1, "Olive", "https://docs.google.com/document/d/x")]
+    _, body = await _get(make_env([h], groups=groups))
+    assert body["hunts"][0]["sites"] == ["a.ex", "rounds.ex"]
+
+
+@pytest.mark.asyncio
+async def test_page_keys_a_groups_link_changes_nothing_for_puzzles(make_env):
+    # The same hunt twice; in the second the group is linked, to a puzzle's own page at that.
+    hunts = [_hunt("O1", "Oot", "https://oot.ex/", 1), _hunt("O2", "Oot", "https://oot.ex/", 2)]
+    pzs = [_pz(i, h, f"P{i}", f"https://oot.ex/oot/young/zz{i}xx") for h in (1, 2) for i in (1, 2, 3)]
+    tags = [_tag(i, 10 * h, h, 3, "Young") for h in (1, 2) for i in (1, 2, 3)]
+    groups = [_grp(10, 1, "Young", "", 3), _grp(20, 2, "Young", "https://oot.ex/oot/young/zz1xx", 3)]
+    _, body = await _get(make_env(hunts, pzs, tags, groups=groups))
+    bare, linked = [(h["puzzles"], h["sites"], h["groups"][0]["keys"]) for h in body["hunts"]]
+    assert bare == linked
+    assert bare[0][0]["keys"] == ["zz1xx"] and bare[2] == ["young"]
+
+
+@pytest.mark.asyncio
+async def test_each_group_says_what_kind_its_target_is(make_env):
+    """The extension colours a group's badge by it, as the board does its target."""
+    pzs = [_pz(i, 1, f"P{i}", "") for i in range(1, 7)]
+    tags = [_tag(3, 10, 1, 3, edge="target"), _tag(1, 10, 1, 3),
+            _tag(4, 11, 1, 4, edge="target"), _tag(3, 11, 1, 4),
+            _tag(5, 12, 1, 5, edge="target", type_="Capstone"), _tag(1, 12, 1, 5, edge="informs", type_="Capstone"),
+            _tag(6, 13, 1, 6, edge="target", type_="Runaround"),
+            _tag(2, 14, 1, None, type_="Group")]
+    c = make_env([_hunt("A", "Alpha", "https://a.ex/", 1)], pzs, tags)
+    _code, body = await _get(c)
+    assert {g["id"]: g["kind"] for g in body["hunts"][0]["groups"]} == {
+        10: "meta", 11: "metameta", 12: "capstone", 13: "runaround", 14: None}

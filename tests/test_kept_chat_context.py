@@ -34,6 +34,7 @@ def _resolve(channel_id, *, target_puzzle_id=9):
 
     group = make_round(id=1, category_id=CATEGORY_ID, target_puzzle_id=target_puzzle_id)
     group.type = "Metapuzzle"
+    group.chat_channel_id = CHAT_ID
     target = make_puzzle(id=9, name="The Meta", channel_id=TARGET_CHANNEL_ID, is_target=True)
     bot = MagicMock(); bot.get_cog.return_value = None
     cog = Puzzles(bot)
@@ -46,6 +47,8 @@ def _resolve(channel_id, *, target_puzzle_id=9):
             lambda cid: "Group" if cid == CATEGORY_ID else None
         HuntDb.get_by_attr.return_value = MagicMock()
         PuzDb.get_by_attr.side_effect = lambda **kw: target if kw.get("id") == 9 else None
+        RoundDb.get_by_chat_channel.side_effect = \
+            lambda cid: group if cid == CHAT_ID else None
         RoundDb.get_by_attr.side_effect = \
             lambda **kw: group if kw.get("category_id") == CATEGORY_ID else None
         asyncio.run(cog.cog_before_invoke(_text_ctx(channel_id)))

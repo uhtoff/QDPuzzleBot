@@ -32,6 +32,8 @@ PUZZLE = {"id": 9, "hunt_id": 10, "name": "SECRET-PUZZLE", "solved": 0, "channel
           "url": "https://secret.example/hunt/puzzle/secret-puzzle", "sheet_url": "https://sheet/SECRET",
           "google_sheet_id": "PSHEET", "on_solved_sheet": 0, "google_page_id": 3,
           "mini_of": None}
+GROUP = {"id": 3, "hunt_id": 10, "name": "SECRET-GROUP", "url": "https://secret.example/round",
+         "target_puzzle_id": None, "solved": False, "chat_channel_id": 902}
 MESSAGES = [{"id": 1, "content": "SECRET-MESSAGE", "author": "a"}]
 
 
@@ -53,9 +55,13 @@ def ask():
             get_puzzle_urls_for_hunts=AsyncMock(side_effect=lambda ids: [PUZZLE] if 10 in ids else []),
             find_puzzle_by_sheet=AsyncMock(return_value={"puzzle": PUZZLE, "hunt": HUNT}),
             find_hunts_by_sheet=AsyncMock(return_value=[HUNT]),
+            get_link_groups=AsyncMock(side_effect=lambda ids: [GROUP] if 10 in ids else []),
+            find_group_by_id=AsyncMock(return_value={"group": GROUP, "hunt": HUNT}),
             find_puzzle_by_id=AsyncMock(return_value={"puzzle": PUZZLE, "hunt": HUNT}),
             get_hunt_by_uid=AsyncMock(return_value=HUNT),
             get_hunt_puzzles=AsyncMock(return_value=[PUZZLE]),
+            get_all_tag_groups=AsyncMock(return_value=[]),
+            attach_priorities=MagicMock(),      # PUZZLE is a row, not a board puzzle
             get_hunt_by_channel_id=AsyncMock(return_value=HUNT),
             get_hunt_for_puzzle=AsyncMock(return_value=HUNT),
             get_channel_messages=AsyncMock(return_value=MESSAGES),
@@ -65,6 +71,8 @@ def ask():
             get_own_last_message_ids=AsyncMock(return_value={}),
             get_unread_counts=AsyncMock(return_value={}),
             get_messages_by_ids=AsyncMock(return_value={}),
+            get_group_chats=AsyncMock(return_value=[
+                {"id": 3, "name": "SECRET-GROUP", "chat_channel_id": 902}]),
         )
         vars(d).update(data_overrides)
         new = [patch("bot.web.auth.session", {"user": {"id": 1, "username": "t"}}),
@@ -91,6 +99,7 @@ READS = [
     ("puzzle by its sheet", "GET", "/api/puzzles/by-sheet?spreadsheet=PSHEET&gid=3", None),
     ("puzzle chat by id", "GET", "/api/puzzles/9/chat", None),
     ("hunt general chat", "GET", "/api/hunts/SECRETUID/chat", None),
+    ("group chat", "GET", "/api/groups/3/chat", None),
     ("hunt puzzle list", "GET", "/api/hunts/SECRETUID/puzzles", None),
     ("channel messages", "GET", "/api/channels/901/messages?limit=50", None),
     ("picker: which hunt and puzzles", "POST", "/api/page-match",
@@ -170,6 +179,15 @@ async def test_the_link_routes_gate_answers_by_team_role(who, allowed):
         assert ctx["hunt"]["uid"] == "SECRETUID"
 
 
+async def test_linking_and_unlinking_a_group_need_the_team_role(ask):
+    for body in ({"url": "https://x.example/p", "expected_url": ""},
+                 {"unlink": True, "expected_url": GROUP["url"]}):
+        for who in (OUTSIDER, STRANGER):
+            status, text, _ = await ask(who, "actions", "POST", "/api/groups/3/link", body,
+                                        get_hunt_for_tag_group=AsyncMock(return_value=HUNT))
+            assert (status, text.strip()) == (403, '{"error":"forbidden"}'), body
+
+
 async def test_an_attachment_needs_the_team_role(ask):
     status, text, _ = await ask(OUTSIDER, "api", "GET", "/api/attachments/4")
     assert (status, "SECRET" in text) == (403, False)
@@ -189,3 +207,85 @@ async def test_live_events_follow_the_team_role(who, visible):
             patch("bot.web.data.get_guilds_map", AsyncMock(return_value={5: {"guild_snowflake": GUILD}})):
         assert await api._channel_messages_visible(901, membership, roles) is visible
         assert await api._board_event_visible({"uid": "SECRETUID"}, membership, roles) is visible
+
+
+async def _only_a_groups_chat(sql, params=()):
+    """As the database answers for channel 902: no puzzle's, not a hunt's
+    general channel, a group's chat."""
+    return HUNT if "tg.chat_channel_id" in sql and params == (902,) else None
+
+
+@pytest.mark.parametrize("who,allowed", [(OUTSIDER, False), (STRANGER, False), (MEMBER, True)],
+                         ids=["outsider", "stranger", "member"])
+async def test_a_groups_general_chat_follows_the_team_role(ask, who, allowed):
+    """Read, reply, attachment and unread, with the real channel-to-hunt lookup, so it
+    is the chat's own path that is gated. Live events have their own gate (below)."""
+    from bot.web import api, data
+    real_lookup = data.get_hunt_by_channel_id
+    chat = dict(get_hunt_by_channel_id=real_lookup, fetch_one=_only_a_groups_chat)
+
+    status, text, d = await ask(who, "api", "GET", "/api/channels/902/messages", **chat)
+    assert (status, "SECRET" in text) == ((200, True) if allowed else (404, False))
+    assert d.get_channel_messages.await_count == int(allowed)
+
+    gate = AsyncMock(return_value=("stopped after the hunt gate", 418))
+    with patch("bot.web.api._member_channel_gate", gate):
+        status, _text, _ = await ask(who, "api", "POST", "/api/channels/902/messages",
+                                     {"content": "hi"}, **chat)
+    assert status == (418 if allowed else 404)
+    assert gate.await_count == int(allowed)
+
+    attachment = AsyncMock(return_value={
+        "channel_id": 902, "download_status": 1, "local_path": "x/SECRET.png",
+        "content_type": "image/png", "filename": "SECRET.png"})
+    with patch("bot.core.message_media.media_root",
+               MagicMock(side_effect=RuntimeError("past the gate"))):
+        status, text, _ = await ask(who, "api", "GET", "/api/attachments/4",
+                                    get_attachment_with_channel=attachment, **chat)
+    # A member gets past the gate, to the file itself.
+    assert status == (500 if allowed else 403)
+    assert allowed or "SECRET" not in text
+
+    status, text, d = await ask(who, "api", "POST", "/api/hunts/SECRETUID/unread",
+                                {"baseline": "0", "read": {}}, **chat)
+    assert ("SECRET-GROUP (general)" in text) is allowed
+    assert d.get_group_chats.await_count == int(allowed)
+
+    membership, roles = who
+    with patch("bot.web.data.fetch_one", _only_a_groups_chat), \
+            patch("bot.web.data.get_guilds_map",
+                  AsyncMock(return_value={5: {"guild_snowflake": GUILD}})):
+        assert await api._channel_messages_visible(902, membership, roles) is allowed
+
+
+@pytest.mark.parametrize("can_view", [True, False], ids=["can-view", "cannot-view"])
+async def test_a_groups_chats_live_events_follow_the_channel_permission(can_view):
+    # The websocket's gate for a message, an edit or a delete: Discord's own view of the chat.
+    from bot.web import api
+    member = MagicMock()
+    chat = MagicMock()
+    chat.permissions_for.return_value = SimpleNamespace(view_channel=can_view)
+    guild = MagicMock()
+    guild.get_channel.side_effect = lambda cid: chat if cid == 902 else None
+    app = make_web_app("api", cog=MagicMock(), get_guild=guild)
+    with patch("bot.web.api.get_or_fetch_member", AsyncMock(return_value=member)):
+        async with app.app_context():
+            event = {"type": "message", "channel_id": "902", "guild_id": GUILD}
+            assert await api._activity_event_visible(event, 1, GUILD) is can_view
+    chat.permissions_for.assert_called_once_with(member)
+
+
+async def test_a_groups_chat_in_an_archived_hunt_is_read_only(ask):
+    from bot.web import data
+    archived = {**HUNT, "archived": 1}
+
+    async def chat_of_an_archived_hunt(sql, params=()):
+        return archived if "tg.chat_channel_id" in sql else None
+
+    with patch("bot.web.api._member_channel_gate", AsyncMock()) as gate:
+        status, text, _ = await ask(
+            MEMBER, "api", "POST", "/api/channels/902/messages", {"content": "hi"},
+            get_hunt_by_channel_id=data.get_hunt_by_channel_id,
+            fetch_one=chat_of_an_archived_hunt)
+    assert (status, "archived" in text) == (403, True)
+    gate.assert_not_awaited()

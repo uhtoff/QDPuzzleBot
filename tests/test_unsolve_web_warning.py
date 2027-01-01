@@ -63,8 +63,8 @@ async def test_a_stale_meta_sheet_is_a_warning_not_a_500():
 
     assert resp.status_code == 200, f"got {resp.status_code}: {body}"
     assert body["ok"] is True
-    assert "sheet_warning" in body
-    assert "5" in body["sheet_warning"]
+    assert "warning" in body
+    assert "5" in body["warning"]
     # The rest of the route still ran -- the unsolve is real.
     web.cog.service.notifier.answer_written.assert_awaited_once()
 
@@ -81,4 +81,4 @@ async def test_a_clean_unsolve_carries_no_warning():
 
     assert resp.status_code == 200
     assert body["ok"] is True
-    assert "sheet_warning" not in body
+    assert "warning" not in body

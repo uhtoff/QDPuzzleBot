@@ -1,13 +1,15 @@
-"""A solved meta's unsolved feeders go to low priority, and so does a puzzle
-added to a solved meta -- unless it also feeds a meta that is still open."""
-import asyncio
+"""A solved meta's unsolved feeders show low priority, and so does a puzzle
+added to a solved meta -- unless it also feeds a meta that is still open. Nothing is
+written to them: each case runs the service, then asks what the hunt now shows."""
 import contextlib
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from bot.core.priority_facts import hunt_priorities
 from bot.core.puzzle_service import PuzzleService
 from bot.store.answer_data import AnswerData
+from bot.store.mysqldb import PriorityRows
 from tests.conftest import make_hunt, make_puzzle, make_round
 
 PLUM, OLIVE = 100, 200          # target puzzles
@@ -22,6 +24,28 @@ def _puzzle(pid, feeds=(), informs=(), priority="high", **kw):
     for gid in informs:
         p.add_edge(gid, "informs")
     return p
+
+
+def _rows(store, groups):
+    """The world's objects as PuzzleJsonDb.priority_rows would read them."""
+    puzzles = list(store.values())
+    answers = [(p, a) for p in puzzles for a in p.answers]
+    return PriorityRows(
+        puzzles=[{"id": p.id, "name": p.name, "solved": p.solved, "priority": p.priority,
+                  "priority_kept": p.priority_kept, "expected_answers": p.expected_answers,
+                  "parent": p.mini_of} for p in puzzles],
+        groups=[{"id": g.id, "name": g.name, "target_puzzle_id": g.target_puzzle_id,
+                 "priority": g.priority} for g in groups.values()],
+        tags=[{"puzzle_id": p.id, "tag_group_id": gid, "edge_type": edge}
+              for p in puzzles for gid, edges in p.tag_edges.items() for edge in edges],
+        answers=[{"id": a.id, "puzzle_id": p.id, "feeds_nothing": a.feeds_nothing} for p, a in answers],
+        placements=[{"answer_id": a.id, "tag_group_id": gid} for _, a in answers for gid in a.placements])
+
+
+def _shows(*puzzles):
+    shown = hunt_priorities(10).puzzles
+    got = [shown[p.id].priority for p in puzzles]
+    return got[0] if len(got) == 1 else got
 
 
 @contextlib.contextmanager
@@ -51,7 +75,9 @@ def _world(*puzzles, plum_solved=False, minis=()):
     svc._refresh_host_target_glyphs = AsyncMock()
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as pdb, \
          patch("bot.core.puzzle_service.TagGroupJsonDb") as tdb, \
-         patch("bot.core.puzzle_service.HuntJsonDb") as hdb:
+         patch("bot.core.puzzle_service.HuntJsonDb") as hdb, \
+         patch("bot.core.priority_facts.PuzzleJsonDb.priority_rows",
+               lambda hunt_id: _rows(store, groups)):
         pdb.get_by_attr.side_effect = lambda id: store.get(id)
         pdb.get_all_from_tag_group.side_effect = (
             lambda gid: [p for p in store.values() if gid in p.tags])
@@ -64,15 +90,9 @@ def _world(*puzzles, plum_solved=False, minis=()):
         yield svc, store, groups, pdb
 
 
-async def _drain(svc):
-    while svc._given_matching_tasks:
-        await asyncio.gather(*list(svc._given_matching_tasks))
-
-
 async def _solve_plum(svc, store):
     svc._enter_solved = AsyncMock(return_value=([], []))
     await svc.solve(None, make_hunt(), store[PLUM], "ANSWER")
-    await _drain(svc)
 
 
 # ----------------------------------------------------------- the meta is solved
@@ -83,23 +103,22 @@ async def test_solving_a_meta_lowers_its_unsolved_feeders_only():
     mini = _puzzle(6, mini_of=PLUM)
     with _world(unsolved, solved, both, informer, elsewhere, minis=[mini]) as (svc, store, _, pdb):
         await _solve_plum(svc, store)
-        committed = [c.args[0].id for c in pdb.commit.call_args_list]
-    assert {p.id: p.priority for p in (unsolved, solved, both, informer, elsewhere, mini)} == {
-        1: "low", 2: "high", 3: "high", 4: "high", 5: "high", 6: "low"}
-    assert {1, 6} <= set(committed) and not {2, 3, 4, 5} & set(committed)
-    # The solve's own push, then one for the lowered feeders.
-    assert svc.notifier.board_changed.await_count == 2
-    assert {c.args[2].id for c in svc.notifier.refresh_info.await_args_list} == {1, 6}
+        assert _shows(unsolved, solved, both, informer, elsewhere, mini) == [
+            "low", "solved", "high", "high", "high", "low"]
+        # Only the meta is written to, and one push says all of it. The pins are
+        # bot/core/priority_pins.py's (tests/test_priority_pins.py).
+        assert {c.args[0].id for c in pdb.commit.call_args_list} == {PLUM}
+        pdb.set_priority.assert_not_called()
+    assert svc.notifier.board_changed.await_count == 1
 
 
 async def test_a_puzzle_feeding_two_metas_is_lowered_when_the_second_is_solved():
     both = _puzzle(3, [PLUM_G, OLIVE_G])
     with _world(both) as (svc, store, _, _pdb):
         await _solve_plum(svc, store)
-        assert both.priority == "high"
+        assert _shows(both) == "high"
         await svc.solve(None, make_hunt(), store[OLIVE], "OTHER")
-        await _drain(svc)
-    assert both.priority == "low"
+        assert _shows(both) == "low"
 
 
 async def test_a_last_partial_answer_that_solves_the_meta_lowers_its_feeders():
@@ -109,44 +128,44 @@ async def test_a_last_partial_answer_that_solves_the_meta_lowers_its_feeders():
         store[PLUM].solved = True
         await svc._finish_answer_write(None, make_hunt(), store[PLUM], was_solved=False,
                                        old_solution="", kind="added", by="Ann")
-        await _drain(svc)
-    assert feeder.priority == "low"
+        assert _shows(feeder) == "low"
 
 
 async def test_changing_a_solved_metas_answer_leaves_a_raised_priority():
     feeder = _puzzle(1, [PLUM_G])
+    feeder.priority_kept = True                    # raised after the meta was solved
     with _world(feeder, plum_solved=True) as (svc, store, _, _pdb):
         await _solve_plum(svc, store)
-    assert feeder.priority == "high"
+        assert _shows(feeder) == "high"
 
 
-async def test_a_feeder_solved_or_retagged_before_its_turn_is_left_alone():
+async def test_a_feeder_solved_or_retagged_meanwhile_is_left_alone():
     a, b = _puzzle(1, [PLUM_G]), _puzzle(2, [PLUM_G])
-    with _world(a, b, plum_solved=True) as (svc, store, _, _pdb):
+    with _world(a, b, plum_solved=True):
+        assert _shows(a, b) == ["low", "low"]
         a.solved = True
         b.add_edge(OLIVE_G, "feeds")
-        await svc._lower_feeders(None, make_hunt(), [1, 2])
-    assert (a.priority, b.priority) == ("high", "high")
-    svc.notifier.board_changed.assert_not_awaited()
+        assert _shows(a, b) == ["solved", "high"]
 
 
 # -------------------------------------------------- added to a solved meta later
-@pytest.mark.parametrize("plum_solved, before, edge, solved, expected", [
-    (True, [], "feeds", False, "low"),
-    (False, [], "feeds", False, "high"),
-    (True, [OLIVE_G], "feeds", False, "high"),     # Olive is still open
-    (True, [], "informs", False, "high"),
-    (True, [], "feeds", True, "high"),             # already solved itself
-    (True, [PLUM_G], "feeds", False, "high"),      # was there already; raised by hand
+@pytest.mark.parametrize("plum_solved, before, edge, solved, kept, expected", [
+    (True, [], "feeds", False, False, "low"),
+    (False, [], "feeds", False, False, "high"),
+    (True, [OLIVE_G], "feeds", False, False, "high"),     # Olive is still open
+    (True, [], "informs", False, False, "high"),
+    (True, [], "feeds", True, False, "solved"),           # already solved itself
+    (True, [PLUM_G], "feeds", False, True, "high"),       # was there already; raised by hand
+    (True, [], "feeds", False, True, "low"),              # raised before it joined this one
 ])
-async def test_tagging_into_a_meta(plum_solved, before, edge, solved, expected):
+async def test_tagging_into_a_meta(plum_solved, before, edge, solved, kept, expected):
     p = _puzzle(1, before, solved=solved)
+    p.priority_kept = kept
     with _world(p, plum_solved=plum_solved) as (svc, _, groups, pdb):
-        seen = []
-        pdb.commit.side_effect = lambda x: seen.append(x.priority)
         await svc.tag_with_edge(p, groups[PLUM_G], edge, guild=MagicMock())
-    assert p.priority == expected and seen == [expected]
-    assert svc.notifier.refresh_info.await_count == (expected == "low")
+        assert _shows(p) == expected
+        assert p.priority == "high"                       # what was set is not lost
+        assert pdb.clear_priority_kept.call_count == (kept and not before)
 
 
 async def test_moving_from_an_open_meta_to_a_solved_one_lowers():
@@ -156,24 +175,30 @@ async def test_moving_from_an_open_meta_to_a_solved_one_lowers():
             svc._drop_local_edge(puzzle, group, edge)
         svc.untag_from = untag
         await svc.tag_edge_only(p, groups[PLUM_G], "feeds")
-    assert p.priority == "low"
+        assert _shows(p) == "low"
 
 
 @pytest.mark.parametrize("plum_solved, group_type, expected", [
     (True, "Metapuzzle", "low"), (False, "Metapuzzle", "medium"), (True, "Capstone", "medium")])
 async def test_creating_a_puzzle_in_a_group(plum_solved, group_type, expected):
     guild = MagicMock(channels=[])
-    with _world(plum_solved=plum_solved) as (svc, _, groups, pdb), \
+    with _world(plum_solved=plum_solved) as (svc, store, groups, pdb), \
          patch("bot.core.puzzle_service.category_layout.pick_unsolved_category",
                AsyncMock(return_value=MagicMock(id=999, channels=[]))), \
          patch("bot.core.puzzle_service.get_or_create_channel",
                AsyncMock(return_value=(MagicMock(id=222, mention="<#222>"), True))):
         svc._maybe_relieve_overflow = AsyncMock()
         groups[PLUM_G].type = group_type
+        store[PLUM].priority = None                # else an open Plum is followed
         pdb.commit.side_effect = lambda p: setattr(p, "id", 7)
         hunt = make_hunt(url=None, category_id=1, name="H")
         puzzle = await svc.create_puzzle(guild, hunt, groups[PLUM_G], "Newpuz")
-    assert puzzle.priority == expected
+        store[7] = puzzle
+        puzzle.answers = []
+        edge = pdb.tag_puzzle_with_edge.call_args
+        puzzle.add_edge(PLUM_G, edge.args[2])
+        assert puzzle.priority is None
+        assert _shows(puzzle) == expected
 
 
 @pytest.mark.parametrize("plum_solved, expected", [(True, "low"), (False, "medium")])
@@ -183,9 +208,13 @@ async def test_creating_a_mini_under_a_puzzle(plum_solved, expected):
     with _world(plum_solved=plum_solved) as (svc, store, _, pdb):
         pdb.commit.side_effect = lambda p: setattr(p, "id", 7)
         svc.mini_name_taken = MagicMock(return_value=False)
+        store[PLUM].priority = None
         svc.refresh_parent_rollup = AsyncMock()
         mini = await svc.create_mini(guild, make_hunt(), store[PLUM], "Mini")
-    assert mini.priority == expected
+        store[7] = mini
+        mini.answers = []
+        assert mini.priority is None
+        assert _shows(mini) == expected
 
 
 # ------------------------------------------------- puzzles with several answers
@@ -208,14 +237,12 @@ def _multi(expected, placed, feeds):
 ])
 async def test_several_answers_need_a_solved_meta_each(expected, placed, feeds, result):
     p = _multi(expected, placed, feeds)
-    with _world(p, plum_solved=True) as (svc, store, _, _pdb):
+    with _world(p, plum_solved=True) as (_svc, store, _, _pdb):
         store[OLIVE].solved = True
-        await svc._lower_feeders(None, make_hunt(), [1])
-    assert p.priority == result
+        assert _shows(p) == result
 
 
 async def test_several_answers_all_covered_but_one_meta_still_open():
     p = _multi(2, [[PLUM_G]], [PLUM_G, OLIVE_G])
-    with _world(p, plum_solved=True) as (svc, *_):
-        await svc._lower_feeders(None, make_hunt(), [1])
-    assert p.priority == "high"
+    with _world(p, plum_solved=True):
+        assert _shows(p) == "high"

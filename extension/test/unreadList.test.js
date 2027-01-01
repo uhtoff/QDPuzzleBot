@@ -20,6 +20,9 @@ import {
   rowBadge,
   peekPuzzle,
 } from "../src/lib/unreadList.js";
+import { canCompose } from "../src/lib/composer.js";
+import { headLinks } from "../src/lib/headLinks.js";
+import { stateFor, targetChannel } from "../src/lib/panelState.js";
 
 const last = (id, author_name = "Mina", content = "grid refs are OS") => ({ id, author_name, content, created_at: "2026-11-24T14:10:00+00:00" });
 
@@ -310,8 +313,16 @@ describe("peekPuzzle", () => {
       hunt_archived: false,
       sheet_mode: null,
       hunt_chat: false,
+      group_chat: false,
+      hunt_sheet_url: null,
       bridge_enabled: true,
     });
+  });
+  it("a group's chat is no puzzle's, and every chat has the hunt's Reference sheet", () => {
+    const ref = "https://docs.google.com/spreadsheets/d/H/edit#gid=9";
+    const p = peekPuzzle(ch({ kind: "group", puzzle_id: null, group_id: 10, channel_id: "70", name: "Garden (general)", sheet_url: null }), "H1", ref);
+    expect(p).toMatchObject({ id: null, group_chat: true, hunt_chat: false, channel_id: "70", hunt_sheet_url: ref });
+    expect(peekPuzzle(ch(), "H1", ref)).toMatchObject({ id: 1, group_chat: false, hunt_sheet_url: ref });
   });
   it("the general chat is a hunt chat with no puzzle id", () => {
     const p = peekPuzzle(ch({ kind: "general", puzzle_id: null, channel_id: "800", sheet_url: null }), "H1");
@@ -363,5 +374,42 @@ describe("replayMessages", () => {
   it("nothing buffered leaves the server's answer as it is", () => {
     const s = server();
     expect(replayMessages(s, [], opts)).toEqual(s);
+  });
+});
+
+// The row the server sends for a group's general chat. Released 1.8.0 knows no
+// "group" kind: its list code must take it as it stands.
+describe("a group chat's row", () => {
+  const row = () =>
+    ch({
+      channel_id: "950", kind: "group", group_id: 5, puzzle_id: null, name: "Plum (general)",
+      rounds: [], solved_at: null, solved_by: null, sheet_url: null, page_url: null,
+      discord_url: "https://discord.com/channels/777/950", unread: 2, last: last("600"),
+    });
+
+  it("is listed under its name, with its latest message", () => {
+    const rows = listRows([row()], null);
+    expect(rows.map((r) => r.name)).toEqual(["Plum (general)"]);
+    expect([rowText(rows[0]), rowMessage(rows[0]), rowBadge(rows[0]), rowTime(rows[0])]).toEqual([
+      "Mina: grid refs are OS", "", "2", "2026-11-24T14:10:00+00:00",
+    ]);
+    expect(totals(rows)).toEqual({ puzzles: 1, messages: 2, solved: 0 });
+    expect(nextGraceEnd(rows)).toBe(null);
+  });
+
+  it("counts live messages and clears like any other", () => {
+    const { channels, known } = applyMessage([row()], msgEv("950", { id: "700" }));
+    expect([known, channels[0].unread]).toEqual([true, 3]);
+    expect(clearChannel(channels, "950")[0].unread).toBe(0);
+    expect(badgeCount(channels, ["950"])).toBe(3);
+  });
+
+  it("opens in the panel as a chat that can be replied to, with no puzzle behind it", () => {
+    const peeked = peekPuzzle(row(), "H1");
+    expect(peeked).toMatchObject({ id: null, name: "Plum (general)", channel_id: "950", hunt_chat: false });
+    expect(stateFor(peeked)).toBe("chat");
+    expect(targetChannel("chat", peeked)).toBe("950");
+    expect(canCompose("chat", peeked)).toBe(true);
+    expect(headLinks(peeked).map((l) => l.kind)).toEqual(["discord"]);
   });
 });

@@ -29,6 +29,9 @@ describe("priorityBadgeProps", () => {
     expect(priorityBadgeProps("medium")).toEqual(quiet);
     expect(priorityBadgeProps("Medium")).toEqual(quiet);
   });
+  it("draws a solved puzzle's as plain grey text", () => {
+    expect(priorityBadgeProps("solved")).toMatchObject({ color: "gray", variant: "transparent", c: "dimmed" });
+  });
   it("draws a priority someone chose with its coloured dot", () => {
     expect(priorityBadgeProps("high")).toEqual({ color: "red", variant: "dot", tt: "none", fw: 600, miw: "max-content" });
     expect(priorityBadgeProps("low")).toEqual({ color: "gray", variant: "dot", tt: "none", fw: 600, miw: "max-content" });

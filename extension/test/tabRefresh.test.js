@@ -104,3 +104,13 @@ describe("pageEntryValid", () => {
     expect(pageEntryValid(undefined, { target: { puzzleId: 1, sheetUrl: url("P1SS") }, source: "key" })).toBe(false);
   });
 });
+
+describe("pageEntryValid: groups", () => {
+  const entry = { keyedGroup: 10, page: true, channel_id: "c" };
+  it("a group's entry answers for that group only", () => {
+    expect(pageEntryValid(entry, { target: { huntUid: "h1", groupId: 10 }, source: "group" })).toBe(true);
+    expect(pageEntryValid(entry, { target: { huntUid: "h1", groupId: 11 }, source: "group" })).toBe(false);
+    expect(pageEntryValid(entry, { target: { huntUid: "h1", puzzleId: 10, sheetUrl: null }, source: "key" })).toBe(false);
+    expect(pageEntryValid({ keyed: 10, page: true }, { target: { huntUid: "h1", groupId: 10 }, source: "group" })).toBe(false);
+  });
+});

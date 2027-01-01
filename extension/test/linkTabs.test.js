@@ -47,3 +47,13 @@ describe("pickLinkTab: discord", () => {
     expect(pickLinkTab("discord", CH, tabs, active)).toEqual({ action: "navigate", tab: tabs[1] });
   });
 });
+
+describe("pickLinkTab: the hunt's Reference sheet", () => {
+  const url = "https://docs.google.com/spreadsheets/d/H/edit#gid=9";
+  const on = (id, gid) => ({ id, windowId: 1, url: `https://docs.google.com/spreadsheets/d/H/edit?gid=${gid}#gid=${gid}` });
+  it("goes to the tab on it, never to a puzzle's tab of the same spreadsheet", () => {
+    expect(pickLinkTab("hunt_sheet", url, [on(1, 7), on(2, 9)], on(1, 7))).toEqual({ action: "focus", tab: on(2, 9) });
+    expect(pickLinkTab("hunt_sheet", url, [on(1, 7)], on(1, 7))).toEqual({ action: "create" });
+    expect(pickLinkTab("hunt_sheet", url, [on(2, 9)], on(2, 9))).toEqual({ action: "stay" });
+  });
+});

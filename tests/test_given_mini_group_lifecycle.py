@@ -236,34 +236,33 @@ async def test_a_narrow_group_delete_keeps_the_parent_and_its_minis_groups():
         _cleanup(h)
 
 
-async def test_a_mini_row_dropped_after_a_failed_delete_takes_its_group():
-    """_teardown_group_target's fallback: delete_puzzle failed on the mini, so its
-    row goes through _drop_mini_row."""
+async def test_a_parents_delete_that_fails_on_a_mini_leaves_no_mini_without_its_parent():
+    """The delete stops there: the parent, that mini and its group are all still
+    in place, and asking again finishes."""
     h = _new_hunt()
     try:
         svc = _service()
         s = await _build(svc, h)
         m1 = s["minis"][0]
-        await svc._drop_mini_row(None, _hunt(h), PuzzleJsonDb.get_by_attr(id=m1), set())
-        assert not _exists(m1)
-        assert TagGroupJsonDb.get_minimeta_group(m1) is None
-        assert _placements(s["answers"]["ARIEL"]) == []
-    finally:
-        _cleanup(h)
+        real, broken = svc.delete_puzzle, [True]
 
+        async def delete(guild, hunt, puzzle, **kw):
+            if puzzle.id == m1 and broken[0]:
+                raise RuntimeError("sheets down")
+            return await real(guild, hunt, puzzle, **kw)
+        svc.delete_puzzle = delete
+        parent = PuzzleJsonDb.get_by_attr(id=s["p"])
+        _deletion, all_gone, _error = await svc._delete_old_target(None, _hunt(h), parent)
+        assert all_gone is False
+        assert _exists(s["p"]) and _exists(m1)
+        assert PuzzleJsonDb.get_by_attr(id=m1).mini_of == s["p"]
+        assert _group_id(m1) == s["groups"][0]
 
-async def test_dropping_a_mini_whose_row_already_went_still_takes_its_group():
-    """delete_puzzle can fail after the row went: _drop_mini_row then only tidies."""
-    h = _new_hunt()
-    try:
-        svc = _service()
-        s = await _build(svc, h)
-        m1 = s["minis"][0]
-        mini = PuzzleJsonDb.get_by_attr(id=m1)
-        _exec("DELETE FROM puzzles WHERE id = %s", (m1,))
-        await svc._drop_mini_row(None, _hunt(h), mini, set())
-        assert TagGroupJsonDb.get_minimeta_group(m1) is None
-        assert _group_id(s["minis"][1]) == s["groups"][1]
+        broken[0] = False
+        _deletion, all_gone, _error = await svc._delete_old_target(None, _hunt(h), parent)
+        assert all_gone is True
+        assert not any(_exists(pid) for pid in [s["p"], *s["minis"]])
+        assert _minimeta_targets([s["p"], *s["minis"]]) == []
     finally:
         _cleanup(h)
 

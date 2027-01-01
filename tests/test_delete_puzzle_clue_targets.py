@@ -67,7 +67,7 @@ def _world(groups, clues, parent=None):
 #
 # Both delete the target and its minis in one go. A mini holds no tag onto the
 # group its clue went to, so the per-tag refresh misses it: delete_round redrew
-# none of those tables, and _teardown_group_target redrew them once per mini.
+# none of those tables, and the convert redrew them once per mini.
 
 def _target_with_minis_world():
     """Group 5's target (puzzle 1) has minis 10 and 11. Clues: both minis onto
@@ -76,7 +76,8 @@ def _target_with_minis_world():
     target = make_puzzle(id=1, name="Target", tags=[5], channel_id=0)
     minis = [make_puzzle(id=10, name="A", mini_of=1, tags=[], channel_id=0),
              make_puzzle(id=11, name="B", mini_of=1, tags=[], channel_id=0)]
-    group = SimpleNamespace(id=5, name="G", target_puzzle_id=1, category_id=0)
+    group = SimpleNamespace(id=5, name="G", target_puzzle_id=1, category_id=0,
+                            google_sheet_id="")
     groups = [group, _group(7, 50), _group(8, 60), _group(9, 70)]
     clues = [_clue(10, 50), _clue(11, 50), _clue(11, 60), _clue(1, 70)]
     world = _world(groups, clues)
@@ -104,36 +105,54 @@ async def test_deleting_a_group_redraws_each_clue_table_of_its_targets_minis_onc
     assert sorted(_refreshed(svc)) == [7, 8, 9]
 
 
+async def _convert_deleting_the_target(svc, world, group, target):
+    """Change group 5 to a plain Group, deleting its target."""
+    svc.notifier = MagicMock(board_changed=AsyncMock(), refresh_info=AsyncMock(),
+                             refresh_group_info=AsyncMock())
+    svc.bulk_re_edge = AsyncMock(return_value="0 members")
+    svc.set_source_mode = AsyncMock()
+    svc._refresh_host_target_glyphs = AsyncMock()
+    svc._safe_delete_channel = AsyncMock(return_value=True)
+    svc._rehome_minis = MagicMock()
+    svc._drop_given_group = MagicMock()
+    group.category_id = 900
+    target.is_target = True
+    guild = MagicMock(categories=[MagicMock(id=900)])
+    p, t, e = world
+    with p, t, e:
+        return await svc.convert_to_type(guild, make_hunt(), target, "Group",
+                                         on_target="delete")
+
+
 @pytest.mark.asyncio
 async def test_converting_to_a_bare_group_redraws_each_clue_table_once():
     svc = _whole_group_svc()
-    svc._target_is_bot_made = MagicMock(return_value=True)
-    target, group, (p, t, e) = _target_with_minis_world()
-    with p, t, e:
-        assert await svc._teardown_group_target(None, make_hunt(), group, target) is True
-    assert sorted(_refreshed(svc)) == [7, 8, 9]
+    target, group, world = _target_with_minis_world()
+    await _convert_deleting_the_target(svc, world, group, target)
+    # 5 is the target's own group, as the target leaves it.
+    assert sorted(_refreshed(svc)) == [5, 7, 8, 9]
 
 
 @pytest.mark.asyncio
-async def test_converting_to_a_bare_group_drops_a_minis_row_when_its_delete_fails():
-    """Review 2026-12-13, finding 2: the parent is deleted whatever happens to a
-    mini, so a mini whose delete failed (its tab could not be deleted) loses its
-    row too, instead of staying tagged into a group with no target (user,
-    2026-12-13). A mini whose row already went is not deleted again."""
-    svc = _whole_group_svc()
-    svc._target_is_bot_made = MagicMock(return_value=True)
-    target, group, (p, t, e) = _target_with_minis_world()
-    rows = {10: make_puzzle(id=10, name="A", mini_of=1, tags=[], channel_id=0)}   # 11's row is gone
+async def test_a_mini_that_cannot_be_deleted_keeps_its_parent():
+    """A mini is never left with no parent (user, 2026-12-13). The parent's
+    delete stops at the mini that failed, so the parent stays, with its minis,
+    as a loose puzzle, and the reply says how to finish."""
+    from bot.core.errors import SheetRefreshError
 
-    async def failing_delete(guild, hunt, mini, **kw):
-        raise RuntimeError("sheets down" if mini.id == 10 else "refresh failed after the delete")
+    svc = _whole_group_svc()
+    target, group, world = _target_with_minis_world()
+    real_delete = svc.delete_puzzle
+
+    async def failing_delete(guild, hunt, puzzle, **kw):
+        if puzzle.id == 10:
+            raise RuntimeError("sheets down")
+        return await real_delete(guild, hunt, puzzle, **kw)
     svc.delete_puzzle = AsyncMock(side_effect=failing_delete)
-    with p as pdb, t, e:
-        pdb.get_by_attr.side_effect = lambda **kw: rows.get(kw.get("id"))
-        assert await svc._teardown_group_target(None, make_hunt(), group, target) is True
-        assert [c.args for c in pdb.delete.call_args_list] == [(10,), (1,)]
-    # Mini 10's clue table (group 7) and the target's own (group 9) are redrawn.
-    assert sorted(_refreshed(svc)) == [7, 9]
+    with pytest.raises(SheetRefreshError, match="could not be fully deleted"):
+        await _convert_deleting_the_target(svc, world, group, target)
+    world[0].new.delete.assert_not_called()             # neither mini nor the parent
+    assert (group.type, group.target_puzzle_id) == ("Group", 0)
 
 
 async def _delete(svc, puzzle, world):

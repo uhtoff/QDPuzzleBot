@@ -53,7 +53,7 @@ describe("firefoxManifest", () => {
     expect(ff.permissions).toEqual(expect.arrayContaining(["activeTab", "contextMenus"]));
     expect(ff.commands["link-page"]).toEqual({
       suggested_key: { default: "Alt+Shift+L" },
-      description: "Link this page to a puzzle",
+      description: "Link this page to a puzzle or a group",
     });
     expect(ff.commands).toEqual(chrome.commands);
   });

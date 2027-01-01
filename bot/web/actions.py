@@ -33,10 +33,11 @@ from .auth import (
     resolve_membership,
     resolve_member_role_ids,
 )
-from bot.core import multi_team, role_gate, setup_emoji, template_link, usage, voice
+from bot.core import group_link, multi_team, role_gate, setup_emoji, template_link, usage, voice
 from bot.core.constants import HEADER_STYLES
 from bot.core.team_name import TeamNameTooLong, clean_team_name
-from bot.core.refusals import MINI_REFUSALS, below_minis_message, evidence_target_refusal
+from bot.core.refusals import (MINI_REFUSALS, below_minis_message, evidence_target_refusal,
+                                priority_refusal)
 from bot.core.sheet_location import (DEFAULT_SHEET_MODE, SHEET_MODES, additional_sheet_location,
                                      hunt_sheet_location, mode_uses_folder, spreadsheet_link)
 from bot.store import GuildSettingsDb, HuntJsonDb, HuntInviteDb, HuntAccessLogDb, MultiTeamDb
@@ -51,7 +52,7 @@ from bot.core.answers import (
     MAX_ANSWER_LENGTH, AnswerCountShort, AnswerTooLong, answer_count, is_declared,
     normalize_answer, would_reopen_on_remove,
 )
-from bot.core.errors import ChannelNameClash, SheetRefreshError
+from bot.core.errors import ChannelNameClash, FoldRefused, PriorityRefused, SheetRefreshError
 from bot.core.reconcile import PART_ALL, PART_SHEETS, RECONCILE_PARTS
 from bot.core.given import (
     MAX_GIVEN_PER_PASTE, GivenOnMini, GivenTooLong, TooManyGiven, duplicates, given_key,
@@ -423,10 +424,17 @@ async def erase_note(puzzle_id, index):
 
 # --- Status / priority / type and solve (any member of the hunt's guild) ----
 
+def _priority_refused(exc):
+    """400 for a value that is no priority, else 409: the board has moved on."""
+    return jsonify({"error": exc.code, "message": priority_refusal(exc)}), (
+        400 if exc.code == "bad_priority" else 409)
+
+
 @actions_bp.route("/puzzles/<int:puzzle_id>", methods=["PATCH"])
 @login_required
 async def update_puzzle(puzzle_id):
-    """Update status / priority / puzzle_type and refresh the pinned info message."""
+    """Update status / priority / puzzle_type and refresh the pinned info message.
+    The priority "follow" goes back to following what the puzzle feeds."""
     ctx, hunt_obj, cog, guild, err = await _route_ctx(_visible_hunt_for_puzzle(puzzle_id))
     if err:
         return err
@@ -451,6 +459,8 @@ async def update_puzzle(puzzle_id):
             value = (body.get(web_field) or "").strip()
             try:
                 await cog.service.update_puzzle_field(hunt_obj, puzzle, db_field, value)
+            except PriorityRefused as exc:
+                return _priority_refused(exc)
             except ValueError:
                 return jsonify({"error": err_key or f"bad_{web_field}"}), 400
             changed = True
@@ -464,16 +474,45 @@ async def update_puzzle(puzzle_id):
 
 # --- Additional sheets (any member of the hunt's guild, like !add_sheet) -----
 
+@actions_bp.route("/sheet-templates", methods=["GET"])
+@login_required
+async def list_sheet_templates():
+    """The puzzle templates a sheet can be made from (`!add_template`), the same
+    for every hunt; [] on a site that has none."""
+    cog = puzzles_cog()
+    if cog is None:
+        return jsonify({"error": "bot_unavailable"}), 503
+    try:
+        templates = await cog.service.list_templates()
+    except (RuntimeError, HttpError):
+        logger.exception("could not read the template workbook")
+        return jsonify({"error": "gsheet_unavailable"}), 503
+    return jsonify({"templates": [{"id": t.page_id, "name": t.title} for t in templates]})
+
+
 @actions_bp.route("/puzzles/<int:puzzle_id>/sheets", methods=["POST"])
 @login_required
 async def add_sheet(puzzle_id):
-    """Create an additional working sheet (name optional), via the bot."""
+    """Create an additional working sheet via the bot: a blank one (body
+    {"name"}, optional), or a copy of a template (body {"template": its id})."""
     ctx, hunt_obj, cog, guild, err = await _route_ctx(_visible_hunt_for_puzzle(puzzle_id))
     if err:
         return err
     assert ctx is not None and hunt_obj is not None and cog is not None
 
     body = await request.get_json(silent=True) or {}
+    if "template" in body:
+        template = body["template"]
+        if not isinstance(template, str) or not template.isdecimal():
+            return jsonify({"error": "bad_request"}), 400
+        try:
+            sheet = await sheet_ops.add_template(
+                cog.service, guild, hunt_obj, puzzle_id, template,
+                added_by=_display_name(current_user() or {}))
+        except RuntimeError as exc:
+            return jsonify({"error": _error_slug(exc)}), 409
+        await _audit("add_template", puzzle_id=puzzle_id, hunt_uid=ctx["hunt"]["uid"])
+        return _added_sheet(hunt_obj, sheet)
     name = (body.get("name") or "").strip()
 
     from bot.store import PuzzleJsonDb
@@ -492,11 +531,15 @@ async def add_sheet(puzzle_id):
             return jsonify({"error": _error_slug(exc)}), 400
         except (discord.RateLimited, discord.HTTPException) as exc:
             return _discord_error_response(exc)
-        return jsonify({
-            "ok": True,
-            "sheet": {"id": sheet.id, "name": sheet.puzzle_name, "page_id": sheet.google_page_id,
-                      "url": additional_sheet_location(hunt_obj, sheet).url},
-        })
+        return _added_sheet(hunt_obj, sheet)
+
+
+def _added_sheet(hunt_obj, sheet):
+    return jsonify({
+        "ok": True,
+        "sheet": {"id": sheet.id, "name": sheet.puzzle_name, "page_id": sheet.google_page_id,
+                  "url": additional_sheet_location(hunt_obj, sheet).url},
+    })
 
 
 @actions_bp.route("/puzzles/<int:puzzle_id>/sheets/<int:sheet_id>", methods=["DELETE"])
@@ -779,7 +822,7 @@ async def solve_puzzle(puzzle_id):
             from bot.core.notifier import solve_line
             resp["line"] = solve_line(puzzle)
         if warning:
-            resp["sheet_warning"] = warning
+            resp["warning"] = warning
         return jsonify(resp)
 
 
@@ -827,7 +870,7 @@ async def _answer_write_route(puzzle_id, audit_name, mode, write, errors=(), pre
                      detail=puzzle.solution)
         resp = {"ok": True, "solution": puzzle.solution, "solved": bool(puzzle.solved)}
         if warning:
-            resp["sheet_warning"] = warning
+            resp["warning"] = warning
         return jsonify(resp)
 
 
@@ -1229,7 +1272,7 @@ async def _placement_write_route(puzzle_id, audit_name, detail, write, errors):
     """Shared body of the placement / feeds-nothing routes. `write(cog, guild,
     hunt_obj, puzzle)` does the service call(s); `errors` maps exception types
     it may raise before any commit to (slug, status). A sheet refresh failure
-    after the commit becomes a non-fatal `sheet_warning`."""
+    after the commit becomes a non-fatal `warning`."""
     ctx, hunt_obj, cog, guild, err = await _route_ctx(_visible_hunt_for_puzzle(puzzle_id))
     if err:
         return err
@@ -1262,7 +1305,7 @@ async def _placement_write_route(puzzle_id, audit_name, detail, write, errors):
                      detail=detail)
         resp: dict[str, Any] = {"ok": True}
         if warning:
-            resp["sheet_warning"] = warning
+            resp["warning"] = warning
         return jsonify(resp)
 
 
@@ -1492,6 +1535,85 @@ async def set_puzzle_link(puzzle_id):
     return jsonify({"ok": True} if sheet_ok is not False else {"ok": True, "sheet_updated": False})
 
 
+# --- Link a group (any member of the hunt's guild) --------------------------
+
+_GROUP_LINK_STATUS = {"round_not_found": 404, "bad_url": 400}   # the rest are 409
+
+
+def _group_link_refusal(outcome):
+    """The (response, status) for a refused group_link write. A group named in a
+    move is echoed by the id sent and nothing else: ids are global, so it may be
+    in a hunt this caller cannot see. page_taken only ever names this hunt's."""
+    body: dict[str, Any] = {"error": outcome.error}
+    if outcome.error == "url_changed":
+        body["current_url"] = outcome.current_url
+    elif outcome.error == "move_changed":
+        body["group_id"] = outcome.group_ids[0]
+    elif outcome.error == "page_taken":
+        body["group_ids"] = list(outcome.group_ids)
+    return jsonify(body), _GROUP_LINK_STATUS.get(outcome.error, 409)
+
+
+@actions_bp.route("/groups/<int:group_id>/link", methods=["POST"])
+@login_required
+async def set_group_link(group_id):
+    """Set, move or unlink a group's own page, from the chat extension. The body
+    is set_puzzle_link's, with clear_group_ids for a move. No role gate."""
+    ctx, _hunt_obj, _cog, _guild, err = await _route_ctx(_visible_hunt_for_tag_group(group_id))
+    if err:
+        return err
+    assert ctx is not None
+    uid = ctx["hunt"]["uid"]
+
+    body = await request.get_json(silent=True)
+    if not isinstance(body, dict):
+        body = {}
+    raw_expected = body.get("expected_url")
+    expected = raw_expected.strip() if isinstance(raw_expected, str) else None
+
+    if "unlink" in body:
+        if body["unlink"] is not True or not expected:
+            return jsonify({"error": "bad_request"}), 400
+        outcome = group_link.unlink(group_id, expected)
+        if outcome.error:
+            return _group_link_refusal(outcome)
+        if outcome.changed:
+            await _audit("group_link_cleared", hunt_uid=uid, detail=f"group {group_id}: unlinked")
+            _notify_board(uid, ctx["guild_snowflake"])
+        return jsonify({"ok": True})
+
+    url = body.get("url")
+    if not isinstance(url, str):
+        return jsonify({"error": "bad_url"}), 400
+    raw_clear = body.get("clear_group_ids")
+    clear_ids: list[int] = []
+    if raw_clear is not None:
+        if (not isinstance(raw_clear, list) or not raw_clear
+                or any(isinstance(i, bool) or not isinstance(i, int) for i in raw_clear)):
+            return jsonify({"error": "bad_request"}), 400
+        if body.get("confirm_move") is not True:
+            return jsonify({"error": "move_not_confirmed"}), 409
+        clear_ids = list(dict.fromkeys(raw_clear))
+
+    outcome = group_link.set_link(group_id, url.strip(), expected=expected, clear_ids=clear_ids)
+    if outcome.error:
+        return _group_link_refusal(outcome)
+    if outcome.changed:
+        await _audit("group_link", hunt_uid=uid, detail=f"group {group_id}")
+    for other_id in outcome.group_ids:
+        await _audit("group_link_cleared", hunt_uid=uid,
+                     detail=f"group {other_id}: moved to group {group_id}")
+    if outcome.changed or outcome.group_ids:
+        # The extension reloads its page table when a board changes.
+        _notify_board(uid, ctx["guild_snowflake"])
+    if outcome.changed:
+        for other_hunt, theirs in group_link.share(group_id):
+            await _audit("group_link_shared", hunt_uid=other_hunt.uid,
+                         detail=f"group {theirs.id}: from group {group_id}")
+            await _notify_board_for_hunt_id(other_hunt.id)
+    return jsonify({"ok": True})
+
+
 # --- Voice channels ---------------------------------------------------------
 
 @actions_bp.route("/puzzles/<int:puzzle_id>/voice", methods=["POST"])
@@ -1583,7 +1705,7 @@ async def delete_minis_of_puzzle(puzzle_id):
         except SheetRefreshError as exc:
             await _audit("delete_minis", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
             await cog.web_refresh_info(guild, hunt_obj, puzzle)
-            return jsonify({"ok": True, "deleted": exc.deleted or 0, "sheet_warning": str(exc)})
+            return jsonify({"ok": True, "deleted": exc.deleted or 0, "warning": str(exc)})
         except RuntimeError as exc:
             if str(exc) == "no_minis":
                 return jsonify({"error": "no_minis"}), 400
@@ -1646,7 +1768,7 @@ async def convert_to_meta(puzzle_id):
 
     resp: dict[str, Any] = {"ok": True}
     if warning:
-        resp["sheet_warning"] = warning
+        resp["warning"] = warning
     return jsonify(resp)
 
 
@@ -1698,7 +1820,7 @@ async def rename_puzzle(puzzle_id):
 
     resp: dict[str, Any] = {"ok": True}
     if warning:
-        resp["sheet_warning"] = warning
+        resp["warning"] = warning
     return jsonify(resp)
 
 
@@ -2485,7 +2607,7 @@ async def retag_puzzle(puzzle_id):
         await _audit("retag", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"], detail=group_code)
         resp: dict[str, Any] = {"ok": True}
         if warning:
-            resp["sheet_warning"] = warning
+            resp["warning"] = warning
         return jsonify(resp)
 
 
@@ -2495,14 +2617,15 @@ async def retag_puzzle(puzzle_id):
 @login_required
 async def convert_to_feeder_preview(puzzle_id):
     """Read-only preview for the convert confirm dialog: how many feeders (and
-    which) demoting this metapuzzle would orphan by deleting its round."""
-    ctx, _hunt_obj, _cog, _guild, err = await _route_ctx(
+    which) demoting this metapuzzle would orphan by deleting its round, and
+    whether people have posted in the group's general chat, which goes too."""
+    ctx, _hunt_obj, _cog, guild, err = await _route_ctx(
         _visible_hunt_for_puzzle(puzzle_id), tier="organiser", need_cog=False)
     if err:
         return err
     assert ctx is not None
 
-    from bot.store import PuzzleJsonDb
+    from bot.store import PuzzleJsonDb, TagGroupJsonDb
 
     puzzle = PuzzleJsonDb.get_by_attr(id=puzzle_id)
     if puzzle is None:
@@ -2514,7 +2637,9 @@ async def convert_to_feeder_preview(puzzle_id):
     if cog is None:
         return jsonify({"error": "bot_unavailable"}), 503
     orphans = cog.service.feeders_orphaned_by_convert(puzzle)
+    group = TagGroupJsonDb.get_by_attr(target_puzzle_id=puzzle_id)
     return jsonify({
+        "chat_used": group is not None and await cog.service.group_chat_used(guild, group),
         "orphan_count": len(orphans),
         "orphan_feeders": [{"id": p.id, "name": p.name} for p in orphans],
     })
@@ -2553,8 +2678,10 @@ async def convert_to_feeder(puzzle_id):
 
         orphaned = None
         warning = None
+        unfinished: list[str] = []
         try:
-            orphaned = await cog.service.convert_to_puzzle(guild, hunt_obj, puzzle)
+            orphaned = await cog.service.convert_to_puzzle(
+                guild, hunt_obj, puzzle, warnings=unfinished)
         except (discord.RateLimited, discord.HTTPException) as exc:
             return _discord_error_response(exc)
         except SheetRefreshError as exc:
@@ -2568,7 +2695,9 @@ async def convert_to_feeder(puzzle_id):
         if orphaned is not None:
             resp["orphaned"] = orphaned
         if warning:
-            resp["sheet_warning"] = warning
+            unfinished.insert(0, warning)
+        if unfinished:
+            resp["warning"] = " ".join(unfinished)
         return jsonify(resp)
 
 
@@ -2638,7 +2767,7 @@ def _convert_to_type_handler(puzzle_id, new_type, error_if_not_meta: bool | None
             await _audit(f"convert_to_{new_type.lower()}", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
             resp: dict[str, Any] = {"ok": True, "summary": summary}
             if warning:
-                resp["sheet_warning"] = warning
+                resp["warning"] = warning
             return jsonify(resp)
 
     return handler
@@ -2671,10 +2800,10 @@ async def convert_to_runaround_puzzle(puzzle_id):
 @actions_bp.route("/puzzles/<int:puzzle_id>/convert-to-group", methods=["POST"])
 @login_required
 async def convert_to_group(puzzle_id):
-    """Convert a metapuzzle to a group (none edges).
+    """Convert a metapuzzle to a group (none edges), keeping it there as an
+    ordinary puzzle; the group's change-type route is the one that can delete it.
 
-    Changes the group type and flips all feeder edges to none.
-    Mirrors the !convert_to_group bang command."""
+    Changes the group type and flips all feeder edges to none."""
     handler = _convert_to_type_handler(puzzle_id, "Group", error_if_not_meta=True)
     return await handler()
 
@@ -2745,7 +2874,7 @@ async def delete_puzzle(puzzle_id):
                 await cog.web_refresh_info(guild, hunt_obj, parent)
         resp: dict[str, Any] = {"ok": True}
         if warning:
-            resp["sheet_warning"] = warning
+            resp["warning"] = warning
         return jsonify(resp)
 
 
@@ -2915,6 +3044,41 @@ async def rename_tag_group(tag_group_id):
     return jsonify({"ok": True})
 
 
+@actions_bp.route("/tag_groups/<int:tag_group_id>/priority", methods=["POST"])
+@login_required
+async def set_group_priority(tag_group_id):
+    """Set a group's priority: its target's, or a plain group's own (mirrors
+    !priority in its general chat). Body: {"priority": one of PRIORITIES, or
+    "follow"}. Open to any hunt member, as a puzzle's is."""
+    ctx, hunt_obj, cog, guild, err = await _route_ctx(
+        _visible_hunt_for_tag_group(tag_group_id))
+    if err:
+        return err
+    assert ctx is not None and hunt_obj is not None and cog is not None
+
+    body = await request.get_json(silent=True)
+    value = body.get("priority") if isinstance(body, dict) else None
+    if not isinstance(value, str):
+        return jsonify({"error": "bad_priority"}), 400
+
+    from bot.store import TagGroupJsonDb
+
+    tag_group = TagGroupJsonDb.get_by_attr(id=tag_group_id)
+    if tag_group is None:
+        return jsonify({"error": "round_not_found"}), 404
+    try:
+        if tag_group.target_puzzle_id:
+            async with puzzle_lock(tag_group.target_puzzle_id):
+                await cog.service.set_group_priority(hunt_obj, tag_group, value)
+        else:
+            await cog.service.set_group_priority(hunt_obj, tag_group, value)
+    except PriorityRefused as exc:
+        return _priority_refused(exc)
+    await _audit("group_priority", hunt_uid=ctx["hunt"]["uid"],
+                 detail=f"tag_group_id={tag_group_id} priority={value.strip().lower()}")
+    return jsonify({"ok": True})
+
+
 @actions_bp.route("/tag_groups/<int:tag_group_id>/expected_feeding_answers", methods=["POST"])
 @login_required
 async def set_expected_feeding_answers(tag_group_id):
@@ -2969,8 +3133,22 @@ async def set_expected_feeding_answers(tag_group_id):
 @login_required
 async def change_group_type(tag_group_id):
     """Change a tag group's type (Metapuzzle/Capstone/Runaround/Group), keyed on
-    the group. Organiser-gated (matches delete/rename). Body {"type": "<label>"}.
-    Group-menu equivalent of the puzzle-keyed convert bang commands."""
+    the group. Organiser-gated (matches delete/rename). Group-menu equivalent of
+    the puzzle-keyed convert bang commands.
+
+    Body {"type": "<label>", "on_target"?: "keep"|"delete",
+    "expected_target_id"?: int, "kept_puzzle_id"?: int, "new_target"?: bool}.
+    A plain group that gets a type with a target takes the member the preview
+    offered ("kept") as that target; "new_target" asks for a new puzzle
+    instead, "kept_puzzle_id" names the one the dialog showed, and with neither
+    the offered one is used. A choice that no longer applies is 409
+    choice_changed and nothing changes. When a plain group got its target, the
+    reply's "target" is {"id", "name", "new"}: the puzzle used, and whether it
+    was made for this. "on_target" is what happens to the group's target
+    when it becomes a plain Group: kept as an ordinary puzzle (the default), or
+    deleted. "delete" must name the puzzle the dialog showed: when that is no
+    longer the target, 409 target_changed and nothing changes. The reply has
+    "deleted" (whether the puzzle went) only when a delete was tried."""
     from bot.core.puzzle_service import GROUP_TYPES, GROUP_TYPE_INPUT_ALIASES
     ctx, hunt_obj, cog, guild, err = await _route_ctx(
         _visible_hunt_for_tag_group(tag_group_id), tier="organiser")
@@ -2983,21 +3161,58 @@ async def change_group_type(tag_group_id):
     new_type = GROUP_TYPE_INPUT_ALIASES.get(raw_type, raw_type)
     if new_type not in GROUP_TYPES:
         return jsonify({"error": "invalid_type"}), 400
+    on_target = body.get("on_target", "keep")
+    if on_target not in ("keep", "delete"):
+        return jsonify({"error": "invalid_on_target"}), 400
+    deleting = new_type == "Group" and on_target == "delete"
+    expected_target_id = body.get("expected_target_id")
+    if deleting and (not isinstance(expected_target_id, int)
+                     or isinstance(expected_target_id, bool)):
+        return jsonify({"error": "invalid_expected_target_id"}), 400
+    kept_puzzle_id = body.get("kept_puzzle_id")
+    if kept_puzzle_id is not None and (not isinstance(kept_puzzle_id, int)
+                                       or isinstance(kept_puzzle_id, bool)):
+        return jsonify({"error": "invalid_kept_puzzle_id"}), 400
+    new_target = body.get("new_target", False)
+    if not isinstance(new_target, bool) or (new_target and kept_puzzle_id is not None):
+        return jsonify({"error": "invalid_new_target"}), 400
+    choice: dict[str, Any] = {}
+    if kept_puzzle_id is not None:
+        choice["kept_puzzle_id"] = kept_puzzle_id
+    if new_target:
+        choice["new_target"] = True
 
-    from bot.store import TagGroupJsonDb
+    from bot.store import PuzzleJsonDb, TagGroupJsonDb
     tag_group = TagGroupJsonDb.get_by_attr(id=tag_group_id)
     if tag_group is None:
         return jsonify({"error": "round_not_found"}), 404
 
     warning = None
+    deleted = deleting   # a clean return means it went
     summary = None  # stays None if convert_tag_group_type raises SheetRefreshError
+    # A plain group that gets a target: the group as converted, and who was in it
+    # before, so the reply can name the puzzle used and say whether it is new.
+    promoted: Any = None
+    members_before: set[int] = set()
+    already: Any = None   # the group as last read under the lock, for GROUP_DONE
+
+    def _done(group):
+        nonlocal already
+        already = group
+        return group_type_done(group, new_type)
 
     async def _convert(fresh):
         # Runs under the group's locks on the re-read group: a second click on
         # "Metapuzzle" must see what the first left, not promote from a stale copy.
-        nonlocal summary
+        nonlocal summary, promoted
+        if deleting and fresh.target_puzzle_id != expected_target_id:
+            return "target_changed"
+        if new_type != "Group" and not fresh.target_puzzle_id:
+            promoted = fresh
+            members_before.update(
+                p.id for p in PuzzleJsonDb.get_all_from_tag_group(fresh.id))
         _group, summary = await cog.service.convert_tag_group_type(
-            guild, hunt_obj, fresh, new_type)
+            guild, hunt_obj, fresh, new_type, on_target=on_target, **choice)
 
     try:
         # Target + every member, in ONE sorted acquisition (H5), matching the
@@ -3005,23 +3220,38 @@ async def change_group_type(tag_group_id):
         # convert_tag_group_type -> convert_to_type -> bulk_re_edge mutates every
         # member and takes no lock of its own, so this is the only acquisition.
         outcome = await run_group_locked(
-            tag_group_id, _convert, initial=tag_group,
-            done=lambda g: group_type_done(g, new_type))
+            tag_group_id, _convert, initial=tag_group, target_minis=deleting,
+            done=_done)
         if outcome is GROUP_MISSING:
             return jsonify({"error": "round_not_found"}), 404
         if outcome is GROUP_BUSY:
             return jsonify({"error": "group_busy"}), 409
+        # A group already plain has no target left to delete.
+        if outcome == "target_changed" or (outcome is GROUP_DONE and deleting):
+            return jsonify({"error": "target_changed"}), 409
         if outcome is GROUP_DONE:
-            return jsonify({"ok": True, "summary": f"no change (already {new_type})"})
+            target_id = already.target_puzzle_id
+            # Someone else got there first: no new puzzle was made for this
+            # request, and theirs may not be the one chosen.
+            if new_target or (kept_puzzle_id is not None and target_id != kept_puzzle_id):
+                return jsonify({"error": "choice_changed"}), 409
+            resp: dict[str, Any] = {"ok": True, "summary": f"no change (already {new_type})"}
+            target = PuzzleJsonDb.get_by_attr(id=target_id) if target_id else None
+            if target is not None:
+                resp["target"] = {"id": target.id, "name": target.name, "new": False}
+            return jsonify(resp)
     # SheetRefreshError subclasses RuntimeError, so it must be caught first —
     # otherwise a stale-sheet warning would be misreported as a 400 error.
     except SheetRefreshError as exc:
         warning = str(exc)
+        deleted = exc.old_target_deletion is not None and exc.old_target_deletion.deleted
     except RuntimeError as exc:
-        return jsonify({"error": _error_slug(exc)}), 400
+        status = 409 if str(exc) == "choice_changed" else 400
+        return jsonify({"error": _error_slug(exc)}), status
     except (discord.RateLimited, discord.HTTPException) as exc:
         return _discord_error_response(exc)
     except HttpError:
+        deleted = False   # raised before the delete, which is the last step
         # refresh_target re-raises the RAW Sheets error, so this route needs the
         # same catch its puzzle-keyed twin has: by the time a render fails the
         # retype is already committed, and a 500 here would both misreport a
@@ -3031,11 +3261,49 @@ async def change_group_type(tag_group_id):
         warning = "A sheet update failed; the change is saved. Use Rebuild to retry."
 
     await _audit("change_group_type", hunt_uid=ctx["hunt"]["uid"],
-                 detail=f"tag_group_id={tag_group_id} type={new_type}")
-    resp: dict[str, Any] = {"ok": True, "summary": summary}
+                 detail=f"tag_group_id={tag_group_id} type={new_type}"
+                        + (f" on_target=delete puzzle_id={expected_target_id}"
+                           if deleting else ""))
+    resp = {"ok": True, "summary": summary}
     if warning:
-        resp["sheet_warning"] = warning
+        resp["warning"] = warning
+    if promoted is not None and promoted.target_puzzle_id:
+        target = PuzzleJsonDb.get_by_attr(id=promoted.target_puzzle_id)
+        if target is not None:
+            resp["target"] = {"id": target.id, "name": target.name,
+                              "new": target.id not in members_before}
+    if deleting:
+        resp["deleted"] = deleted
     return jsonify(resp)
+
+
+@actions_bp.route("/tag_groups/<int:tag_group_id>/change-type/preview", methods=["GET"])
+@login_required
+async def change_group_type_preview(tag_group_id):
+    """Read-only facts for the Change type dialog. To a plain Group: its target,
+    whether that may be deleted, and whether people have posted in its chat
+    (looked up only when it may be deleted). From one: "kept", the member that
+    would become the target (PuzzleService.kept_target_for), or null."""
+    _ctx, _hunt, cog, guild, err = await _route_ctx(
+        _visible_hunt_for_tag_group(tag_group_id), tier="organiser")
+    if err:
+        return err
+    assert cog is not None
+
+    from bot.store import PuzzleJsonDb, TagGroupJsonDb
+    tag_group = TagGroupJsonDb.get_by_attr(id=tag_group_id)
+    if tag_group is None:
+        return jsonify({"error": "round_not_found"}), 404
+    target = (PuzzleJsonDb.get_by_attr(id=tag_group.target_puzzle_id)
+              if tag_group.target_puzzle_id else None)
+    can_delete = target is not None and cog.service.can_delete_target(guild, tag_group)
+    kept = None if tag_group.target_puzzle_id else cog.service.kept_target_for(tag_group)
+    return jsonify({
+        "kept": {"id": kept.id, "name": kept.name} if kept is not None else None,
+        "target": {"id": target.id, "name": target.name} if target is not None else None,
+        "can_delete": can_delete,
+        "target_chat_used": can_delete and await cog.service.target_chat_used(guild, target),
+    })
 
 
 @actions_bp.route("/tag_groups/<int:tag_group_id>/make-target", methods=["POST"])
@@ -3104,7 +3372,8 @@ async def make_group_target(tag_group_id):
 
     try:
         outcome = await run_group_locked(
-            tag_group_id, _make, extra_ids=frozenset({puzzle_id}), initial=tag_group)
+            tag_group_id, _make, extra_ids=frozenset({puzzle_id}), initial=tag_group,
+            target_minis=old_target == "delete")
         if outcome is GROUP_MISSING:
             return jsonify({"error": "round_not_found"}), 404
         if outcome is GROUP_BUSY:
@@ -3132,7 +3401,7 @@ async def make_group_target(tag_group_id):
                         f"old_target={old_target}")
     resp: dict[str, Any] = {"ok": True, "summary": summary}
     if warning:
-        resp["sheet_warning"] = warning
+        resp["warning"] = warning
     # Only when the delete ran: whether the old target really went, and the
     # sentence to show (a failure says how to retry).
     if deletion is not None:
@@ -3210,9 +3479,11 @@ async def extract_category(tag_group_id):
         return err
     assert ctx is not None and hunt_obj is not None and cog is not None and meta is not None
 
+    unfinished: list[str] = []
     try:
         async with puzzles_lock([meta.target_puzzle_id]):
-            category = await cog.service.extract_target_to_category(guild, hunt_obj, meta)
+            category = await cog.service.extract_target_to_category(
+                guild, hunt_obj, meta, warnings=unfinished)
     except RuntimeError as exc:
         return jsonify({"error": _error_slug(exc)}), 400
     except (discord.RateLimited, discord.HTTPException) as exc:
@@ -3239,6 +3510,8 @@ async def extract_category(tag_group_id):
     reply = {"ok": True, "category_name": category.name}
     if own_file is not None:
         reply["own_file"] = own_file
+    if unfinished:
+        reply["warning"] = " ".join(unfinished)
     return jsonify(reply)
 
 
@@ -3270,9 +3543,13 @@ async def consolidate_category(tag_group_id):
     if dest.id == meta.id:
         return jsonify({"error": "same_group"}), 400
 
+    unfinished: list[str] = []
     try:
         async with puzzles_lock([meta.target_puzzle_id]):
-            await cog.service.consolidate_to(guild, hunt_obj, meta, dest, force=force)
+            await cog.service.consolidate_to(
+                guild, hunt_obj, meta, dest, force=force, warnings=unfinished)
+    except FoldRefused as exc:
+        return jsonify({"error": str(exc), "message": exc.message}), 400
     except RuntimeError as exc:
         if str(exc) == "would_overflow":
             return jsonify({"error": "would_overflow"}), 409
@@ -3312,7 +3589,10 @@ async def consolidate_category(tag_group_id):
         task = asyncio.create_task(_run())
         _SHEET_TASKS.add(task)
         task.add_done_callback(_SHEET_TASKS.discard)
-    return jsonify({"ok": True, "destination_name": dest.name, "sheets": sheets})
+    reply = {"ok": True, "destination_name": dest.name, "sheets": sheets}
+    if unfinished:
+        reply["warning"] = " ".join(unfinished)
+    return jsonify(reply)
 
 
 # --- The deliberate sheet moves (organiser only; sheet engine stage 4) --------
@@ -4121,7 +4401,12 @@ async def reconcile(uid):
     It limits the orphan delete the same way.
 
     Returns {ok, part, actions, orphan_channels, orphan_tabs, stray_files,
-    deleted, failures}. stray_files (files hunts) are reported only, never deleted.
+    deleted, failed, kept_channels, kept_tabs, in_use_unknown, failures}.
+    orphan_channels, orphan_tabs: what is still there. stray_files (files hunts)
+    are reported only, never deleted. failed: how many the orphan delete could
+    not delete. kept_channels, kept_tabs: how many of each it left because they
+    belong to something now; in_use_unknown: it stopped because that could not
+    be read.
     """
     ctx, hunt_obj, cog, guild, err = await _route_ctx(
         _visible_hunt_by_uid(uid), tier="organiser")
@@ -4145,7 +4430,7 @@ async def reconcile(uid):
     apply = mode in ("apply", "apply-orphans")
     report = await cog.service.reconcile(guild, hunt_obj, apply=apply, part=part)
 
-    deleted = 0
+    deleted = failed = 0
     if mode == "apply-orphans":
         confirmed = set(body.get("confirmed_orphans") or [])
         report_orphan_names = {name for _, name in report.orphan_channels} | \
@@ -4155,9 +4440,8 @@ async def reconcile(uid):
                 "error": "orphan_confirmation_mismatch",
                 "expected": sorted(report_orphan_names),
             }), 400
-        deleted_count, _ = await cog.service.delete_orphans(
+        deleted, failed = await cog.service.delete_orphans(
             guild, hunt_obj, report, part=part)
-        deleted = deleted_count
 
     await _audit("reconcile", hunt_uid=uid,
                  detail=f"mode={mode}" + ("" if part == PART_ALL else f" part={part}"))
@@ -4176,6 +4460,10 @@ async def reconcile(uid):
                         for fid, name in report.stray_files],
         "failures": [{"target": t, "error": e} for t, e in report.failures],
         "deleted": deleted,
+        "failed": failed,
+        "kept_channels": len(report.in_use_channels),
+        "kept_tabs": len(report.in_use_tabs),
+        "in_use_unknown": report.in_use_unknown,
     })
 
 
@@ -4471,7 +4759,7 @@ async def delete_mini(puzzle_id, mini_id):
             await cog.web_refresh_info(guild, hunt_obj, minimeta)
         resp: dict[str, Any] = {"ok": True}
         if warning:
-            resp["sheet_warning"] = warning
+            resp["warning"] = warning
         return jsonify(resp)
 
 
@@ -4514,7 +4802,7 @@ async def unsolve_puzzle(puzzle_id):
         await _audit("unsolve", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
 
         if warning:
-            return jsonify({"ok": True, "sheet_warning": warning})
+            return jsonify({"ok": True, "warning": warning})
         return jsonify({"ok": True})
 
 

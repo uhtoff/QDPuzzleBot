@@ -20,7 +20,7 @@ import logging
 
 import discord
 
-from bot.core.discord_channels import DELETE_REASON, MAX_CATEGORIES, MAX_CHANNELS_PER_CATEGORY, SOLVE_DIVIDER, clean_channel_name, bottom_position, clean_category_name, get_or_create_channel, solve_divider_position
+from bot.core.discord_channels import DELETE_REASON, MAX_CATEGORIES, MAX_CHANNELS_PER_CATEGORY, SOLVE_DIVIDER, bottom_position, clean_category_name, get_or_create_channel, solve_divider_position
 from bot.store.tag_group_category_data import ROLE_SOLVED, ROLE_UNSOLVED
 
 logger = logging.getLogger(__name__)
@@ -107,40 +107,6 @@ def primary_category(guild, tag_group):
     return _category_by_id(guild, tag_group.category_id)
 
 
-def group_chat_channel(guild, tag_group, target_channel_id=None):
-    """The group's dedicated general-chat text channel in its primary category,
-    or None if the primary category can't be resolved (a channel home, or
-    missing) or no channel matches. A targeted group may keep a live chat (its
-    target made from an existing member), so having a target no longer means
-    "no chat".
-
-    The chat is the channel named clean_channel_name(tag_group.name): it was
-    created from that and every rename keeps the invariant, so matching by name
-    (not by category name, which can gain a create-time collision suffix the
-    channel never receives) is required. A channel that belongs to ANY puzzle
-    row is NEVER returned, even when it carries the chat's name: the target's
-    own (a stale, unglyphed meta channel of a round named like its meta), or a
-    demoted ex-target's (a round's default meta is named like the round, and
-    after a swap its glyph-refreshed channel IS the bare chat name). Only
-    name-matched candidates are checked, in one read.
-
-    ``target_channel_id``: the target's channel when the caller holds it, so
-    that one is excluded without a read; None or 0 means "not given" (every
-    candidate is checked against the puzzles table).
-    """
-    primary = primary_category(guild, tag_group)
-    if primary is None:
-        return None
-    name = clean_channel_name(tag_group.name)
-    candidates = [ch for ch in primary.text_channels
-                  if ch.name == name and not (target_channel_id and ch.id == target_channel_id)]
-    if not candidates:
-        return None
-    from bot.store import PuzzleJsonDb
-    puzzle_channels = PuzzleJsonDb.get_solved_by_channel_ids(ch.id for ch in candidates)
-    return next((ch for ch in candidates if ch.id not in puzzle_channels), None)
-
-
 def base_name(guild, tag_group):
     """The group's primary (unsolved seq=0) category name; fall back to the
     cleaned group name if the category has gone missing."""
@@ -216,13 +182,13 @@ async def split_group(guild, tag_group, dao):
                 ch for ch in list(primary.text_channels)
                 if ch.name != SOLVE_DIVIDER and ch.position > divider_pos
             ]
-            # Explicit positions, appended after anything already in the target
-            # (the reused-by-name resume path): discord.py only re-sorts when
-            # `position` is passed — without it each mover keeps its old
-            # absolute position number in the new category.
-            base_pos = max((c.position for c in solved_cat.channels), default=-1) + 1
-            for i, ch in enumerate(movers):
-                await ch.edit(category=solved_cat, position=base_pos + i)
+            # After anything already in the target (the reused-by-name resume path).
+            if movers:
+                await apply_category_order(
+                    guild, solved_cat,
+                    sorted(solved_cat.text_channels, key=_sibling_order)
+                    + sorted(movers, key=_sibling_order),
+                    reason="split: move solved out")
             divider = discord.utils.get(primary.channels, name=SOLVE_DIVIDER)
             if divider is not None:
                 await divider.delete(reason=DELETE_REASON)
@@ -322,17 +288,8 @@ async def move_channel_to_solved(guild, tag_group, dao, channel):
     target = await pick_solved_category(guild, tag_group, dao)
     if target is None or (source is not None and target.id == source.id):
         return None
-    # Discord's channel.edit only re-sorts position when a `position` kwarg is
-    # given (discord.py's abc._edit calls _move only in that case) — passing
-    # just `category=` reparents the channel but keeps its OLD absolute
-    # position number, which can easily be lower than everything already in
-    # the new category, landing it at the top instead of the end. Always
-    # request a position explicitly — computed INSIDE the lock (not before
-    # it), so two concurrent moves into the same category can't both read the
-    # same stale channel list and race for the same slot.
     async with layout_lock:
-        position = max((ch.position for ch in target.channels), default=-1) + 1
-        await channel.edit(category=target, position=position)
+        await place_channel(guild, target, channel, END, reason="move to solved")
     return source
 
 
@@ -342,12 +299,8 @@ async def move_channel_to_unsolved(guild, tag_group, dao, channel):
     target = await pick_unsolved_category(guild, tag_group, dao)
     if target is None or (source is not None and target.id == source.id):
         return None
-    # See move_channel_to_solved: position must be explicit and computed
-    # inside the lock, or the channel keeps its old (wrong) absolute position,
-    # or two concurrent moves race for the same freshly-computed slot.
     async with layout_lock:
-        position = max((ch.position for ch in target.channels), default=-1) + 1
-        await channel.edit(category=target, position=position)
+        await place_channel(guild, target, channel, END, reason="move to unsolved")
     return source
 
 
@@ -411,28 +364,9 @@ async def move_channel_to_owner(guild, owner, dao, channel, solved):
 
     source = getattr(channel, "category", None)
     try:
-        # Computed INSIDE the lock (not before it), so two concurrent moves
-        # into primary can't both read the same stale channel list and race
-        # for the same slot.
         async with layout_lock:
-            divider_pos = solve_divider_position(primary)
-            if divider_pos is not False:
-                # Discord's channel-move inserts before the first existing channel
-                # whose *own* position >= the requested value, so requesting
-                # divider_pos - 1 can exactly collide with an existing channel
-                # already sitting right before the divider (e.g. a lone target
-                # puzzle with nothing between it and the divider yet) and land the
-                # new channel ahead of it instead of after. Request the divider's
-                # own position instead: that always inserts immediately before the
-                # divider — after everything already above it — without
-                # disturbing their order.
-                position = (
-                    max((ch.position for ch in primary.channels), default=0) + 1
-                    if solved else divider_pos
-                )
-            else:
-                position = max((ch.position for ch in primary.channels), default=-1) + 1
-            await channel.edit(category=primary, position=position)
+            await place_channel(guild, primary, channel, END if solved else ABOVE_LINE,
+                                reason="move to owner")
     except Exception:
         logger.exception("move_channel_to_owner: could not move channel %s",
                          getattr(channel, "id", "?"))
@@ -461,11 +395,13 @@ async def consolidate(guild, owner_id, dao):
     async with layout_lock:
         # The guild cache only reflects our own moves after the gateway
         # round-trips, so track what this run adds per target category and
-        # count with it — otherwise two successive folds could overfill.
-        added = {}
+        # count what the cache does not show there yet — otherwise two
+        # successive folds could overfill.
+        added = {}          # category id -> the channel ids put in it
 
         def _count(cat):
-            return puzzle_count(cat) + added.get(cat.id, 0)
+            shown = {ch.id for ch in cat.channels}
+            return puzzle_count(cat) + len(added.get(cat.id, set()) - shown)
 
         for role in (ROLE_UNSOLVED, ROLE_SOLVED):
             await _consolidate_role(guild, owner_id, dao, role, _count, added)
@@ -512,17 +448,23 @@ async def _consolidate_role(guild, owner_id, dao, role, _count, added):
             return
         movers = sorted(
             (ch for ch in top_cat.text_channels if ch.name != SOLVE_DIVIDER),
-            key=lambda ch: ch.position)
+            key=_sibling_order)
         free = sum(max(0, CATEGORY_SOFT_LIMIT - _count(c)) for c in lowers)
         if len(movers) > free - CONSOLIDATE_MARGIN:
             return
         try:
-            for ch in movers:
-                target = next(c for c in lowers if _count(c) < CATEGORY_SOFT_LIMIT)
-                position = (max((c2.position for c2 in target.channels), default=-1)
-                            + 1 + added.get(target.id, 0))
-                await ch.edit(category=target, position=position)
-                added[target.id] = added.get(target.id, 0) + 1
+            waiting = movers
+            for target in lowers:
+                room = max(0, CATEGORY_SOFT_LIMIT - _count(target))
+                batch, waiting = waiting[:room], waiting[room:]
+                if not batch:
+                    continue
+                arrived = added.setdefault(target.id, set())
+                arrived.update(ch.id for ch in batch)
+                await apply_category_order(
+                    guild, target,
+                    sorted(target.text_channels, key=_sibling_order) + batch,
+                    reason="consolidate: fold an overflow category")
             await top_cat.delete(reason=DELETE_REASON)
         except Exception:
             logger.exception("consolidate: fold of category %s failed midway "
@@ -558,6 +500,10 @@ async def apply_category_order(guild, category, ordered, *, reason):
     before anything moves, never from the cache between requests, so the
     stale-cache scatter above cannot happen. A request that fails raises,
     leaving the channels of the requests before it moved in.
+
+    Returns once the cache shows the new order (or after a short wait), so
+    that whoever takes layout_lock next works from the channels as they are.
+    Caller holds layout_lock.
     """
     members = {ch.id for ch in category.text_channels}
     incoming = [ch for ch in ordered if ch.id not in members]
@@ -575,9 +521,55 @@ async def apply_category_order(guild, category, ordered, *, reason):
                 entry["parent_id"] = category.id
             payload.append(entry)
         await guild._state.http.bulk_channel_update(guild.id, payload, reason=reason)
+    for _ in range(_CACHE_WAIT_TRIES):
+        if _shows_order(category, ordered):
+            return
+        await asyncio.sleep(_CACHE_WAIT_DELAY)
+    logger.warning("the new channel order of category %s never reached the cache", category.id)
 
 
-def tidy_order(category, puzzle_channel_ids, solved_channel_ids, pinned_channel_id=None):
+# How long to wait for the CHANNEL_UPDATE events of a move (normally within ms).
+_CACHE_WAIT_TRIES = 30
+_CACHE_WAIT_DELAY = 0.1
+
+
+def _shows_order(category, ordered) -> bool:
+    """True when the cache shows every channel of *ordered* in *category*, its
+    text channels in that order."""
+    if any(ch.category_id != category.id for ch in ordered):
+        return False
+    wanted = {ch.id for ch in ordered}
+    shown = [ch.id for ch in sorted(category.text_channels, key=_sibling_order)
+             if ch.id in wanted]
+    # A voice channel can ride along in a fold: Discord orders those apart.
+    return shown == [ch.id for ch in ordered if ch.id in set(shown)]
+
+
+# Where place_channel puts a channel among its siblings.
+TOP = "top"                  # above everything
+ABOVE_LINE = "above_line"    # last of the unsolved; at the end with no solved line
+BELOW_LINE = "below_line"    # first of the solved; at the end with no solved line
+END = "end"                  # below everything
+
+
+async def place_channel(guild, category, channel, where, *, reason):
+    """Put one text channel at *where* in *category*, from wherever it is.
+
+    The one way to position a single channel. channel.edit(position=...) is not:
+    it renumbers every text channel in the server from the cache, so a channel
+    moved a moment ago, here or in another category, goes back to its old number
+    (see apply_category_order). Caller holds layout_lock. Raises when Discord
+    refuses."""
+    others = sorted((ch for ch in category.text_channels if ch.id != channel.id),
+                    key=_sibling_order)
+    line = next((i for i, ch in enumerate(others) if ch.name == SOLVE_DIVIDER), len(others))
+    at = {TOP: 0, ABOVE_LINE: line, BELOW_LINE: line + 1, END: len(others)}[where]
+    await apply_category_order(guild, category, others[:at] + [channel] + others[at:],
+                               reason=reason)
+
+
+def tidy_order(category, puzzle_channel_ids, solved_channel_ids, pinned_channel_id=None,
+               chat_channel_id=None):
     """The correct order of a divider category's text channels, or None if
     the category has no divider (split categories need no tidying):
 
@@ -589,15 +581,21 @@ def tidy_order(category, puzzle_channel_ids, solved_channel_ids, pinned_channel_
     on top only while unsolved; once solved it heads the solved block,
     directly under the divider — where a live solve puts it
     (_apply_solved_move moves a solved channel to divider + 1, with no target
-    exemption)."""
+    exemption).
+
+    *chat_channel_id* is the general chat of a group with a target: it stays
+    above everything, the target included, solved or not (the order
+    create_tag_group makes). Ignored when that channel is not in *category*."""
     channels = sorted(category.text_channels, key=_sibling_order)
     divider = next((ch for ch in channels if ch.name == SOLVE_DIVIDER), None)
     if divider is None:
         return None
+    chat = [ch for ch in channels if ch.id == chat_channel_id]
     target = [ch for ch in channels if ch.id == pinned_channel_id]
     target_solved = pinned_channel_id in solved_channel_ids
     pinned = [] if target_solved else target
-    rest = [ch for ch in channels if ch is not divider and ch.id != pinned_channel_id]
+    rest = [ch for ch in channels if ch is not divider
+            and ch.id not in (pinned_channel_id, chat_channel_id)]
     other = [ch for ch in rest if ch.id not in puzzle_channel_ids]
     unsolved = [ch for ch in rest
                 if ch.id in puzzle_channel_ids and ch.id not in solved_channel_ids]
@@ -605,17 +603,17 @@ def tidy_order(category, puzzle_channel_ids, solved_channel_ids, pinned_channel_
               if ch.id in puzzle_channel_ids and ch.id in solved_channel_ids]
     if target_solved:
         solved = target + solved
-    return pinned + other + unsolved + [divider] + solved
+    return chat + pinned + other + unsolved + [divider] + solved
 
 
 async def tidy_category(guild, category, puzzle_channel_ids, solved_channel_ids,
-                        pinned_channel_id=None):
+                        pinned_channel_id=None, chat_channel_id=None):
     """Re-sort a divider category into tidy_order with one bulk update.
     Returns how many channels changed place (0 = already tidy, no API call),
     or None when the category has no divider. Takes layout_lock."""
     async with layout_lock:
         ordered = tidy_order(category, puzzle_channel_ids, solved_channel_ids,
-                             pinned_channel_id)
+                             pinned_channel_id, chat_channel_id)
         if ordered is None:
             return None
         current = sorted(category.text_channels, key=_sibling_order)
@@ -802,37 +800,123 @@ def maybe_consolidate_category(guild, category):
 
 
 # ----------------------------------------------------------------- teardown
-async def delete_group_categories(guild, tag_group, dao, keep_channel_ids=frozenset()):
-    """Split state: delete every category the group owns (channels and all,
-    except any channel id in *keep_channel_ids* — left in place, since
-    Discord doesn't cascade-delete children when their category goes) and
-    drop the join rows. Returns True if it handled deletion, False if the
-    group is in single-category state (caller should run its legacy path).
+def _live_channel_ids(owner, channel_ids, going) -> set:
+    """Those of *channel_ids* the database gives to something that stays when
+    *owner*'s categories go: a puzzle's channel, or another group's general chat.
+    *going*: channels to leave out, whose rows still exist though they are going
+    too. Two queries."""
+    from bot.store import PuzzleJsonDb, TagGroupJsonDb
+    ids = [cid for cid in channel_ids if cid not in going]
+    if not ids:
+        return set()
+    # By the group's id: *owner* may have been read before its chat was made. A
+    # hunt has no chat of this kind, and its id can equal some group's.
+    own_group = owner.id if hasattr(owner, "chat_channel_id") else None
+    return (set(PuzzleJsonDb.get_solved_by_channel_ids(ids))
+            | {cid for cid, group_id in TagGroupJsonDb.get_chat_owners(ids).items()
+               if group_id != own_group})
+
+
+def channels_in_use(channel_ids) -> set:
+    """Those of *channel_ids* the database gives to anything at all: a puzzle, a
+    group's general chat, or a hunt. For a delete that has no owner whose
+    channels are meant to go (`!reconcile apply orphans`). Read afresh each
+    call; raises when the database can't be read, and then nothing may go."""
+    from bot.store import HuntJsonDb
+    ids = list(channel_ids)
+    return _live_channel_ids(None, ids, ()) | HuntJsonDb.recorded_channel_ids(ids)
+
+
+async def _channel_ids_in(guild, categories) -> dict:
+    """{category id: ids of the channels in it}, asked of Discord: for a moment
+    after a move the cache still shows the old place. The cache if Discord
+    can't say."""
+    try:
+        channels = await guild.fetch_channels()
+    except Exception:  # noqa: BLE001
+        logger.warning("teardown: could not list the server's channels; going by the cache",
+                       exc_info=True)
+        return {cat.id: {ch.id for ch in cat.channels} for cat in categories}
+    return {cat.id: {ch.id for ch in channels if ch.category_id == cat.id}
+            for cat in categories}
+
+
+async def _tear_down(guild, owner, category_ids, *, sweep, going, keep, left):
+    """Delete *owner*'s categories. *sweep*: and every channel in them (else only
+    the solved line; Discord leaves the rest with no category).
+
+    A channel the database still gives to something that is staying is never
+    deleted, wherever the cache shows it (_live_channel_ids, read here, just
+    before the deletes), and a category that really holds one is left standing.
+    If the database can't be read nothing is deleted. The names of categories
+    left standing are added to *left*. Takes layout_lock."""
+    async with layout_lock:
+        categories = [cat for cat in (_category_by_id(guild, cid) for cid in category_ids)
+                      if cat is not None]
+        shown = [ch for cat in categories for ch in list(cat.channels)]
+        shown_ids = {ch.id for ch in shown}
+        try:
+            live = _live_channel_ids(owner, shown_ids, going)
+        except Exception:
+            logger.exception("teardown: could not read which channels are in use; "
+                             "categories %s are left as they are", [c.id for c in categories])
+            left.extend(cat.name for cat in categories)
+            return
+        for ch in shown:
+            if ch.id in live or ch.id in keep:
+                continue
+            if not sweep and ch.name != SOLVE_DIVIDER:
+                continue
+            try:
+                await ch.delete(reason=DELETE_REASON)
+            except Exception:
+                logger.exception("teardown: could not delete channel %s", ch.id)
+        held = await _channel_ids_in(guild, categories)
+        # Channels that came in too late for the cache to show them.
+        late = set().union(*held.values()) - shown_ids
+        try:
+            live |= _live_channel_ids(owner, late, going)
+        except Exception:
+            logger.exception("teardown: could not read whether channels %s are in use", late)
+            live |= late
+        for cat in categories:
+            if held[cat.id] & live:
+                logger.warning("teardown: category %s still holds channels in use %s; "
+                               "left standing", cat.id, held[cat.id] & live)
+                left.append(cat.name)
+                continue
+            try:
+                await cat.delete(reason=DELETE_REASON)
+            except Exception:
+                logger.exception("teardown: could not delete category %s", cat.id)
+
+
+async def delete_group_categories(guild, tag_group, dao, *, going=frozenset(),
+                                  keep_channel_ids=frozenset(), left=None):
+    """Split state: delete every category the group owns, channels and all, and
+    drop the join rows. Channels in use by something that is staying are never
+    deleted and keep their category (see _tear_down). *going*: channels whose
+    puzzle or group is being deleted too, though its row still exists.
+    *keep_channel_ids*: channels nothing in the database protects that must not be
+    deleted here; they do not keep a category. *left*: a list the names of
+    categories left standing are added to. Returns True if it handled deletion,
+    False if the group is in single-category state (see delete_single_category).
     """
     rows = dao.get_for_group(tag_group.id)
     if not rows:
         return False
-    async with layout_lock:
-        for row in rows:
-            cat = _category_by_id(guild, row.category_id)
-            if cat is None:
-                continue
-            for ch in list(cat.channels):
-                if ch.id in keep_channel_ids:
-                    continue
-                try:
-                    await ch.delete(reason=DELETE_REASON)
-                except Exception:
-                    logger.exception(
-                        "delete_group_categories: could not delete channel %s",
-                        getattr(ch, "id", "?"))
-            try:
-                await cat.delete(reason=DELETE_REASON)
-            except Exception:
-                logger.exception(
-                    "delete_group_categories: could not delete category %s", row.category_id)
+    await _tear_down(guild, tag_group, [row.category_id for row in rows], sweep=True,
+                     going=going, keep=keep_channel_ids, left=[] if left is None else left)
     dao.delete_for_group(tag_group.id)
     return True
+
+
+async def delete_single_category(guild, tag_group, category_id, *, left=None):
+    """Delete the one category of a group that is not split, and its solved line.
+    No other channel is deleted, and one in use by something that is staying keeps
+    the category (see _tear_down). *left* as for delete_group_categories."""
+    await _tear_down(guild, tag_group, [category_id], sweep=False, going=frozenset(),
+                     keep=frozenset(), left=[] if left is None else left)
 
 
 # ----------------------------------------------------------------- rename
@@ -841,13 +925,12 @@ def group_rename_plan(guild, tag_group, new_name, dao):
     group rename — GROUP ONLY.
 
     Renames every category the group owns (the single primary category, or every
-    split unsolved/solved/overflow category) and the group's dedicated text
-    channel (a metaless Group's, or the kept chat of a targeted group). NEVER
-    includes the target puzzle's channel. Objects Discord can no longer resolve
-    are skipped.
+    split unsolved/solved/overflow category) and the group's chat, wherever it
+    sits (another group's category, after a fold). NEVER includes the target
+    puzzle's channel. Objects Discord can no longer resolve are skipped.
     """
+    from bot.core import group_chat
     new_cat_base = clean_category_name(new_name)
-    new_chan_name = clean_channel_name(new_name)
     plan = []
 
     rows = group_categories(tag_group, dao)
@@ -861,21 +944,11 @@ def group_rename_plan(guild, tag_group, new_name, dao):
         if primary is not None:
             plan.append((primary, new_cat_base))
 
-    primary = primary_category(guild, tag_group)
-    if primary is not None:
-        # The group's dedicated text channel lives inside the category — for a
-        # metaless Group, or a targeted group that kept its chat. Found by the
-        # group's stored name (see group_chat_channel), never the target's
-        # channel.
-        ch = group_chat_channel(guild, tag_group)
-        if ch is not None:
-            plan.append((ch, new_chan_name))
-    elif not tag_group.has_target:
-        # Group whose home is its own text channel (converted in place,
-        # then its target torn down): category_id IS that channel. For a
-        # targeted channel-home group that channel is the target's: skip it.
-        ch = guild.get_channel(tag_group.category_id)
-        if ch is not None:
-            plan.append((ch, new_chan_name))
+    ch = group_chat.channel(guild, tag_group)
+    if ch is not None:
+        want = group_chat.name_for(ch, new_name)
+        # Left out when already right: an edit would spend a rename token.
+        if want != ch.name:
+            plan.append((ch, want))
 
     return plan

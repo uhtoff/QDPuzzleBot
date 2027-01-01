@@ -43,6 +43,7 @@ def test_channel_group_classifies_via_category():
         GuildDb.get_channel_type.side_effect = \
             lambda cid: "Group" if cid == 4242 else None
         HuntDb.get_by_attr.return_value = MagicMock()
+        RoundDb.get_by_chat_channel.return_value = None   # nothing stored
         RoundDb.get_by_attr.side_effect = \
             lambda **kw: group if kw.get("category_id") == 4242 else None
         asyncio.run(cog.cog_before_invoke(ctx))

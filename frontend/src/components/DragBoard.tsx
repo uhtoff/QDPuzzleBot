@@ -51,7 +51,7 @@ import {
   type RetagMode,
   ApiError,
 } from "../api";
-import { formatStatus, notifyError, showSheetWarning, sortPuzzles, statusBadgeProps } from "../util";
+import { formatStatus, notifyError, showWarning, sortPuzzles, statusBadgeProps } from "../util";
 import { trackInToast } from "../lib/progressToast";
 import { answerProgress } from "../lib/answers";
 import { puzzlesById } from "../lib/boardPuzzles";
@@ -59,13 +59,17 @@ import { answerTargetCodes, chipDropAction, chipsFor, isRealGroup, type BoardBuc
 import { groupTarget } from "../lib/groupTarget";
 import { canMakeTarget, makeTargetErrorOutcome, makeTargetLabel, makeTargetToast, targetKind } from "../lib/makeTarget";
 import { MakeTargetModal, type OldTarget } from "./MakeTargetModal";
+import { changeTypeToast, choiceChangedMessage, typeInWords, type OnTarget, type TargetChoice } from "../lib/changeType";
+import { chatGoesWarning, CONVERT_CHECKING, CONVERT_MESSAGE, CONVERT_UNCHECKED } from "../lib/convertToFeeder";
+import { ChangeToGroupModal } from "./ChangeToGroupModal";
+import { ChangeToTargetModal } from "./ChangeToTargetModal";
 import { AddToGroupPicker } from "./AddToGroupPicker";
 import { MatchingPanel } from "./MatchingPanel";
-import { DEFAULT_SCOPE, huntTotals, overfillFor, overfillPrompt, panelPuzzles, type PendingOp, type RowScope } from "../lib/matching";
+import { DEFAULT_SCOPE, headerProgress, huntTotals, overfillFor, overfillPrompt, panelPuzzles, type PendingOp, type RowScope } from "../lib/matching";
 import { loadMatchingOpen, saveMatchingOpen } from "../lib/matchingOpen";
 import { AnswerChip, type AnswerOps } from "./AnswerChip";
 import { ConfirmModal } from "./ConfirmModal";
-import { getKind, kindAccentVar } from "./MetaBadge";
+import { getKind, groupKind, kindAccentVar } from "./MetaBadge";
 import { TypedConfirmModal } from "./TypedConfirmModal";
 import { DeleteRoundModal } from "./DeleteRoundModal";
 import { ExtractCategoryModal, FoldCategoryModal } from "./CategoryModals";
@@ -487,11 +491,9 @@ const Column = memo(function Column({
     id: group.bucket ? `bucket:${group.bucket}` : `meta:${group.group_code}`,
     data: { groupCode: group.group_code, bucket: group.bucket ?? null, tagGroupId: group.tag_group_id },
   });
-  // A plain group / Unassigned Feeders has no target, so no kind line — only a
-  // group with a target (meta/capstone/metameta/runaround) carries one, in the
-  // target puzzle's own kind colour.
-  const targetPuzzle = groupTarget(group);
-  const kind = targetPuzzle ? getKind(targetPuzzle) : null;
+  // The group's line: its target puzzle's kind colour, or a plain group's own.
+  // The Unassigned and Feeds Nothing buckets have none.
+  const kind = groupKind(group);
 
   const sortedPuzzles = useMemo(
     () => sortPuzzles(group.puzzles, group.group_code),
@@ -574,7 +576,7 @@ const Column = memo(function Column({
         <Group gap={4} wrap="nowrap">
           {!slim && (
             <Text size="xs" c="dimmed">
-              {group.num_solved_feeders}/{group.num_feeders}
+              {headerProgress(group).count}
             </Text>
           )}
           {!isUnassigned && (
@@ -819,6 +821,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
   // show (and this preview) steady through the close fade.
   const convertShown = useLingering(convertTarget);
   const convertPreview = useConvertToFeederPreview(convertShown.value?.id ?? null, convertShown.value != null);
+  const chatGoes = chatGoesWarning(convertPreview.isError ? undefined : convertPreview.data);
   // Puzzle awaiting a delete confirm (null = modal closed).
   const [deleteTarget, setDeleteTarget] = useState<Puzzle | null>(null);
   // Group awaiting a delete confirm (null = modal closed).
@@ -832,7 +835,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
   const [deleteAllPuzzles, setDeleteAllPuzzles] = useState(false);
   const deleteGroupShown = useLingering(deleteGroupTarget);
   // Group type change awaiting a confirm (null = modal closed).
-  const [changeTypeConfirm, setChangeTypeConfirm] = useState<{ group: BoardGroup; type: string; message: string } | null>(null);
+  const [changeTypeConfirm, setChangeTypeConfirm] = useState<{ group: BoardGroup; type: string } | null>(null);
   // Card awaiting a make-target choice (null = modal closed).
   const [makeTarget, setMakeTarget] = useState<{ group: BoardGroup; puzzle: Puzzle } | null>(null);
   const isOrganiser = detail.hunt.can_manage;
@@ -925,7 +928,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
       // concurrent call.
       retagAsync({ puzzleId, metaCode: groupCode, mode, edge })
         .then((data) => {
-          showSheetWarning(data);
+          showWarning(data);
         })
         .catch((err) => {
           notifyError(err);
@@ -949,7 +952,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
   const runPlace = useCallback(
     (puzzleId: number, answerId: number, mode: "add" | "only" | "remove" | "clear", groupCode?: string) => {
       placeAsync({ puzzleId, answerId, groupCode, mode })
-        .then((data) => showSheetWarning(data))
+        .then((data) => showWarning(data))
         .catch(notifyError);
     },
     [placeAsync],
@@ -958,7 +961,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
   const runFeedsNothing = useCallback(
     (puzzleId: number, on: boolean, answerId: number | null) => {
       feedsNothingAsync({ puzzleId, on, answerId })
-        .then((data) => showSheetWarning(data))
+        .then((data) => showWarning(data))
         .catch(notifyError);
     },
     [feedsNothingAsync],
@@ -993,7 +996,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
         };
       },
       failed: (reason) => `Couldn't convert "${name}" to a feeder: ${reason}`,
-    }).then(showSheetWarning);
+    }).then(showWarning);
   }
 
   function runDeletePuzzle() {
@@ -1005,7 +1008,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
       run: () => deletePuzzleMut.mutateAsync(id),
       done: () => ({ message: `"${name}" permanently deleted.` }),
       failed: (reason) => `Couldn't delete "${name}": ${reason}`,
-    }).then(showSheetWarning);
+    }).then(showWarning);
   }
 
   const { mutate: convertToMetaMutate } = convertToMeta;
@@ -1013,7 +1016,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
     (puzzleId: number) => {
       convertToMetaMutate(puzzleId, {
         onSuccess: (data) => {
-          showSheetWarning(data);
+          showWarning(data);
           notifications.show({ message: "Converted to a metapuzzle.", color: "green" });
         },
         onError: notifyError,
@@ -1027,7 +1030,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
     (puzzleId: number) => {
       convertToCapstoneMutate(puzzleId, {
         onSuccess: (data) => {
-          showSheetWarning(data);
+          showWarning(data);
           notifications.show({ message: "Converted to a capstone.", color: "green" });
         },
         onError: notifyError,
@@ -1041,7 +1044,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
     (puzzleId: number) => {
       convertToRunaroundMutate(puzzleId, {
         onSuccess: (data) => {
-          showSheetWarning(data);
+          showWarning(data);
           notifications.show({ message: "Converted to a runaround.", color: "green" });
         },
         onError: notifyError,
@@ -1065,30 +1068,44 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
     [renameGroupMutate],
   );
 
-  const { mutate: changeTypeMutate } = changeType;
+  const { mutateAsync: changeTypeMutate } = changeType;
   // Groups whose type change is running (id -> new type), so their column shows it
   // and their menu is off until it finishes: the change can take a while (a new
   // sheet and channel), and a second click used to start it again.
   const [typeChanges, setTypeChanges] = useState<Record<number, string>>({});
   const runChangeType = useCallback(
-    (group: BoardGroup, type: string) => {
+    (
+      group: BoardGroup, type: string,
+      choice?: TargetChoice & { onTarget?: OnTarget; target?: { id: number; name: string } | null },
+    ) => {
       const id = group.tag_group_id;
+      const deleting = choice?.onTarget === "delete" ? choice.target : null;
       setTypeChanges((cur) => ({ ...cur, [id]: type }));
-      changeTypeMutate(
-        { tagGroupId: id, type },
-        {
-          onSettled: () =>
-            setTypeChanges((cur) => {
-              const { [id]: _done, ...rest } = cur;
-              return rest;
-            }),
-          onSuccess: (data) => {
-            showSheetWarning(data);
-            notifications.show({ message: `"${group.name}" is now a ${type}.`, color: "green" });
-          },
-          onError: notifyError,
+      void trackInToast({
+        pending: `Changing "${group.name}" to a ${typeInWords(type)}…`,
+        run: () =>
+          changeTypeMutate({
+            tagGroupId: id, type, onTarget: choice?.onTarget, expectedTargetId: deleting?.id,
+            keptPuzzleId: choice?.kept?.id, newTarget: choice?.newTarget,
+          }),
+        done: (data) => ({ message: changeTypeToast(group.name, type, deleting?.name ?? null, data) }),
+        failed: (reason, err) => {
+          if (err instanceof ApiError && err.slug === "choice_changed") {
+            return choiceChangedMessage(group.name);
+          }
+          const outcome = makeTargetErrorOutcome(err instanceof ApiError ? err.slug : undefined, reason, group.name);
+          return outcome.close
+            ? outcome.message
+            : `Couldn't change "${group.name}" to a ${typeInWords(type)}: ${reason}`;
         },
-      );
+      }).then((data) => {
+        setTypeChanges((cur) => {
+          const { [id]: _done, ...rest } = cur;
+          return rest;
+        });
+        // Also says why a puzzle that was to be deleted is still there.
+        showWarning(data);
+      });
     },
     [changeTypeMutate],
   );
@@ -1096,25 +1113,10 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
   const onChangeType = useCallback(
     (group: BoardGroup, type: string) => {
       const isTargeted = (group.target_puzzle_id ?? 0) > 0;
-      if (isTargeted && type === "Group") {
-        // The server deletes the metapuzzle only when it is the one the bot made
-        // with the round, which needs a category of the group's own; a meta made
-        // in place (own_category false) is always kept as an ordinary puzzle (G5).
-        const fate = group.own_category
-          ? "If its metapuzzle is the one the bot made with the group (named like the group, with no separate chat channel), this deletes that metapuzzle and its Google sheet and turns its channel into the group's general channel. Any other metapuzzle stays in the group as an ordinary puzzle, with its channel and sheet."
-          : "Its metapuzzle stays in the group as an ordinary puzzle, with its channel and sheet.";
-        setChangeTypeConfirm({
-          group, type,
-          message: `Convert "${group.name}" to a group? ${fate} Feeders remain but become pooled (untagged).`,
-        });
-      } else if (!isTargeted && type !== "Group") {
-        setChangeTypeConfirm({
-          group, type,
-          message: `Convert "${group.name}" to a ${type}? This creates a metapuzzle (a new Google sheet and channel) for the group and replaces its chat channel.`,
-        });
-      } else {
-        runChangeType(group, type);
-      }
+      // To a plain Group asks what happens to the target; giving a plain group a
+      // target makes a puzzle or reuses the kept one, so it is confirmed too.
+      if (isTargeted === (type === "Group")) setChangeTypeConfirm({ group, type });
+      else runChangeType(group, type);
     },
     [runChangeType],
   );
@@ -1147,7 +1149,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
         },
       }).then((data) => {
         if (!data) return;
-        showSheetWarning(data);
+        showWarning(data);
         const { deleteWarning } = makeTargetToast(puzzle.name, group.name, kind, data);
         if (deleteWarning) notifications.show({ message: deleteWarning, color: "yellow" });
       });
@@ -1466,16 +1468,14 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
           confirmPhrase={convertShown.value.name}
           confirmLabel="Convert to feeder"
         >
-          <Text size="sm">
-            This deletes the metapuzzle&rsquo;s group and demotes it to an ordinary feeder.
-            Its Google sheet is restructured back to a plain puzzle.
-          </Text>
-          {convertPreview.isLoading ? (
+          <Text size="sm">{CONVERT_MESSAGE}</Text>
+          {chatGoes !== null && <Text size="sm" c="red">{chatGoes}</Text>}
+          {convertPreview.isError ? (
+            <Text size="sm" c="dimmed">{CONVERT_UNCHECKED}</Text>
+          ) : convertPreview.isLoading ? (
             <Group gap={6}>
               <Loader size="xs" />
-              <Text size="sm" c="dimmed">
-                Checking which feeders would be orphaned&hellip;
-              </Text>
+              <Text size="sm" c="dimmed">{CONVERT_CHECKING}</Text>
             </Group>
           ) : convertPreview.data && convertPreview.data.orphan_count > 0 ? (
             <Text size="sm" c="red">
@@ -1545,18 +1545,26 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
       </Lingering>
 
       <Lingering value={changeTypeConfirm}>
-        {(change, opened) => (
-          <ConfirmModal
+        {(change, opened) => change.type === "Group" ? (
+          <ChangeToGroupModal
+            group={change.group}
             opened={opened}
             onClose={() => setChangeTypeConfirm(null)}
-            onConfirm={() => {
-              runChangeType(change.group, change.type);
+            onConfirm={(onTarget, target) => {
+              runChangeType(change.group, change.type, { onTarget, target });
               setChangeTypeConfirm(null);
             }}
-            title={`Change type to ${change.type}`}
-            message={change.message}
-            confirmLabel="Change type"
-            confirmColor="grape"
+          />
+        ) : (
+          <ChangeToTargetModal
+            group={change.group}
+            type={change.type}
+            opened={opened}
+            onClose={() => setChangeTypeConfirm(null)}
+            onConfirm={(choice) => {
+              runChangeType(change.group, change.type, choice);
+              setChangeTypeConfirm(null);
+            }}
           />
         )}
       </Lingering>

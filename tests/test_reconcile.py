@@ -1,6 +1,7 @@
 """Unit tests for the !reconcile feature. Stubs the Discord + Sheets seams in the
 ctx-free PuzzleService, in the style of the sibling gsheet/create suites."""
 import asyncio
+import copy
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -8,11 +9,14 @@ import discord
 import pytest
 
 import bot.core.puzzle_service as ps
+from bot.core import group_chat
+from bot.core.locks import GROUP_BUSY, hunt_create_lock, puzzles_lock
 from bot.core.puzzle_service import PuzzleService
 from bot.core.reconcile import ReconcileReport
 from bot.cogs.puzzles import Puzzles
 from bot.core.sheet_location import spreadsheet_for
-from bot.store.puzzle_data import PuzzleData
+from bot.store.puzzle_data import AdditionalSheetData, PuzzleData
+from tests.channel_orders import listen, sent
 from tests.conftest import make_cog, make_ctx, make_hunt
 
 
@@ -65,16 +69,37 @@ def _guild_with(channels=(), categories=()):
     g.categories = list(categories)
     g.get_channel.side_effect = lambda cid: next(
         (c for c in g.channels if getattr(c, "id", None) == cid), None)
-    return g
+    for category in g.categories:
+        category.guild = g
+    return listen(g)
 
 
 class _FakeCategory(SimpleNamespace):
-    """A category stub whose text_channels follow channels, as discord.py's do
-    (reconcile reads every group's chat via category_layout.group_chat_channel)."""
+    """A category stub whose text_channels follow channels, as discord.py's do."""
     @property
     def text_channels(self):
         return [c for c in self.channels
                 if getattr(c, "type", None) == discord.ChannelType.text]
+
+
+def _row(**kw):
+    """A group row with the attributes a real TagGroupData always has."""
+    kw.setdefault("name", "Round")
+    kw.setdefault("chat_channel_id", 0)
+    kw.setdefault("target_puzzle_id", None)
+    kw.setdefault("has_target", bool(kw["target_puzzle_id"]))
+    return SimpleNamespace(**kw)
+
+
+def _with_chat(category, guild=None):
+    """Give *category* the general chat its group has (id 333, the stored one
+    in _row(chat_channel_id=333)), so the scene is not a group missing one."""
+    chat = SimpleNamespace(id=333, name="round-general", category=category, category_id=category.id,
+                           position=0, type=discord.ChannelType.text)
+    category.channels.append(chat)
+    if guild is not None:
+        guild.channels.append(chat)
+    return chat
 
 
 def _category(cid=500):
@@ -149,7 +174,7 @@ def test_channel_ok_when_id_resolves_and_in_right_category(monkeypatch):
     svc = _service()
     p = _puzzle(channel_id=999, channel_name="tide", tags=[10])
     with patch.object(ps.TagGroupJsonDb, "get_by_attr",
-                      return_value=SimpleNamespace(id=10, category_id=500)):
+                      return_value=_row(id=10, category_id=500)):
         report = asyncio.run(svc._reconcile_channel(guild, _hunt(), p, None, apply=True))
     assert report == []  # no actions: already correct
 
@@ -159,6 +184,7 @@ def _divided_category(*names_positions, cid=500):
     them may be the solved divider."""
     cat = _category(cid)
     cat.channels = [SimpleNamespace(id=900 + i, name=n, position=pos, category=cat,
+                                    category_id=cid, type=discord.ChannelType.text,
                                     mention=f"<#{900 + i}>", edit=AsyncMock())
                     for i, (n, pos) in enumerate(names_positions)]
     return cat
@@ -169,7 +195,7 @@ def _reconcile_one(cat, chan, *, solved, apply=True, home=None):
                         categories=[cat] + ([home] if home else []))
     p = _puzzle(channel_id=chan.id, channel_name=chan.name, tags=[10], solved=solved)
     with patch.object(ps.TagGroupJsonDb, "get_by_attr",
-                      return_value=SimpleNamespace(id=10, category_id=cat.id)):
+                      return_value=_row(id=10, category_id=cat.id)):
         return asyncio.run(_service()._reconcile_channel(guild, _hunt(), p, None, apply=apply))
 
 
@@ -178,7 +204,7 @@ def test_unsolved_channel_below_the_solved_line_is_moved_above_it():
     tide = cat.channels[3]
     actions = _reconcile_one(cat, tide, solved=False)
     assert [a.kind for a in actions] == ["channel_reorder"]
-    tide.edit.assert_awaited_once_with(category=cat, position=2)  # the divider's slot
+    assert sent(cat.guild) == [([900, 903, 901, 902], {})]  # just above the line
 
 
 def test_solved_channel_above_the_solved_line_is_moved_below_it():
@@ -186,7 +212,7 @@ def test_solved_channel_above_the_solved_line_is_moved_below_it():
     tide = cat.channels[0]
     actions = _reconcile_one(cat, tide, solved=True)
     assert [a.kind for a in actions] == ["channel_reorder"]
-    tide.edit.assert_awaited_once_with(category=cat, position=5)  # past the last channel
+    assert sent(cat.guild) == [([901, 902, 903, 900], {})]  # past the last channel
 
 
 def test_channels_on_the_right_side_of_the_line_are_left_alone():
@@ -194,8 +220,7 @@ def test_channels_on_the_right_side_of_the_line_are_left_alone():
     below = _divided_category(("open", 1), (ps.SOLVE_DIVIDER, 2), ("tide", 3))
     assert _reconcile_one(above, above.channels[0], solved=False) == []
     assert _reconcile_one(below, below.channels[2], solved=True) == []
-    above.channels[0].edit.assert_not_awaited()
-    below.channels[2].edit.assert_not_awaited()
+    assert sent(above.guild) == [] and sent(below.guild) == []
 
 
 def test_a_channel_moved_into_its_category_lands_above_the_solved_line():
@@ -203,29 +228,29 @@ def test_a_channel_moved_into_its_category_lands_above_the_solved_line():
     # land it anywhere in the new category, below the line included.
     cat = _divided_category(("open", 10), (ps.SOLVE_DIVIDER, 11), ("done", 12))
     elsewhere = _category(600)
-    tide = SimpleNamespace(id=999, name="tide", position=40, category=elsewhere,
+    tide = SimpleNamespace(id=999, name="tide", position=40, category=elsewhere, category_id=600,
                            mention="<#999>", edit=AsyncMock())
     elsewhere.channels = [tide]
     actions = _reconcile_one(cat, tide, solved=False, home=elsewhere)
     assert [a.kind for a in actions] == ["channel_move"]
-    tide.edit.assert_awaited_once_with(category=cat, position=11)
+    assert sent(cat.guild) == [([900, 999, 901, 902], {999: 500})]
 
 
 def test_a_relinked_channel_lands_above_the_solved_line():
     cat = _divided_category(("open", 10), (ps.SOLVE_DIVIDER, 11), ("done", 12))
     other = _category(600)
-    tide = SimpleNamespace(id=999, name="tide", position=40, category=other,
+    tide = SimpleNamespace(id=999, name="tide", position=40, category=other, category_id=600,
                            mention="<#999>", edit=AsyncMock())
     other.channels = [tide]
     guild = _guild_with(channels=list(cat.channels) + [tide], categories=[cat, other])
     p = _puzzle(channel_id=None, channel_name="tide", tags=[10], solved=False)
     with patch.object(ps.TagGroupJsonDb, "get_by_attr",
-                      return_value=SimpleNamespace(id=10, category_id=500)), \
+                      return_value=_row(id=10, category_id=500)), \
          patch.object(ps.PuzzleJsonDb, "commit"):
         actions = asyncio.run(_service()._reconcile_channel(
             guild, _hunt(), p, None, apply=True, hunt_category_ids={500, 600}))
     assert [a.kind for a in actions] == ["channel_relink"]
-    tide.edit.assert_awaited_once_with(category=cat, position=11)
+    assert sent(cat.guild) == [([900, 999, 901, 902], {999: 500})]
 
 
 def test_report_only_names_a_wrong_side_channel_without_moving_it():
@@ -233,7 +258,7 @@ def test_report_only_names_a_wrong_side_channel_without_moving_it():
     tide = cat.channels[1]
     actions = _reconcile_one(cat, tide, solved=False, apply=False)
     assert [a.kind for a in actions] == ["channel_reorder"]
-    tide.edit.assert_not_awaited()
+    assert sent(cat.guild) == []
 
 
 def test_a_channel_home_group_resolves_to_the_channels_parent_category():
@@ -254,7 +279,7 @@ def test_a_channel_home_group_resolves_to_the_channels_parent_category():
     p = _puzzle(channel_id=None, channel_name="tide", tags=[10])
 
     with patch.object(ps.TagGroupJsonDb, "get_by_attr",
-                      return_value=SimpleNamespace(id=10, category_id=700)):
+                      return_value=_row(id=10, category_id=700)):
         category, home_group = svc._home_category_for_puzzle(guild, p)
 
     assert category is cat, "a channel-home group must resolve to its parent category"
@@ -270,7 +295,7 @@ def test_a_category_home_group_still_resolves_directly():
     p = _puzzle(channel_id=None, channel_name="tide", tags=[10])
 
     with patch.object(ps.TagGroupJsonDb, "get_by_attr",
-                      return_value=SimpleNamespace(id=10, category_id=500)):
+                      return_value=_row(id=10, category_id=500)):
         category, _ = svc._home_category_for_puzzle(guild, p)
 
     assert category is cat
@@ -287,7 +312,7 @@ def test_a_replacement_channel_for_a_channel_home_group_is_not_created_at_root()
     goc = AsyncMock(return_value=(created, True))
 
     with patch.object(ps.TagGroupJsonDb, "get_by_attr",
-                      return_value=SimpleNamespace(id=10, category_id=700)), \
+                      return_value=_row(id=10, category_id=700)), \
          patch.object(ps, "get_or_create_channel", new=goc), \
          patch.object(ps, "solve_divider_position", return_value=False), \
          patch.object(ps.PuzzleJsonDb, "commit"):
@@ -303,7 +328,7 @@ def test_channel_missing_and_no_existing_creates_and_welcomes():
     p = _puzzle(channel_id=None, channel_name="tide", tags=[10])
     created_chan = SimpleNamespace(id=777, name="tide", mention="<#777>", category=None)
     with patch.object(ps.TagGroupJsonDb, "get_by_attr",
-                      return_value=SimpleNamespace(id=10, category_id=500)), \
+                      return_value=_row(id=10, category_id=500)), \
          patch.object(ps, "get_or_create_channel",
                       new=AsyncMock(return_value=(created_chan, True))), \
          patch.object(ps, "solve_divider_position", return_value=False), \
@@ -338,7 +363,7 @@ def test_channel_relink_when_named_channel_exists_no_welcome():
     svc = _service(notifier=notifier)
     p = _puzzle(channel_id=123456, channel_name="tide", tags=[10])  # stale id
     with patch.object(ps.TagGroupJsonDb, "get_by_attr",
-                      return_value=SimpleNamespace(id=10, category_id=500)), \
+                      return_value=_row(id=10, category_id=500)), \
          patch.object(ps.PuzzleJsonDb, "commit") as commit:
         actions = asyncio.run(svc._reconcile_channel(
             guild, _hunt(), p, None, apply=True, hunt_category_ids={500}))
@@ -358,7 +383,7 @@ def test_channel_relink_scoped_to_hunt_categories():
     svc = _service(notifier=AsyncMock())
     p = _puzzle(channel_id=None, channel_name="tide", tags=[10])
     with patch.object(ps.TagGroupJsonDb, "get_by_attr",
-                      return_value=SimpleNamespace(id=10, category_id=500)), \
+                      return_value=_row(id=10, category_id=500)), \
          patch.object(ps, "get_or_create_channel",
                       new=AsyncMock(return_value=(SimpleNamespace(id=777, name="tide", mention="<#777>"), True))), \
          patch.object(ps.PuzzleJsonDb, "commit"):
@@ -374,7 +399,7 @@ def test_channel_report_only_does_not_mutate():
     svc = _service()
     p = _puzzle(channel_id=None, channel_name="tide", tags=[10])
     with patch.object(ps.TagGroupJsonDb, "get_by_attr",
-                      return_value=SimpleNamespace(id=10, category_id=500)), \
+                      return_value=_row(id=10, category_id=500)), \
          patch.object(ps, "get_or_create_channel", new=AsyncMock()) as gocc, \
          patch.object(ps.PuzzleJsonDb, "commit") as commit:
         actions = asyncio.run(svc._reconcile_channel(guild, _hunt(), p, None, apply=False))
@@ -568,13 +593,15 @@ def test_reconcile_collects_orphan_channel():
                              type=discord.ChannelType.text)
     cat.channels = [valid, orphan]
     guild = _guild_with(channels=[valid, orphan], categories=[cat])
+    _with_chat(cat, guild)
     svc = _service()
     p = _puzzle(channel_id=111, channel_name="tide", google_page_id="1", tags=[10])
     with patch.object(ps.PuzzleJsonDb, "get_all_from_hunt", return_value=[p]), \
          patch.object(ps.TagGroupJsonDb, "get_all",
-                      return_value=[SimpleNamespace(id=10, name="Round", category_id=500, target_puzzle_id=None)]), \
+                      return_value=[_row(id=10, name="Round", category_id=500, target_puzzle_id=None,
+                                         chat_channel_id=333)]), \
          patch.object(ps.TagGroupJsonDb, "get_by_attr",
-                      return_value=SimpleNamespace(id=10, category_id=500)):
+                      return_value=_row(id=10, category_id=500)):
         report = asyncio.run(svc.reconcile(guild, _hunt(), apply=False))
     assert (222, "stray") in report.orphan_channels
     assert (111, "tide") not in [(c, n) for c, n in report.orphan_channels]
@@ -587,8 +614,8 @@ def test_a_group_promoted_in_place_is_not_a_broken_category():
     guild = _guild_with(channels=[], categories=[])
     svc = _service()
     p = _puzzle(channel_id=111, channel_name="riser", google_page_id="1", tags=[])
-    groups = [SimpleNamespace(id=10, category_id=111, target_puzzle_id=p.id, group_code="INPLACE"),
-              SimpleNamespace(id=11, category_id=500, target_puzzle_id=None, group_code="GONE")]
+    groups = [_row(id=10, category_id=111, target_puzzle_id=p.id, group_code="INPLACE"),
+              _row(id=11, category_id=500, target_puzzle_id=None, group_code="GONE")]
     with patch.object(ps.PuzzleJsonDb, "get_all_from_hunt", return_value=[p]), \
          patch.object(ps.TagGroupJsonDb, "get_all", return_value=groups):
         report = asyncio.run(svc.reconcile(guild, _hunt(), apply=False))
@@ -601,7 +628,7 @@ def test_reconcile_flags_broken_round_category():
     p = _puzzle(channel_id=111, channel_name="tide", google_page_id="1", tags=[])
     with patch.object(ps.PuzzleJsonDb, "get_all_from_hunt", return_value=[p]), \
          patch.object(ps.TagGroupJsonDb, "get_all",
-                      return_value=[SimpleNamespace(id=10, category_id=500, target_puzzle_id=7)]):
+                      return_value=[_row(id=10, category_id=500, target_puzzle_id=7)]):
         report = asyncio.run(svc.reconcile(guild, _hunt(), apply=False))
     assert any(a.kind == "round_category_broken" for a in report.actions)
 
@@ -642,9 +669,12 @@ async def test_collect_orphan_tabs_skips_structural_tabs():
     hunt = make_hunt(id=1, google_sheet_id="SS", solved_sheet_id="ARC",
                      unassigned_sheet_page_id=200, evidence_sheet_page_id=201)
     p = _puzzle(google_page_id="100")
-    p.additional_sheets = [SimpleNamespace(google_page_id="101")]
+    p.additional_sheets = [AdditionalSheetData(google_page_id="101")]
     report = ReconcileReport()
-    await svc._collect_orphan_tabs(hunt, [p], report)
+    with patch.object(ps.PuzzleJsonDb, "get_all_from_hunt", return_value=[p]), \
+         patch.object(ps.SheetsJsonDb, "get_by_hunt", return_value=[]):
+        await svc._collect_orphan_tabs(
+            hunt, report, {"100", "101", "200", "201", "300", "999"})
     assert report.orphan_tabs == [(999, "old-puzzle")]
 
 
@@ -652,7 +682,16 @@ async def test_collect_orphan_tabs_skips_structural_tabs():
 # Task 5: Orphan deletion
 # --------------------------------------------------------------------------
 
-def test_delete_orphans_deletes_channels_and_tabs():
+@pytest.fixture
+def nothing_owns_a_tab():
+    """The records the orphan delete asks before each tab: none names one."""
+    with patch.object(ps.PuzzleJsonDb, "get_all_from_hunt", return_value=[]), \
+         patch.object(ps.SheetsJsonDb, "get_by_hunt", return_value=[]):
+        yield
+
+
+@patch("bot.core.category_layout.channels_in_use", MagicMock(return_value=set()))
+def test_delete_orphans_deletes_channels_and_tabs(nothing_owns_a_tab):
     chan = AsyncMock()
     chan.delete = AsyncMock()
     guild = MagicMock()
@@ -749,15 +788,19 @@ def test_apply_twice_is_convergent_for_healthy_hunt():
                            type=discord.ChannelType.text)
     cat.channels = [chan]
     guild = _guild_with(channels=[chan], categories=[cat])
+    _with_chat(cat, guild)
     gcog = _gcog(page_name="Tide")  # tab present
+    gcog.sheet_list = AsyncMock(return_value={"sheets": [
+        {"properties": {"sheetId": 42, "title": "Tide"}}]})
     bot = MagicMock(); bot.get_cog.return_value = gcog
     svc = PuzzleService(bot, notifier=AsyncMock())
     p = _puzzle(channel_id=111, channel_name="tide", google_page_id="42", tags=[10])
     with patch.object(ps.PuzzleJsonDb, "get_all_from_hunt", return_value=[p]), \
          patch.object(ps.TagGroupJsonDb, "get_all",
-                      return_value=[SimpleNamespace(id=10, name="Round", category_id=500, target_puzzle_id=None)]), \
+                      return_value=[_row(id=10, name="Round", category_id=500, target_puzzle_id=None,
+                                         chat_channel_id=333)]), \
          patch.object(ps.TagGroupJsonDb, "get_by_attr",
-                      return_value=SimpleNamespace(id=10, category_id=500)):
+                      return_value=_row(id=10, category_id=500, chat_channel_id=333)):
         report = asyncio.run(svc.reconcile(guild, _hunt(), apply=True))
     assert report.counts() == {}
     assert report.has_orphans() is False
@@ -804,7 +847,7 @@ def test_relink_finds_channel_in_a_round_overflow_category():
     guild = _guild_with(channels=[existing], categories=[primary, overflow])
     svc = _service()
     p = _puzzle(name="Tide", channel_id=None, channel_name=None, tags=[10])
-    grp = SimpleNamespace(id=10, name="Round", category_id=500, target_puzzle_id=None)
+    grp = _row(id=10, name="Round", category_id=500, target_puzzle_id=None)
     g_patch, h_patch = _patch_category_daos(group_rows=_cat_rows((10, 500), (10, 501)))
     with patch.object(ps.PuzzleJsonDb, "get_all_from_hunt", return_value=[p]), \
          patch.object(ps.PuzzleJsonDb, "commit"), \
@@ -853,7 +896,7 @@ def test_orphan_scan_covers_overflow_categories():
     guild = _guild_with(channels=[valid, orphan], categories=[primary, overflow])
     svc = _service()
     p = _puzzle(channel_id=111, channel_name="tide", tags=[10])
-    grp = SimpleNamespace(id=10, name="Round", category_id=500, target_puzzle_id=None)
+    grp = _row(id=10, name="Round", category_id=500, target_puzzle_id=None)
     g_patch, h_patch = _patch_category_daos(group_rows=_cat_rows((10, 500), (10, 501)))
     with patch.object(ps.PuzzleJsonDb, "get_all_from_hunt", return_value=[p]), \
          patch.object(ps.TagGroupJsonDb, "get_all", return_value=[grp]), \
@@ -897,8 +940,8 @@ def _run_reconcile_with_links(apply, *, fail_groups=(), link_failures=None, part
     svc = _service()
     p1 = _puzzle(name="A", id=1, google_page_id="11")
     p2 = _puzzle(name="B", id=2, google_page_id="22")
-    meta = SimpleNamespace(id=10, category_id=None, target_puzzle_id=2)
-    plain = SimpleNamespace(id=11, category_id=None, target_puzzle_id=None)
+    meta = _row(id=10, category_id=None, target_puzzle_id=2)
+    plain = _row(id=11, category_id=None, target_puzzle_id=None)
     order = []
 
     async def tabs(*a, **k):
@@ -1185,8 +1228,8 @@ def _healthy_files_hunt():
 
 def test_a_healthy_files_hunt_reports_nothing():
     """Spec acceptance 7, and the read budget: each folder listed once, one
-    read of the minimeta's file (two minis, still one), the reference read by
-    the orphan scan -- no read of any other puzzle's file."""
+    read of the minimeta's file (two minis, still one), the reference read twice
+    for the orphan scan (at the start and at the end) -- no read of any other puzzle's file."""
     puzzles, folders, tabs = _healthy_files_hunt()
     gcog = _files_gcog(folders, tabs)
     report, _ = _run_files(gcog, puzzles, apply=False,
@@ -1197,7 +1240,7 @@ def test_a_healthy_files_hunt_reports_nothing():
     assert report.has_orphans() is False
     assert report.failures == []
     assert sorted(c.args[0] for c in gcog.list_folder.await_args_list) == ["FOLDER", "SOLVED"]
-    assert sorted(c.args[0] for c in gcog.sheet_list.await_args_list) == ["FMM", "REF"]
+    assert sorted(c.args[0] for c in gcog.sheet_list.await_args_list) == ["FMM", "REF", "REF"]
 
 
 def test_apply_on_a_healthy_files_hunt_changes_nothing():
@@ -1404,7 +1447,7 @@ def _files_hunt_with_archive():
     return hunt
 
 
-def test_a_stray_file_is_reported_and_never_deleted():
+def test_a_stray_file_is_reported_and_never_deleted(nothing_owns_a_tab):
     """Neither the reference, the Solved subfolder nor a puzzle's file is a
     stray; `apply orphans` (delete_orphans) leaves the stray alone."""
     a = _own("A", 1, "FA")
@@ -1509,8 +1552,9 @@ def _loose_sheet_orphan_scan(hunt, spreadsheet_id):
     p.additional_sheets = []
     report = ReconcileReport()
     loose = [SimpleNamespace(google_page_id="500"), SimpleNamespace(google_page_id="501")]
-    with patch.object(ps.SheetsJsonDb, "get_by_hunt", return_value=loose) as by_hunt:
-        asyncio.run(svc._collect_orphan_tabs(hunt, [p], report))
+    with patch.object(ps.SheetsJsonDb, "get_by_hunt", return_value=loose) as by_hunt, \
+         patch.object(ps.PuzzleJsonDb, "get_all_from_hunt", return_value=[p]):
+        asyncio.run(svc._collect_orphan_tabs(hunt, report, {"100", "500", "501", "999"}))
     by_hunt.assert_called_once_with(hunt.id)
     gcog.sheet_list.assert_awaited_once_with(spreadsheet_id)
     return report
@@ -1551,11 +1595,10 @@ def test_orphan_scan_spares_a_metaless_groups_chat_channel():
     cat.channels = [chat, stray]
     guild = _guild_with(channels=[chat, stray], categories=[cat])
     svc = _service()
-    group = SimpleNamespace(id=10, category_id=500, target_puzzle_id=None, has_target=False)
+    group = _row(id=10, category_id=500, target_puzzle_id=None,
+                            has_target=False, chat_channel_id=333)
     with patch.object(ps.PuzzleJsonDb, "get_all_from_hunt", return_value=[]), \
-         patch.object(ps.TagGroupJsonDb, "get_all", return_value=[group]), \
-         patch.object(ps.category_layout, "group_chat_channel",
-                      side_effect=lambda g, grp, **kw: chat if grp is group else None):
+         patch.object(ps.TagGroupJsonDb, "get_all", return_value=[group]):
         report = asyncio.run(svc.reconcile(guild, _hunt(), apply=False))
     assert (222, "stray") in report.orphan_channels
     assert 333 not in [cid for cid, _ in report.orphan_channels]
@@ -1645,12 +1688,12 @@ def test_a_whole_hunt_reconcile_records_placements_and_moves_nothing_itself():
     p = _puzzle(channel_id=999, channel_name="tide", tags=[10], solved=True)
     placements: dict = {}
     with patch.object(ps.TagGroupJsonDb, "get_by_attr",
-                      return_value=SimpleNamespace(id=10, category_id=500)):
+                      return_value=_row(id=10, category_id=500)):
         actions = asyncio.run(_service()._reconcile_channel(
             guild, _hunt(), p, None, apply=True, placements=placements))
 
     assert [a.kind for a in actions] == ["channel_move"]
-    tide.edit.assert_not_awaited()
+    assert sent(guild) == []
     assert placements == {500: (cat, [(tide, True)])}
 
 
@@ -1781,6 +1824,7 @@ def _run_split(part, *, apply, guild=None):
                             type=discord.ChannelType.text)
     cat.channels = [chan, stray]
     scene_guild = _guild_with(channels=[chan, stray], categories=[cat])
+    _with_chat(cat, scene_guild)
     gcog = _gcog()
     gcog.sheet_list = AsyncMock(return_value={"sheets": [
         {"properties": {"sheetId": 999, "title": "old-puzzle"}}]})
@@ -1788,9 +1832,10 @@ def _run_split(part, *, apply, guild=None):
     bot = MagicMock()
     bot.get_cog.return_value = gcog
     p = _puzzle(id=1, channel_id=111, channel_name="tide", google_page_id="42", tags=[10])
-    groups = [SimpleNamespace(id=10, name="Round", category_id=500, target_puzzle_id=None),
-              SimpleNamespace(id=11, name="Gone", category_id=777, target_puzzle_id=None,
-                              group_code="GONE")]
+    groups = [_row(id=10, name="Round", category_id=500, target_puzzle_id=None,
+                   chat_channel_id=333),
+              _row(id=11, name="Gone", category_id=777, target_puzzle_id=None,
+                   group_code="GONE")]
     svc = PuzzleService(bot, notifier=AsyncMock())
     kw = {} if part is None else {"part": part}
     g_patch, h_patch = _patch_category_daos()
@@ -1900,7 +1945,7 @@ def test_a_sheets_only_run_on_a_files_hunt_makes_the_same_reads_as_a_full_run():
     _run_files(gcog, puzzles, apply=False, part="sheets",
                loose=[SimpleNamespace(google_page_id="500")])
     assert sorted(c.args[0] for c in gcog.list_folder.await_args_list) == ["FOLDER", "SOLVED"]
-    assert sorted(c.args[0] for c in gcog.sheet_list.await_args_list) == ["FMM", "REF"]
+    assert sorted(c.args[0] for c in gcog.sheet_list.await_args_list) == ["FMM", "REF", "REF"]
 
 
 def _run_engine(part, *, apply):
@@ -1943,7 +1988,7 @@ def _run_engine(part, *, apply):
         moves.overdue_in_hunt.return_value = [
             {"puzzle_id": 2, "kind": ps.sheet_moves.SOLVE, "attempts": 3}]
         files.group_files.return_value = [
-            {"spreadsheet_id": "GRP", "in_solved_folder": True}]
+            {"spreadsheet_id": "GRP", "in_solved_folder": True, "notes_page_id": None}]
         report = asyncio.run(svc.reconcile(_guild_with(), _files_hunt(), apply=apply, **kw))
     return report, gcog, bot, channel_m, place_m, moves, files
 
@@ -2008,9 +2053,11 @@ def _run_misplaced(part):
     tide.type = discord.ChannelType.text
     elsewhere.channels = [tide]
     guild = _guild_with(channels=list(cat.channels) + [tide], categories=[cat, elsewhere])
+    _with_chat(cat, guild)
     p = _puzzle(id=1, channel_id=999, channel_name="tide", google_page_id="1", tags=[10],
                 solved=True)
-    group = SimpleNamespace(id=10, name="Round", category_id=500, target_puzzle_id=None)
+    group = _row(id=10, name="Round", category_id=500, target_puzzle_id=None,
+                 chat_channel_id=333)
     g_patch, h_patch = _patch_category_daos()
     with patch.object(ps.PuzzleJsonDb, "get_all_from_hunt", return_value=[p]), \
          patch.object(ps.PuzzleJsonDb, "commit"), \
@@ -2041,11 +2088,13 @@ def test_a_group_whose_category_id_is_a_puzzles_channel_is_still_not_broken_disc
         p = _puzzle(id=1, channel_id=111, channel_name="tide", google_page_id="1", tags=[])
         chan = SimpleNamespace(id=111, name="tide", category=None, mention="<#111>",
                                position=0, type=discord.ChannelType.text)
-        group = SimpleNamespace(id=10, name="G", category_id=category_id,
-                                target_puzzle_id=None, group_code="G")
+        group = _row(id=10, name="G", category_id=category_id,
+                     target_puzzle_id=None, group_code="G")
         g_patch, h_patch = _patch_category_daos()
         with patch.object(ps.PuzzleJsonDb, "get_all_from_hunt", return_value=[p]), \
              patch.object(ps.TagGroupJsonDb, "get_all", return_value=[group]), \
+             patch.object(ps.PuzzleJsonDb, "get_solved_by_channel_ids",
+                          return_value={111: False}), \
              g_patch, h_patch:
             return asyncio.run(_service().reconcile(
                 _guild_with(channels=[chan]), _hunt(), apply=False, part=part))
@@ -2068,6 +2117,7 @@ def _orphans_of_both_kinds():
     return chan, guild, gcog, report
 
 
+@patch("bot.core.category_layout.channels_in_use", MagicMock(return_value=set()))
 def test_delete_orphans_discord_only_deletes_channels_and_no_tab():
     chan, guild, gcog, report = _orphans_of_both_kinds()
     svc = _service_with_gsheet(gcog)
@@ -2079,7 +2129,7 @@ def test_delete_orphans_discord_only_deletes_channels_and_no_tab():
     gcog.get_spreadsheet_id.assert_not_called()
 
 
-def test_delete_orphans_sheets_only_deletes_tabs_and_no_channel():
+def test_delete_orphans_sheets_only_deletes_tabs_and_no_channel(nothing_owns_a_tab):
     chan, _guild, gcog, report = _orphans_of_both_kinds()
     svc = _service_with_gsheet(gcog)
     deleted, failures = asyncio.run(
@@ -2233,3 +2283,599 @@ def test_a_refused_category_order_is_reported_and_the_run_goes_on(category_settl
     report, _, _ = _run_split("discord", apply=True)
     assert ("category order", "Missing Permissions") in report.failures
     assert report.orphan_channels == [(222, "stray")]
+
+
+# --- group chats (every group with its own category has one) -------------------
+
+def _world():
+    """Imported late: fake_guild pulls in the whole service."""
+    from tests.fake_guild import World
+    w = World()
+    w.svc.notifier = w.notifier
+    return w
+
+
+def _copies(w):
+    """get_all as the database answers it: fresh rows, which a later write to
+    the stored group does not change."""
+    w.group_db.get_all.side_effect = lambda hunt_id: [copy.copy(g) for g in w.groups]
+
+
+def _run_world(w, *, apply, part="discord"):
+    async def run():
+        report = await w.svc.reconcile(w.guild, w.hunt, apply=apply, part=part)
+        await w.settle()
+        return report
+    return asyncio.run(run())
+
+
+def _chat_actions(report):
+    return [(a.kind, a.target, a.detail) for a in report.actions
+            if a.kind.startswith("group_chat_")]
+
+
+def _channels(w):
+    return sorted((c.id, c.name, c.really_in, c.position) for c in w.guild.channels)
+
+
+def _welcomed(w):
+    """(group name, channel name) of each group welcome."""
+    return [(c.kwargs["tag_group"].name, c.kwargs["channel"].name)
+            for c in w.notifier.welcome.await_args_list if c.kwargs.get("puzzle") is None]
+
+
+def _old_style(w, id=1, name="Plum"):
+    """A group made before chats were stored: its chat is ``#<name>``."""
+    group = w.group(id, name, chat=False)
+    category = next(c for c in w.guild.categories if c.name == name)
+    old = w.guild.channel(name.lower(), category, id=id * 100)
+    old.position = -1
+    return group, old
+
+
+def _plain(w, id=3, name="Fern", spares=("banter", "notes")):
+    """A plain group with a category of its own and no chat stored."""
+    category = w.guild.category(name)
+    channels = [w.guild.channel(s, category) for s in spares]
+    w.guild.channel(ps.SOLVE_DIVIDER, category)
+    return w.group_row(id, name, category=category, chat=None), category, channels
+
+
+def test_group_chat_preview_lists_and_changes_nothing():
+    w = _world()
+    plum, old = _old_style(w)
+    w.group(2, "Olive", chat=False)
+    w.group(4, "Lime")
+    away = w.guild.get_channel(400)
+    away.category_id = away.really_in = w.general.id
+    with w.patched():
+        before = _channels(w)
+        report = _run_world(w, apply=False)
+    assert _chat_actions(report) == [
+        ("group_chat_rename", "Plum", "plum -> plum-general"),
+        ("group_chat_create", "Olive", "#olive-general"),
+        ("group_chat_move", "Lime", "#lime-general -> Lime"),
+    ]
+    assert _channels(w) == before
+    w.group_db.set_chat_channel.assert_not_called()
+    w.group_db.commit.assert_not_called()
+    w.puzzle_db.commit.assert_not_called()
+    w.notifier.welcome.assert_not_awaited()
+    assert plum.chat_channel_id == 0 and w.guild.moves == []
+    assert report.orphan_channels == []
+
+
+def test_group_chat_apply_makes_renames_and_then_finds_nothing():
+    w = _world()
+    plum, old = _old_style(w)
+    olive = w.group(2, "Olive", chat=False)
+    with w.patched():
+        _copies(w)
+        report = _run_world(w, apply=True)
+        again = _run_world(w, apply=True)
+    assert [k for k, _, _ in _chat_actions(report)] == ["group_chat_rename", "group_chat_create"]
+    assert report.failures == [] and report.orphan_channels == []
+    assert (old.name, plum.chat_channel_id) == ("plum-general", old.id)
+    made = w.guild.get_channel(olive.chat_channel_id)
+    assert made.name == "olive-general"
+    assert w.names_in("Olive")[0] == "olive-general"
+    assert len(w.names_in("Olive")) == 3
+    assert _welcomed(w) == [("Olive", "olive-general")]
+    assert again.actions == [] and again.failures == [] and again.orphan_channels == []
+
+
+def test_group_chat_deleted_by_hand_is_made_again():
+    w = _world()
+    plum = w.group(1, "Plum")
+    w.guild.channels.remove(w.guild.get_channel(100))
+    with w.patched():
+        report = _run_world(w, apply=True)
+    assert _chat_actions(report) == [("group_chat_create", "Plum", "#plum-general")]
+    assert plum.chat_channel_id != 100
+    assert w.guild.get_channel(plum.chat_channel_id).name == "plum-general"
+    assert w.names_in("Plum")[0] == "plum-general"
+
+
+@pytest.mark.parametrize("apply", [False, True])
+def test_group_chat_with_nothing_stored_is_adopted_not_duplicated_or_orphaned(apply):
+    w = _world()
+    plum, old = _old_style(w)
+    with w.patched():
+        _copies(w)
+        report = _run_world(w, apply=apply)
+    assert [k for k, _, _ in _chat_actions(report)] == ["group_chat_rename"]
+    assert report.orphan_channels == []
+    assert len(w.names_in("Plum")) == 3
+    assert plum.chat_channel_id == (old.id if apply else 0)
+
+
+def test_group_chat_is_not_made_for_a_meta_made_in_place():
+    w = _world()
+    plum = w.group(1, "Plum")
+    category = next(c for c in w.guild.categories if c.name == "Plum")
+    w.group(5, "Fern", home=category, chat=False)
+    with w.patched():
+        report = _run_world(w, apply=True)
+    assert _chat_actions(report) == []
+    assert [c for c in w.guild.channels if c.name == "fern-general"] == []
+    assert plum.chat_channel_id == 100
+
+
+@pytest.mark.parametrize("apply", [False, True])
+def test_group_chat_unclear_for_a_plain_group_names_the_channels(apply):
+    w = _world()
+    fern, _, spares = _plain(w)
+    with w.patched():
+        report = _run_world(w, apply=apply)
+    (kind, target, detail), = _chat_actions(report)
+    assert (kind, target) == ("group_chat_unclear", "Fern")
+    assert "#banter" in detail and "#notes" in detail
+    assert report.orphan_channels == []
+    assert fern.chat_channel_id == 0
+    assert w.names_in("Fern") == ["banter", "notes", ps.SOLVE_DIVIDER]
+    text = Puzzles._format_reconcile_report(report, applied=apply)
+    assert "Fern" in text and "#banter" in text and "#notes" in text
+
+
+def test_group_chat_unclear_is_for_plain_groups_only():
+    """A targeted group with nothing to adopt gets a new chat; the channels that
+    belong to nothing in its category are orphans, as they were."""
+    w = _world()
+    plum = w.group(1, "Plum", chat=False)
+    category = next(c for c in w.guild.categories if c.name == "Plum")
+    stray = w.guild.channel("banter", category)
+    with w.patched():
+        report = _run_world(w, apply=True)
+    assert _chat_actions(report) == [("group_chat_create", "Plum", "#plum-general")]
+    assert report.orphan_channels == [(stray.id, "banter")]
+    assert w.guild.get_channel(plum.chat_channel_id).name == "plum-general"
+
+
+@pytest.mark.parametrize("apply", [False, True])
+def test_group_chat_is_made_when_the_spares_are_puzzles_reconcile_relinks(apply):
+    w = _world()
+    fern, category, _ = _plain(w, spares=())
+    nut = w.puzzle(31, "Nut", category, {3: "none"})
+    fig = w.puzzle(32, "Fig", category, {3: "none"})
+    channels = [w.guild.get_channel(p.channel_id) for p in (nut, fig)]
+    nut.channel_id = fig.channel_id = 0
+    with w.patched():
+        report = _run_world(w, apply=apply)
+    assert [k for k, _, _ in _chat_actions(report)] == ["group_chat_create"]
+    assert sorted(c.name for c in channels) == ["fig", "nut"]
+
+
+def test_group_chat_keeps_its_number_while_the_plain_name_is_taken():
+    w = _world()
+    plum = w.group(1, "Plum")
+    chat = w.guild.get_channel(100)
+    chat.name = "plum-general-1"
+    category = next(c for c in w.guild.categories if c.name == "Plum")
+    other = w.puzzle(11, "Plum General", category, {1: "feeds"})
+    w.guild.get_channel(other.channel_id).name = "plum-general"
+    with w.patched():
+        report = _run_world(w, apply=True)
+        assert _chat_actions(report) == []
+        assert chat.name == "plum-general-1"
+        w.guild.get_channel(other.channel_id).name = "elsewhere"
+        other.name, other.channel_name = "Elsewhere", "elsewhere"
+        report = _run_world(w, apply=True)
+    assert _chat_actions(report) == [
+        ("group_chat_rename", "Plum", "plum-general-1 -> plum-general")]
+    assert (chat.name, plum.chat_channel_id) == ("plum-general", 100)
+
+
+@pytest.mark.parametrize("from_root", [False, True], ids=["another category", "no category"])
+def test_group_chat_outside_its_groups_categories_is_moved_home(from_root):
+    w = _world()
+    w.group(1, "Plum")
+    chat = w.guild.get_channel(100)
+    chat.category_id = chat.really_in = None if from_root else w.general.id
+    with w.patched():
+        report = _run_world(w, apply=True)
+        again = _run_world(w, apply=True)
+    assert _chat_actions(report) == [("group_chat_move", "Plum", "#plum-general -> Plum")]
+    assert report.failures == []
+    assert w.names_in("Plum")[0] == "plum-general"
+    assert again.actions == []
+
+
+def test_group_chat_in_a_split_groups_solved_category_stays():
+    w = _world()
+    plum = w.group(1, "Plum")
+    with w.patched():
+        solved = w.split(plum)
+        chat = w.guild.get_channel(100)
+        chat.category_id = chat.really_in = solved.id
+        report = _run_world(w, apply=True)
+    assert _chat_actions(report) == []
+    assert chat.really_in == solved.id
+
+
+def test_group_chat_of_a_folded_group_is_renamed_but_not_moved_or_made():
+    w = _world()
+    w.group(1, "Plum")
+    category = next(c for c in w.guild.categories if c.name == "Plum")
+    fern = w.group(5, "Fern", home=category)
+    w.guild.get_channel(500).name = "old-fern"
+    kiwi = w.group(6, "Kiwi", home=category, chat=False)
+    with w.patched():
+        report = _run_world(w, apply=True)
+    assert _chat_actions(report) == [
+        ("group_chat_rename", "Fern", "old-fern -> fern-general")]
+    assert w.category_of(fern.chat_channel_id) == "Plum"
+    assert w.guild.moves == []
+    assert kiwi.chat_channel_id == 0
+
+
+def test_group_chat_move_refused_leaves_the_chat_and_the_run_goes_on():
+    w = _world()
+    plum = w.group(1, "Plum")
+    olive = w.group(2, "Olive", chat=False)
+    chat = w.guild.get_channel(100)
+    chat.category_id = chat.really_in = w.general.id
+    chat.name = "old-plum"
+    w.guild.stuck.add(100)
+    with w.patched():
+        report = _run_world(w, apply=True)
+    assert [t for t, _ in report.failures] == ["group chat (Plum)"]
+    assert chat.really_in == w.general.id and plum.chat_channel_id == 100
+    assert chat.name == "plum-general"
+    assert w.guild.get_channel(olive.chat_channel_id).name == "olive-general"
+
+
+def test_group_chat_create_refused_is_reported_and_the_run_goes_on():
+    w = _world()
+    plum = w.group(1, "Plum", chat=False)
+    olive = w.group(2, "Olive", chat=False)
+    create = w.guild.create_text_channel
+
+    async def refuse_plum(name, **kw):
+        if name == "plum-general":
+            raise RuntimeError("Discord said no")
+        return await create(name, **kw)
+    w.guild.create_text_channel = refuse_plum
+    with w.patched():
+        report = _run_world(w, apply=True)
+    assert [t for t, _ in report.failures] == ["group chat (Plum)"]
+    assert plum.chat_channel_id == 0
+    assert w.guild.get_channel(olive.chat_channel_id).name == "olive-general"
+    assert _welcomed(w) == [("Olive", "olive-general")]
+
+
+def test_group_chat_rename_refused_is_reported_and_the_run_goes_on():
+    w = _world()
+    w.group(1, "Plum")
+    olive = w.group(2, "Olive", chat=False)
+    chat = w.guild.get_channel(100)
+    chat.name = "old-plum"
+    chat.edit = AsyncMock(side_effect=RuntimeError("Discord said no"))
+    with w.patched():
+        report = _run_world(w, apply=True)
+    assert [t for t, _ in report.failures] == ["group chat (Plum)"]
+    assert chat.name == "old-plum"
+    assert w.guild.get_channel(olive.chat_channel_id).name == "olive-general"
+
+
+def _meanwhile(w, change):
+    """Run *change* after the run has read the groups, before it gets to their
+    chats."""
+    chats = w.svc._reconcile_group_chats
+
+    async def changed_first(*args, **kwargs):
+        change()
+        return await chats(*args, **kwargs)
+    return patch.object(w.svc, "_reconcile_group_chats", new=changed_first)
+
+
+@pytest.mark.parametrize("what", ["deleted", "folded", "renamed"])
+def test_group_chat_step_acts_on_the_group_as_it_is_then(what):
+    w = _world()
+    olive = w.group(2, "Olive")
+    plum = w.group(1, "Plum", chat=False)
+    target = w.puzzle_db.get_by_attr(id=10)
+
+    def change():
+        if what == "deleted":
+            w.group_db.delete(plum.id)
+        elif what == "folded":
+            plum.category_id = target.channel_id
+        else:
+            plum.name = "Damson"
+    with w.patched():
+        _copies(w)
+        with _meanwhile(w, change):
+            report = _run_world(w, apply=True)
+    made = [c.name for c in w.guild.channels if c.name.endswith("-general")
+            and c.id != olive.chat_channel_id]
+    if what == "renamed":
+        assert made == ["damson-general"]
+        assert _chat_actions(report) == [("group_chat_create", "Damson", "#damson-general")]
+    else:
+        assert made == []
+        assert _chat_actions(report) == []
+    assert report.failures == []
+
+
+def test_group_chat_step_waits_for_the_groups_locks():
+    w = _world()
+    plum = w.group(1, "Plum", chat=False)
+
+    async def run():
+        async with puzzles_lock([plum.target_puzzle_id]):
+            task = asyncio.create_task(
+                w.svc.reconcile(w.guild, w.hunt, apply=True, part="discord"))
+            await asyncio.sleep(0.05)
+            waiting = not task.done() and plum.chat_channel_id == 0
+        await task
+        return waiting
+    with w.patched():
+        assert asyncio.run(run())
+    assert plum.chat_channel_id != 0
+
+
+def test_group_chats_of_an_archived_hunt_are_left_alone():
+    w = _world()
+    plum, old = _old_style(w)
+    w.group(2, "Olive", chat=False)
+    w.hunt.archived = 1
+    with w.patched():
+        before = _channels(w)
+        report = _run_world(w, apply=True)
+    assert _chat_actions(report) == []
+    assert [c for c in _channels(w) if c[1].endswith("-general")] == []
+    assert old.name == "plum"
+    assert old.id not in [cid for cid, _ in report.orphan_channels]
+    assert len(_channels(w)) == len(before)
+
+
+@pytest.mark.parametrize("apply", [False, True])
+def test_group_chat_still_to_be_adopted_is_not_relinked_to_a_puzzle(apply):
+    """The old chat ``#plum`` has the name a member puzzle Plum is looking for."""
+    w = _world()
+    category = w.guild.category("Plum")
+    old = w.guild.channel("plum", category)
+    w.guild.channel(ps.SOLVE_DIVIDER, category)
+    plum = w.group_row(3, "Plum", category=category, chat=None)
+    puzzle = w.puzzle(31, "Plum", category, {3: "none"})
+    w.guild.channels.remove(w.guild.get_channel(puzzle.channel_id))
+    puzzle.channel_id = 0
+    with w.patched():
+        report = _run_world(w, apply=apply)
+    assert "channel_relink" not in [a.kind for a in report.actions]
+    assert _chat_actions(report) == [("group_chat_rename", "Plum", "plum -> plum-general")]
+    assert puzzle.channel_id != old.id
+    assert plum.chat_channel_id == (old.id if apply else 0)
+
+
+@pytest.mark.parametrize("apply", [False, True])
+def test_group_chat_recorded_and_gone_is_made_again_for_a_plain_group_too(apply):
+    """Unclear is only for a group that never had a chat recorded."""
+    w = _world()
+    fern, _, spares = _plain(w)
+    fern.chat_channel_id = 4242
+    with w.patched():
+        report = _run_world(w, apply=apply)
+    assert _chat_actions(report) == [("group_chat_create", "Fern", "#fern-general")]
+    assert sorted(report.orphan_channels) == sorted((c.id, c.name) for c in spares)
+    if apply:
+        assert w.guild.get_channel(fern.chat_channel_id).name == "fern-general"
+        assert w.names_in("Fern")[0] == "fern-general"
+    else:
+        assert fern.chat_channel_id == 4242
+        assert w.names_in("Fern") == ["banter", "notes", ps.SOLVE_DIVIDER]
+
+
+@pytest.mark.parametrize("answer", ["there", "cannot say"])
+@pytest.mark.parametrize("apply", [False, True])
+def test_group_chat_missing_from_the_cache_is_not_made_again(apply, answer):
+    w = _world()
+    plum = w.group(1, "Plum")
+    w.guild.channels.remove(w.guild.get_channel(100))   # the cache only
+    w.guild.fetch_channel = AsyncMock(
+        side_effect=RuntimeError("Discord is down") if answer == "cannot say" else None)
+    with w.patched():
+        report = _run_world(w, apply=apply)
+    w.guild.fetch_channel.assert_awaited_once_with(100)
+    assert _chat_actions(report) == []
+    assert plum.chat_channel_id == 100
+    assert [c.name for c in w.guild.channels if c.name == "plum-general"] == []
+    assert [t for t, _ in report.failures] == (
+        ["group chat (Plum)"] if answer == "cannot say" else [])
+
+
+def _strayed_puzzles(w, group, *names):
+    """Member puzzles of *group* whose channels sit in General."""
+    category = next(c for c in w.guild.categories if c.name == group.name)
+    for i, name in enumerate(names):
+        puzzle = w.puzzle(group.id * 10 + 1 + i, name, category, {group.id: "feeds"})
+        channel = w.guild.get_channel(puzzle.channel_id)
+        channel.category_id = channel.really_in = w.general.id
+
+
+def _on_the_server(w, name):
+    """The channel names of *name*, in the order Discord has them."""
+    category = next(c for c in w.guild.categories if c.name == name)
+    return [c.name for c in sorted((c for c in w.guild.channels if c.really_in == category.id),
+                                   key=lambda c: (c.position, c.id))]
+
+
+def _cache_late_on_create(w):
+    """A channel just made is not in the cache until its event arrives."""
+    create = w.guild.create_text_channel
+
+    async def made_unseen(name, **kw):
+        made = await create(name, **kw)
+        made.category_id = None
+
+        def show():
+            made.category_id = made.really_in
+        w.guild.event(show)
+        return made
+    w.guild.create_text_channel = made_unseen
+
+
+def _assert_plum_in_order(w):
+    names = _on_the_server(w, "Plum")
+    assert names[0] == "plum-general"
+    assert "plum" in names[1]                      # the meta, glyphs and all
+    assert names[2:] == ["aa", "bb", "cc", ps.SOLVE_DIVIDER]
+
+
+@pytest.mark.parametrize("lag", [0, 0.05])
+@pytest.mark.parametrize("what", ["made", "moved"])
+def test_group_chat_and_strayed_puzzles_land_in_order_on_a_slow_cache(what, lag):
+    w = _world()
+    plum = w.group(1, "Plum", chat=what == "moved")
+    _strayed_puzzles(w, plum, "Aa", "Bb", "Cc")
+    if what == "moved":
+        chat = w.guild.get_channel(100)
+        chat.category_id = chat.really_in = w.general.id
+    w.guild.lag = lag
+    if lag:
+        _cache_late_on_create(w)
+    with w.patched():
+        report = _run_world(w, apply=True)
+        again = _run_world(w, apply=True)
+    assert report.failures == []
+    _assert_plum_in_order(w)
+    assert again.actions == [] and again.failures == []
+
+
+def test_group_chat_leaving_a_category_being_placed_keeps_its_place_in_its_own():
+    """The cache still shows the chat in Olive's category while Olive's strayed
+    puzzle is placed there."""
+    w = _world()
+    plum = w.group(1, "Plum")
+    olive = w.group(2, "Olive")
+    _strayed_puzzles(w, plum, "Aa", "Bb", "Cc")
+    _strayed_puzzles(w, olive, "Dd")
+    chat = w.guild.get_channel(100)
+    category = next(c for c in w.guild.categories if c.name == "Olive")
+    chat.category_id = chat.really_in = category.id
+    # Newer than Olive's own channels, so it sorts after them on a tie.
+    chat.id = plum.chat_channel_id = 9999
+    w.guild.lag = 0.05
+    with w.patched():
+        report = _run_world(w, apply=True)
+        again = _run_world(w, apply=True)
+    assert report.failures == []
+    _assert_plum_in_order(w)
+    assert again.actions == []
+
+
+@pytest.mark.parametrize("apply", [False, True])
+def test_group_chat_moved_home_is_named_for_the_category_it_goes_to(apply):
+    w = _world()
+    plum = w.group(1, "Plum")
+    chat = w.guild.get_channel(100)
+    chat.category_id = chat.really_in = w.general.id
+    category = next(c for c in w.guild.categories if c.name == "Plum")
+    other = w.puzzle(11, "Plum General", category, {plum.id: "feeds"})
+    w.guild.get_channel(other.channel_id).name = "plum-general"
+    with w.patched():
+        report = _run_world(w, apply=apply)
+    assert _chat_actions(report) == [
+        ("group_chat_move", "Plum", "#plum-general -> Plum"),
+        ("group_chat_rename", "Plum", "plum-general -> plum-general-1")]
+    assert chat.name == ("plum-general-1" if apply else "plum-general")
+
+
+@pytest.mark.parametrize("failure", ["busy", "error"])
+def test_group_chat_step_that_fails_leaves_no_likely_chat_an_orphan(failure):
+    w = _world()
+    _, _, spares = _plain(w)
+    stub = (AsyncMock(return_value=GROUP_BUSY) if failure == "busy"
+            else AsyncMock(side_effect=RuntimeError("database gone")))
+    with w.patched(), patch.object(ps, "run_group_locked", new=stub):
+        report = _run_world(w, apply=True)
+    assert [t for t, _ in report.failures] == ["group chat (Fern)"]
+    assert report.orphan_channels == []
+
+
+@pytest.mark.parametrize("apply", [False, True])
+def test_group_chat_whose_channels_cannot_be_read_is_one_failure(apply):
+    """The database fails for Fern's channels alone: Fern is a failure line, none
+    of its channels is an orphan, and the groups after it are still mended."""
+    w = _world()
+    fern, _, spares = _plain(w)
+    olive = w.group(4, "Olive", chat=False)
+    stray = w.guild.channel("stray", next(c for c in w.guild.categories if c.name == "Olive"))
+    real = group_chat.spare_channels
+
+    def spare_channels(guild, group, taken=frozenset()):
+        if group.id == fern.id:
+            raise RuntimeError("database gone")
+        return real(guild, group, taken)
+    with w.patched():
+        _copies(w)
+        with patch.object(group_chat, "adoptable", return_value={}), \
+                patch.object(group_chat, "spare_channels", spare_channels):
+            report = _run_world(w, apply=apply)
+    assert report.failures == [("group chat (Fern)", "database gone")]
+    assert [c for c in report.orphan_channels if c[1] != "stray"] == []
+    assert report.orphan_channels == [(stray.id, "stray")]
+    assert ("group_chat_create", "Olive", "#olive-general") in _chat_actions(report)
+    assert bool(olive.chat_channel_id) is apply
+    assert all(w.guild.get_channel(c.id) for c in spares)
+
+
+def test_group_chat_step_waits_for_a_group_still_being_made():
+    """create_tag_group commits the row, then makes the chat, all under the
+    hunt's create lock."""
+    w = _world()
+    plum = w.group(1, "Plum", chat=False)
+    rows = w.group_db.get_by_attr.side_effect
+    w.group_db.get_by_attr.side_effect = lambda **kw: copy.copy(rows(**kw))
+    category = next(c for c in w.guild.categories if c.name == "Plum")
+
+    async def run():
+        async with hunt_create_lock(w.hunt.id):
+            task = asyncio.create_task(
+                w.svc.reconcile(w.guild, w.hunt, apply=True, part="discord"))
+            await asyncio.sleep(0.05)
+            made = w.guild.channel("plum-general", category, id=100)
+            w.group_db.set_chat_channel(plum.id, made.id)
+        return await task
+    with w.patched():
+        report = asyncio.run(run())
+    assert [c.name for c in w.guild.channels if c.name.startswith("plum-general")] == [
+        "plum-general"]
+    assert "group_chat_create" not in [a.kind for a in report.actions]
+    assert plum.chat_channel_id == 100
+
+
+@pytest.mark.parametrize("apply", [False, True])
+def test_group_chat_reply_says_what_needs_a_person_and_fits_discord(apply):
+    w = _world()
+    for i in range(12):
+        _plain(w, id=20 + i, name=f"Group{i}",
+               spares=[f"{i}-{n}-" + "x" * 80 for n in range(8)])
+    with w.patched():
+        report = _run_world(w, apply=apply)
+    assert len(_chat_actions(report)) == 12
+    assert all(d.endswith("and 3 more") for _, _, d in _chat_actions(report))
+    text = Puzzles._format_reconcile_report(report, applied=apply)
+    assert len(text) < 2000
+    assert "group_chat_unclear: 12 (nothing done, needs a person)" in text
+    assert "7 more groups" in text

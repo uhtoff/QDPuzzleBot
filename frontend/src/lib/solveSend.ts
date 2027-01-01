@@ -34,14 +34,14 @@ export interface SolveSendDeps {
     solved: boolean;
     /** The line the server chose for a full solve; the result toast ends with it. */
     line?: string;
-    sheet_warning?: string;
+    warning?: string;
   }>;
   /** Show the in-progress toast. */
   progress(id: string, message: string): void;
   /** Turn the in-progress toast into the result. */
   done(id: string, message: string, color: "green" | "blue"): void;
   hide(id: string): void;
-  sheetWarning(data: unknown): void;
+  showWarning(data: unknown): void;
   error(e: unknown): void;
   /** Reopen the solve window with this draft; false when it can't (it is showing
    *  another puzzle, or its host has gone). */
@@ -76,7 +76,7 @@ export async function sendSolve(req: SolveRequest, deps: SolveSendDeps): Promise
         ? `Added answer to "${req.name}"`
         : `Marked "${req.name}" partially solved`;
     deps.done(id, message, data.solved ? "green" : "blue");
-    deps.sheetWarning(data);
+    deps.showWarning(data);
   } catch (e) {
     deps.hide(id);
     const isShort = e instanceof ApiError && e.slug === "answers_short";

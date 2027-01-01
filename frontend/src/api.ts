@@ -4,6 +4,7 @@ import { subscribeActivity } from "./hooks/activityStream";
 import { applyMarkupChange, mergeFetched, patchMark, pendingMark, pendingToken, replaceMark, settleMark, withMark, withoutMark, type MarkPatch, type MarkPayload, type MarkupChange } from "./lib/markupCache";
 import { onAuthLost } from "./queryClient";
 import type { GivenOp } from "./lib/givenMatching";
+import type { ChangeTypePreview, ChangeTypeResult, OnTarget } from "./lib/changeType";
 import type {
   AdminHunt,
   RoleChoice, ActivityEvent, GivenAnswer, BoardGroup, CanvasRegion, ChatMessage, EvidenceItem, Guild, GuildSettingsPatch, GuildSettingsResponse, HuntCanvas, HuntDetail, HuntList, MarkStyle, MediaMark, PuzzleImage, RegionRole, RegionShape, RollupAnswers, CompleteResult, SetupResult, SetupStatus, TeamHuntDetail, TeamHuntSummary, User } from "./types";
@@ -11,6 +12,7 @@ import type { LoadPanel, LoadServer } from "./lib/loadChart";
 import type { SiteInfo } from "./lib/siteInfo";
 import { withEvidenceUsed } from "./lib/evidenceUsed";
 import { cutShortPrompt } from "./lib/answers";
+import { withPriorityApplied } from "./lib/priority";
 import { notifyError } from "./util";
 
 function csrfToken(): string {
@@ -164,6 +166,10 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
       return "Someone is typing in that tab, so it was left where it is. Try again in a moment.";
     case "puzzle_has_no_sheet":
       return "That puzzle has no sheet of its own yet, so a tab can't be put with it.";
+    case "template_not_found":
+      return "That template isn't there any more. Refresh and pick from the list.";
+    case "template_failed":
+      return "Google Sheets refused the copy, so nothing was added. Try again shortly.";
     case "register_failed":
       return "Google Sheets refused the change, so the tab was left as it was. Try again shortly.";
     case "gsheet_unavailable":
@@ -180,6 +186,8 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
       return "That puzzle is already this group's target.";
     case "target_changed":
       return "This group's target changed while you were choosing — nothing was changed. Refresh and try again.";
+    case "no_category_keep_only":
+      return "This group has no Discord category of its own, so its puzzle can only be kept. Nothing was changed.";
     case "target_elsewhere":
       return "That puzzle is already another group's target, and a puzzle can only be the target of one group.";
     case "is_mini":
@@ -199,9 +207,11 @@ export function friendlyError(d: { error?: string; retry_after?: number; detail?
     case "not_a_meta":
       return "Only a meta, capstone or runaround can have its own category.";
     case "bad_destination":
-      return "That group has no Discord category to fold into — pick another.";
+      return d.message || "That group has no Discord category to fold into — pick another.";
     case "same_group":
       return "Pick a different group to fold into.";
+    case "destination_full":
+      return "The Discord category that group is in is full, and belongs to another group. Give that group its own category first, or pick another.";
     case "would_overflow":
       return "That category would overflow and split.";
     case "guild_unavailable":
@@ -473,6 +483,27 @@ export function useAddSheet(uid: string) {
   });
 }
 
+/** A ready-made sheet for a type of puzzle: a tab of the site's template workbook. */
+export type SheetTemplate = { id: string; name: string };
+
+/** The templates on offer, the same for every hunt. The bot remembers them for five minutes too. */
+export function useSheetTemplates() {
+  return useQuery({
+    queryKey: ["sheet-templates"],
+    queryFn: () => apiGet<{ templates: SheetTemplate[] }>("/api/sheet-templates").then((r) => r.templates),
+    staleTime: 5 * 60_000,
+  });
+}
+
+export function useAddTemplate(uid: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ puzzleId, template }: { puzzleId: number; template: string }) =>
+      apiSend<{ ok: boolean }>(`/api/puzzles/${puzzleId}/sheets`, "POST", { template }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
+  });
+}
+
 type ListedSheets = { sheets?: { id: number }[]; mini_puzzles?: ListedSheets[] };
 type SheetsOnBoard = { board?: { puzzles: ListedSheets[] }[]; hunt_sheets?: { id: number }[] };
 
@@ -606,7 +637,7 @@ export function useConvertToMeta(uid: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (puzzleId: number) =>
-      apiSend<{ ok: boolean; sheet_warning?: string }>(
+      apiSend<{ ok: boolean; warning?: string }>(
         `/api/puzzles/${puzzleId}/convert-to-meta`, "POST",
       ),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
@@ -618,7 +649,7 @@ export function useRenamePuzzle(uid: string) {
   return useMutation({
     mutationFn: ({ puzzleId, name, acceptChannelSuffix }:
                  { puzzleId: number; name: string; acceptChannelSuffix?: boolean }) =>
-      apiSend<{ ok: boolean; sheet_warning?: string }>(
+      apiSend<{ ok: boolean; warning?: string }>(
         `/api/puzzles/${puzzleId}/rename`, "POST",
         acceptChannelSuffix ? { name, accept_channel_suffix: true } : { name },
       ),
@@ -640,11 +671,40 @@ export function useRenameGroup(uid: string) {
 export function useChangeGroupType(uid: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ tagGroupId, type }: { tagGroupId: number; type: string }) =>
-      apiSend<{ ok: boolean; summary?: string; sheet_warning?: string }>(
-        `/api/tag_groups/${tagGroupId}/change-type`, "POST", { type },
+    // onTarget: what happens to the group's target when it becomes a plain Group.
+    // expectedTargetId goes with "delete": the puzzle the dialog named, so the server
+    // refuses when the target has since changed.
+    // keptPuzzleId / newTarget: a plain group's choice of target (neither: the server's).
+    mutationFn: ({ tagGroupId, type, onTarget, expectedTargetId, keptPuzzleId, newTarget }: {
+      tagGroupId: number; type: string; onTarget?: OnTarget; expectedTargetId?: number;
+      keptPuzzleId?: number; newTarget?: boolean;
+    }) =>
+      // deleted: present only when a delete was tried; whether the puzzle went.
+      apiSend<ChangeTypeResult & { ok: boolean; summary?: string; warning?: string }>(
+        `/api/tag_groups/${tagGroupId}/change-type`, "POST",
+        { type, on_target: onTarget, expected_target_id: expectedTargetId,
+          kept_puzzle_id: keptPuzzleId, new_target: newTarget },
       ),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
+    // The target, or the chosen puzzle, changed while the dialog was open: re-read the board.
+    onError: (err) => {
+      if (err instanceof ApiError && (err.slug === "target_changed" || err.slug === "choice_changed")) {
+        void qc.invalidateQueries({ queryKey: ["hunt", uid] });
+      }
+    },
+  });
+}
+
+/** What may happen to a group's target when the group becomes a plain Group. */
+export function useChangeTypePreview(tagGroupId: number) {
+  return useQuery({
+    queryKey: ["change-type-preview", tagGroupId],
+    queryFn: () => apiGet<ChangeTypePreview>(`/api/tag_groups/${tagGroupId}/change-type/preview`),
+    // Always read on open: the target, and whether people have posted, can change.
+    staleTime: 0,
+    gcTime: 0,
+    // The dialog is open and waiting: say it failed after one more try, not three.
+    retry: 1,
   });
 }
 
@@ -658,7 +718,7 @@ export function useMakeGroupTarget(uid: string) {
       expectedTargetId: number | null;
     }) =>
       // deleted/delete_note: present only when old_target "delete" ran.
-      apiSend<{ ok: boolean; summary?: string; sheet_warning?: string; deleted?: boolean;
+      apiSend<{ ok: boolean; summary?: string; warning?: string; deleted?: boolean;
                 delete_note?: string }>(
         `/api/tag_groups/${tagGroupId}/make-target`, "POST",
         { puzzle_id: puzzleId, old_target: oldTarget, expected_target_id: expectedTargetId,
@@ -703,6 +763,7 @@ export function useExtractCategory(uid: string) {
         category_name: string;
         /** Present only when a file of its own was asked for too. */
         own_file?: { ok: boolean; url?: string | null; error?: string; message?: string };
+        warning?: string;
       }>(
         `/api/tag_groups/${tagGroupId}/extract-category`, "POST", ownFile ? { own_file: true } : undefined,
       ),
@@ -725,7 +786,7 @@ export function useConsolidateCategory(uid: string) {
       /** Also move tabs that are already in another group's file (their links change). */
       movePlacedSheets?: boolean;
     }) =>
-      apiSend<{ ok: boolean; destination_name: string; sheets: number }>(
+      apiSend<{ ok: boolean; destination_name: string; sheets: number; warning?: string }>(
         `/api/tag_groups/${tagGroupId}/consolidate`, "POST",
         { destination_tag_group_id: destinationTagGroupId, force, move_placed_sheets: movePlacedSheets },
       ),
@@ -784,7 +845,38 @@ export function useUpdatePuzzle(uid: string) {
   return useMutation({
     mutationFn: ({ puzzleId, patch }: { puzzleId: number; patch: PuzzlePatch }) =>
       apiSend<{ ok: boolean }>(`/api/puzzles/${puzzleId}`, "PATCH", patch),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
+    onMutate: ({ puzzleId, patch }) =>
+      patch.priority ? showPriority(qc, uid, { puzzleId }, patch.priority) : undefined,
+    onError: (_e, _v, ctx) => {
+      if (ctx?.previous) qc.setQueryData(["hunt", uid], ctx.previous);
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
+  });
+}
+
+/** Show a picked priority now; returns the board to go back to if it is refused. */
+async function showPriority(
+  qc: QueryClient, uid: string, on: { puzzleId: number } | { groupId: number }, priority: string,
+) {
+  await qc.cancelQueries({ queryKey: ["hunt", uid] });
+  const previous = qc.getQueryData<HuntDetail>(["hunt", uid]);
+  if (previous?.board) {
+    qc.setQueryData(["hunt", uid], { ...previous, board: withPriorityApplied(previous.board, on, priority) });
+  }
+  return { previous };
+}
+
+/** A group's priority: its target's, or a plain group's own. */
+export function useSetGroupPriority(uid: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ groupId, priority }: { groupId: number; priority: string }) =>
+      apiSend<{ ok: boolean }>(`/api/tag_groups/${groupId}/priority`, "POST", { priority }),
+    onMutate: ({ groupId, priority }) => showPriority(qc, uid, { groupId }, priority),
+    onError: (_e, _v, ctx) => {
+      if (ctx?.previous) qc.setQueryData(["hunt", uid], ctx.previous);
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
   });
 }
 
@@ -812,7 +904,7 @@ export function useSolvePuzzle(uid: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ puzzleId, solution, mode, allowShort, backsolved }: { puzzleId: number; solution: string; mode?: SolveMode; allowShort?: boolean; backsolved?: boolean }) =>
-      apiSend<{ ok: boolean; solution: string; solved: boolean; line?: string; sheet_warning?: string }>(
+      apiSend<{ ok: boolean; solution: string; solved: boolean; line?: string; warning?: string }>(
         `/api/puzzles/${puzzleId}/solve`,
         "POST",
         {
@@ -1185,7 +1277,7 @@ export function useDeleteMini(uid: string) {
   return useMutation({
     // Nested under the parent: the server checks the mini really is its child.
     mutationFn: ({ parentId, miniId }: { parentId: number; miniId: number }) =>
-      apiSend<{ ok: boolean; sheet_warning?: string }>(
+      apiSend<{ ok: boolean; warning?: string }>(
         `/api/puzzles/${parentId}/minis/${miniId}`,
         "DELETE"
       ),
@@ -1199,7 +1291,7 @@ export function useDeleteMinis(uid: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (puzzleId: number) =>
-      apiSend<{ ok: boolean; deleted: number; sheet_warning?: string }>(
+      apiSend<{ ok: boolean; deleted: number; warning?: string }>(
         `/api/puzzles/${puzzleId}/minis`,
         "DELETE"
       ),
@@ -1259,7 +1351,7 @@ export function retagRequest({ puzzleId, metaCode, mode, edge }: {
   mode: RetagMode;
   edge?: EdgeType;
 }) {
-  return apiSend<{ ok: boolean; sheet_warning?: string }>(`/api/puzzles/${puzzleId}/meta`, "POST", {
+  return apiSend<{ ok: boolean; warning?: string }>(`/api/puzzles/${puzzleId}/meta`, "POST", {
     group_code: metaCode,
     mode,
     ...(edge ? { edge } : {}),
@@ -1282,7 +1374,7 @@ export function placeAnswerRequest({ puzzleId, answerId, groupCode, mode }: {
   groupCode?: string;
   mode: PlaceMode | "clear";
 }) {
-  return apiSend<{ ok: boolean; sheet_warning?: string }>(
+  return apiSend<{ ok: boolean; warning?: string }>(
     `/api/puzzles/${puzzleId}/answers/${answerId}/placement`,
     "POST",
     mode === "clear" ? { mode } : { group_code: groupCode, mode },
@@ -1303,7 +1395,7 @@ export function feedsNothingRequest({ puzzleId, on, answerId }: {
   on: boolean;
   answerId: number | null;
 }) {
-  return apiSend<{ ok: boolean; sheet_warning?: string }>(`/api/puzzles/${puzzleId}/feeds_nothing`, "POST", {
+  return apiSend<{ ok: boolean; warning?: string }>(`/api/puzzles/${puzzleId}/feeds_nothing`, "POST", {
     on,
     answer_id: answerId,
   });
@@ -1340,16 +1432,23 @@ export function useSetExpectedFeedingAnswers(uid: string) {
 export interface ConvertPreview {
   orphan_count: number;
   orphan_feeders: { id: number; name: string }[];
+  /** People have posted in the group's general chat, which is deleted with the group. */
+  chat_used: boolean;
 }
 
 /** Read-only preview for the convert-to-feeder confirm dialog: how many feeders
- * (and which) demoting this metapuzzle would orphan. Only fetched while enabled. */
+ * (and which) demoting this metapuzzle would orphan, and whether the group's chat has
+ * been used. Only fetched while enabled. */
 export function useConvertToFeederPreview(puzzleId: number | null, enabled: boolean) {
   return useQuery({
     queryKey: ["convert-preview", puzzleId],
     queryFn: () =>
       apiGet<ConvertPreview>(`/api/puzzles/${puzzleId}/convert-to-feeder/preview`),
     enabled: enabled && puzzleId != null,
+    // As useChangeTypePreview: always read on open, and quick to say it failed.
+    staleTime: 0,
+    gcTime: 0,
+    retry: 1,
   });
 }
 
@@ -1357,7 +1456,7 @@ export function useConvertToFeeder(uid: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (puzzleId: number) =>
-      apiSend<{ ok: boolean; orphaned?: number; sheet_warning?: string }>(
+      apiSend<{ ok: boolean; orphaned?: number; warning?: string }>(
         `/api/puzzles/${puzzleId}/convert-to-feeder`,
         "POST"
       ),
@@ -1369,7 +1468,7 @@ export function useConvertToCapstone(uid: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (puzzleId: number) =>
-      apiSend<{ ok: boolean; sheet_warning?: string }>(
+      apiSend<{ ok: boolean; warning?: string }>(
         `/api/puzzles/${puzzleId}/convert-to-capstone`, "POST",
       ),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
@@ -1380,7 +1479,7 @@ export function useConvertToRunaround(uid: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (puzzleId: number) =>
-      apiSend<{ ok: boolean; sheet_warning?: string }>(
+      apiSend<{ ok: boolean; warning?: string }>(
         `/api/puzzles/${puzzleId}/convert-to-runaround`, "POST",
       ),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
@@ -1391,7 +1490,7 @@ export function useDeletePuzzle(uid: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (puzzleId: number) =>
-      apiSend<{ ok: boolean; sheet_warning?: string }>(`/api/puzzles/${puzzleId}`, "DELETE"),
+      apiSend<{ ok: boolean; warning?: string }>(`/api/puzzles/${puzzleId}`, "DELETE"),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
   });
 }
@@ -1440,6 +1539,13 @@ export interface ReconcileResult {
   stray_files: { id: string; name: string; url: string | null }[];
   failures: { target: string; error: string }[];
   deleted: number;
+  // The orphan delete: channels and tabs it left because they belong to something now, and
+  // whether it stopped because it could not check that.
+  kept_channels?: number;
+  kept_tabs?: number;
+  in_use_unknown?: boolean;
+  // How many the orphan delete could not delete; they stay listed.
+  failed?: number;
   // The half that was run; the server echoes it.
   part?: ReconcilePart;
 }

@@ -142,7 +142,7 @@ def with_minis_lock_ids(puzzle_id):
     return {puzzle_id} | {m.id for m in PuzzleJsonDb.get_minis(puzzle_id)}
 
 
-def convert_lock_ids(*, puzzle_id=None, tag_group=None):
+def convert_lock_ids(*, puzzle_id=None, tag_group=None, target_minis=False):
     """Every puzzle id a convert must hold to mutate a group: the group's members
     (which include its target -- the target carries a `target` self-edge row) plus
     the puzzle being converted, whether or not it is grouped yet.
@@ -152,6 +152,9 @@ def convert_lock_ids(*, puzzle_id=None, tag_group=None):
     wedge each other (H5). Pass `puzzle_id` for the puzzle-keyed converts and
     `tag_group` for the group-keyed one; a bare puzzle with no group yet yields
     just itself.
+
+    `target_minis=True`, for a convert that DELETES the group's target: its minis
+    too, which are not among the members (with_minis_lock_ids has the rule).
 
     Imports the DAOs locally, matching the web edges (`from bot.store import ...`
     inside the handler): this module is imported by nearly everything and must not
@@ -173,6 +176,8 @@ def convert_lock_ids(*, puzzle_id=None, tag_group=None):
     if tag_group is not None:
         if tag_group.target_puzzle_id:
             ids.add(tag_group.target_puzzle_id)
+            if target_minis:
+                ids |= with_minis_lock_ids(tag_group.target_puzzle_id)
         ids.update(p.id for p in PuzzleJsonDb.get_all_from_tag_group(tag_group.id))
     return ids
 
@@ -209,7 +214,12 @@ async def hunt_create_lock(hunt_id):
     channel and with_puzzle_mutex already holds the group's target. That order is
     strictly one-way -- puzzle lock -> hunt_create_lock -> layout_lock/rollup_lock
     -- because nothing acquires a puzzle lock while holding this one, so it adds
-    no cycle. Keep it that way: acquiring a puzzle lock inside this would."""
+    no cycle. Keep it that way: acquiring a puzzle lock inside this would.
+
+    !reconcile's group chat step holds it too (after the group's locks, before
+    layout_lock), so it never sees a group whose chat is still being made. So does
+    its orphan delete, for one channel at a time (before layout_lock) or one tab at a
+    time (after register_lock)."""
     async with _HUNT_CREATE_LOCKS[hunt_id]:
         yield
 
@@ -232,7 +242,7 @@ GROUP_DONE = object()  # run_group_locked: done(fresh) was true, nothing was run
 
 
 async def run_group_locked(tag_group_id, body, *, extra_ids=frozenset(), initial=None,
-                           done=None):
+                           done=None, target_minis=False):
     """Take puzzles_lock(convert_lock_ids(tag_group=...) | extra_ids) + group_lock
     ONCE, re-read the group under them, re-take (up to TYPE_CHANGE_LOCK_TRIES) when
     the membership grew while waiting, then `return await body(fresh_group)`.
@@ -246,7 +256,9 @@ async def run_group_locked(tag_group_id, body, *, extra_ids=frozenset(), initial
     omitted the group is read here. `done(fresh)`, when given, is checked on the
     re-read group BEFORE the membership check (a finished group must not force a
     retake) and yields GROUP_DONE. Returns GROUP_MISSING if the group is gone,
-    GROUP_BUSY when the tries run out. Imports the DAO locally, like convert_lock_ids."""
+    GROUP_BUSY when the tries run out. `target_minis=True` when `body` deletes the
+    group's target: its minis are held, and looked for again under the lock, as the
+    members are. Imports the DAO locally, like convert_lock_ids."""
     from bot.store import TagGroupJsonDb
 
     extra = set(extra_ids)
@@ -254,14 +266,15 @@ async def run_group_locked(tag_group_id, body, *, extra_ids=frozenset(), initial
     if tag_group is None:
         return GROUP_MISSING
     for _attempt in range(TYPE_CHANGE_LOCK_TRIES):
-        held = convert_lock_ids(tag_group=tag_group) | extra
+        held = convert_lock_ids(tag_group=tag_group, target_minis=target_minis) | extra
         async with puzzles_lock(held), group_lock(tag_group_id):
             fresh = TagGroupJsonDb.get_by_attr(id=tag_group_id)
             if fresh is None:
                 return GROUP_MISSING
             if done is not None and done(fresh):
                 return GROUP_DONE
-            if (convert_lock_ids(tag_group=fresh) | extra) <= held:
+            needed = convert_lock_ids(tag_group=fresh, target_minis=target_minis) | extra
+            if needed <= held:
                 return await body(fresh)
             tag_group = fresh
     return GROUP_BUSY
@@ -284,9 +297,11 @@ async def hunt_sheet_lock(hunt_id):
 
 @asynccontextmanager
 async def register_lock(hunt_id):
-    """Serialize registering hand-added tabs in one hunt (sheet_ops.register_tab,
-    its only user). ORDER: this lock FIRST, then the puzzle's or the hunt sheet
-    lock; nothing that holds either ever asks for this one, so there is no cycle."""
+    """Serialize registering hand-added tabs in one hunt (sheet_ops.register_tab)
+    with each other and with !reconcile's orphan delete, which holds it for one tab
+    at a time. ORDER: this lock FIRST, then the puzzle's, the hunt sheet lock or
+    hunt_create_lock; nothing that holds one of those ever asks for this one, so
+    there is no cycle."""
     async with _REGISTER_LOCKS[hunt_id]:
         yield
 

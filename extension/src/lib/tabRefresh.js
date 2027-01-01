@@ -33,6 +33,7 @@ export function blankTab({ tab, registry, failures, failedFor, lookupGen, ports,
 export function pageEntryValid(entry, { target, source, remembered }) {
   if (!entry) return false;
   if (target?.general) return huntCacheValid(entry, target.huntUid);
+  if (target?.groupId) return entry.keyedGroup === target.groupId;
   if (target) {
     const parsed = target.sheetUrl ? parseSheetUrl(target.sheetUrl) : null;
     return parsed ? cacheValid(entry, parsed, true) : entry.keyed === target.puzzleId;

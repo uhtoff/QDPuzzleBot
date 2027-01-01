@@ -100,7 +100,7 @@ async def test_clear_continues_past_a_sheet_refresh_failure(web):
     web.cog.service.unplace_answer.side_effect = [
         SheetRefreshError(failed_group_ids=[1]), None]
     status, body = await _post(web, {"mode": "clear"})
-    assert status == 200 and body["ok"] is True and body["sheet_warning"]
+    assert status == 200 and body["ok"] is True and body["warning"]
     ids = [c.args[1].id for c in web.cog.service.unplace_answer.await_args_list]
     assert ids == [1, 2]
 
@@ -158,7 +158,7 @@ async def test_service_errors_map_to_slugs(web):
 async def test_sheet_refresh_failure_is_a_warning(web):
     web.cog.service.place_answer.side_effect = SheetRefreshError(failed_group_ids=[1])
     status, body = await _post(web, {"group_code": "GA", "mode": "add"})
-    assert status == 200 and body["ok"] is True and body["sheet_warning"]
+    assert status == 200 and body["ok"] is True and body["warning"]
     web.audit.assert_awaited()
 
 

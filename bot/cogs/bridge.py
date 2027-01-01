@@ -7,7 +7,7 @@ import aiohttp
 import discord
 from discord.ext import commands
 
-from bot.store import MessageDb
+from bot.store import MessageDb, TagGroupJsonDb
 from bot.core.channel_relay import is_relay_webhook
 from bot.core.mentions import resolve_mentions
 from bot.core.message_media import media_root, attachment_relpath, download_attachment
@@ -26,7 +26,8 @@ _REFRESH_SECONDS = 60
 
 
 class MessageBridge(commands.Cog):
-    """Forward-only mirror of hunt puzzle-channel messages into the web DB.
+    """Forward-only mirror of hunt channel messages into the web DB: puzzle
+    channels, hunts' general channels and groups' general chats.
 
     Capture is inbound-only (gateway push events), so it makes no REST calls and
     consumes no rate-limit buckets. All DB writes and attachment downloads run on
@@ -40,11 +41,16 @@ class MessageBridge(commands.Cog):
         self._refresher: asyncio.Task | None = None
         self._session: aiohttp.ClientSession | None = None
         self._puzzle_channels: set[int] = set()
-        self._non_puzzle_channels: set[int] = set()  # negative cache for the lazy gate
+        self._unmirrored_channels: set[int] = set()  # negative cache for the lazy gate
         # Hunt general channels (hunts.channel_id), mirrored for the chat
         # extension's dashboard view. Kept apart from _puzzle_channels: they are
         # not puzzles, and the first-welcome skip must never apply to them.
         self._hunt_channels: set[int] = set()
+        # Groups' general chats (tag_group.chat_channel_id). Like hunt channels:
+        # not puzzles, and mirrored from their first message.
+        self._group_channels: set[int] = set()
+        # channel id -> the lookup in flight for it (see _is_bridged_channel)
+        self._lookups: "dict[int, asyncio.Task[None]]" = {}
         self._seen_channels: set[int] = set()  # channels whose first message we've already judged
 
     async def cog_load(self):
@@ -53,11 +59,15 @@ class MessageBridge(commands.Cog):
             return
         self._puzzle_channels = await asyncio.to_thread(self._load_puzzle_channels)
         self._hunt_channels = await asyncio.to_thread(self._load_hunt_channels)
+        TagGroupJsonDb.on_chat_stored = self._group_channels_add
+        self._group_channels |= await asyncio.to_thread(self._load_group_channels)
         self._session = aiohttp.ClientSession()
         self._worker = asyncio.create_task(self._drain(), name="message-bridge-writer")
         self._refresher = asyncio.create_task(self._refresh_loop(), name="message-bridge-refresh")
 
     async def cog_unload(self):
+        if TagGroupJsonDb.on_chat_stored == self._group_channels_add:
+            TagGroupJsonDb.on_chat_stored = None
         for task in (self._worker, self._refresher):
             if task is not None:
                 task.cancel()
@@ -99,13 +109,30 @@ class MessageBridge(commands.Cog):
             cur.close()
         return {int(r["channel_id"]) for r in rows}
 
+    @staticmethod
+    def _load_group_channels() -> set[int]:
+        # Same connection handling as _load_puzzle_channels (see there).
+        from bot.store import bridge_channels_conn
+        cur = bridge_channels_conn.dict_cursor()
+        try:
+            cur.execute("SELECT chat_channel_id FROM tag_group "
+                        "WHERE chat_channel_id IS NOT NULL AND chat_channel_id <> 0")
+            rows = cur.fetchall() or []
+        finally:
+            cur.close()
+        return {int(r["chat_channel_id"]) for r in rows}
+
+    def _group_channels_add(self, channel_id: int) -> None:
+        self._group_channels.add(int(channel_id))
+
     async def _refresh_loop(self):
         while True:
             await asyncio.sleep(_REFRESH_SECONDS)
             try:
                 self._puzzle_channels = await asyncio.to_thread(self._load_puzzle_channels)
                 self._hunt_channels = await asyncio.to_thread(self._load_hunt_channels)
-                self._non_puzzle_channels.clear()  # drop stale negatives so conversions re-check
+                self._group_channels = await asyncio.to_thread(self._load_group_channels)
+                self._unmirrored_channels.clear()  # drop stale negatives so conversions re-check
             except Exception:
                 logger.exception("Failed to refresh bridge puzzle-channel set")
 
@@ -120,19 +147,6 @@ class MessageBridge(commands.Cog):
         finally:
             cur.close()
 
-    async def _is_puzzle_channel(self, channel_id: int) -> bool:
-        """Lazy gate: new puzzle channels are captured on their first message
-        instead of waiting up to _REFRESH_SECONDS for the periodic reload. The
-        positive set is checked first, so a conversion picked up by the refresh
-        always wins over a stale negative-cache entry."""
-        if channel_id in self._puzzle_channels:
-            return True
-        if channel_id in self._non_puzzle_channels:
-            return False
-        is_puzzle = await asyncio.to_thread(self._lookup_puzzle_channel, channel_id)
-        (self._puzzle_channels if is_puzzle else self._non_puzzle_channels).add(channel_id)
-        return is_puzzle
-
     @staticmethod
     def _lookup_hunt_channel(channel_id: int) -> bool:
         # See _load_puzzle_channels above: per-thread connection.
@@ -144,23 +158,60 @@ class MessageBridge(commands.Cog):
         finally:
             cur.close()
 
+    @staticmethod
+    def _lookup_group_channel(channel_id: int) -> bool:
+        # See _load_puzzle_channels above: per-thread connection.
+        from bot.store import bridge_channels_conn
+        cur = bridge_channels_conn.dict_cursor()
+        try:
+            cur.execute("SELECT 1 FROM tag_group WHERE chat_channel_id=%s LIMIT 1",
+                        (channel_id,))
+            return cur.fetchone() is not None
+        finally:
+            cur.close()
+
+    def _is_listed(self, channel_id: int) -> bool:
+        return (channel_id in self._puzzle_channels
+                or channel_id in self._hunt_channels
+                or channel_id in self._group_channels)
+
     async def _is_bridged_channel(self, channel_id: int) -> bool:
-        """A puzzle channel or a hunt's general channel. Both are captured on
-        their first message: a hunt made a moment ago is not in _hunt_channels
-        until the next refresh, and without the lazy lookup its first minute of
-        chat would never be mirrored. The negative cache (cleared on refresh)
-        keeps an unrelated channel to one hunt lookup per refresh."""
-        if channel_id in self._hunt_channels:
+        """A puzzle channel, a hunt's general channel or a group's general chat.
+        All are captured on their first message: one made a moment ago is not in
+        its set until the next refresh, so it is looked up here. The negative
+        cache (cleared on refresh) keeps an unrelated channel to one lookup of
+        each kind per refresh, and the sets are checked first, so what the
+        refresh or a newly recorded chat adds wins over a stale negative.
+        Messages arriving during a lookup wait for it rather than take its
+        unfinished answer; if it fails, each looks once for itself, so a
+        database error costs only the message that hit it."""
+        if self._is_listed(channel_id):
             return True
-        known_negative = channel_id in self._non_puzzle_channels
-        if await self._is_puzzle_channel(channel_id):
-            return True
-        if known_negative:
+        if channel_id in self._unmirrored_channels:
             return False
-        if await asyncio.to_thread(self._lookup_hunt_channel, channel_id):
+        lookup = self._lookups.get(channel_id)
+        if lookup is None:
+            lookup = asyncio.create_task(self._look_up_channel(channel_id))
+            self._lookups[channel_id] = lookup
+            lookup.add_done_callback(lambda _: self._lookups.pop(channel_id, None))
+            await asyncio.shield(lookup)
+        else:
+            try:
+                await asyncio.shield(lookup)
+            except Exception:   # reported by the message that started it
+                await self._look_up_channel(channel_id)
+        return self._is_listed(channel_id)
+
+    async def _look_up_channel(self, channel_id: int) -> None:
+        """Add *channel_id* to the set it belongs in, else to the negative cache."""
+        if await asyncio.to_thread(self._lookup_puzzle_channel, channel_id):
+            self._puzzle_channels.add(channel_id)
+        elif await asyncio.to_thread(self._lookup_hunt_channel, channel_id):
             self._hunt_channels.add(channel_id)
-            return True
-        return False
+        elif await asyncio.to_thread(self._lookup_group_channel, channel_id):
+            self._group_channels.add(channel_id)
+        else:
+            self._unmirrored_channels.add(channel_id)
 
     def _kind_for(self, message: discord.Message) -> int:
         if message.author.id == self.bot.application_id:
@@ -284,8 +335,8 @@ class MessageBridge(commands.Cog):
         empty) doesn't re-trigger on the next bot embed; the DB check keeps it from
         swallowing a real message after a restart."""
         cid = rec["channel_id"]
-        if cid in self._hunt_channels:
-            return False  # a hunt general channel has history: its first bot embed is real
+        if cid in self._hunt_channels or cid in self._group_channels:
+            return False  # these can have history: their first bot embed is real
         if cid in self._seen_channels:
             return False
         self._seen_channels.add(cid)

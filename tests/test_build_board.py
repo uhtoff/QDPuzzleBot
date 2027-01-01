@@ -622,3 +622,33 @@ def test_untagged_puzzle_with_its_only_answer_excluded_is_in_feeds_nothing():
     fn = next((g for g in board if g["tag_group_id"] == -1), None)
     assert fn is not None and [x["id"] for x in fn["puzzles"]] == [8]
     assert 8 not in _bb_unassigned_ids([p])
+
+
+# ---------------------------------------------------------------------------
+# build_board — priority (docs/superpowers/specs/2027-01-01-priority-follows-design.md, rule 8)
+# ---------------------------------------------------------------------------
+
+def test_unsolved_groups_go_by_priority_then_kind_then_age():
+    def target(gid, solved=False, edge="feeds"):
+        ref = {"id": gid, "name": f"G{gid}", "group_code": f"G{gid}"}
+        return [make_puzzle_row(id=100 + gid, name=f"T{gid}", is_meta=True, solved=solved,
+                                rounds=[make_round_ref(**ref, is_target_of=True)]),
+                make_puzzle_row(id=200 + gid, name=f"F{gid}", rounds=[make_round_ref(**ref, edges=(edge,))])]
+
+    def group(gid, priority, kind="Metapuzzle", has_target=True):
+        return {"id": gid, "name": f"G{gid}", "group_code": f"G{gid}", "type": kind,
+                "target_puzzle_id": 100 + gid if has_target else 0, "priority": priority,
+                "priority_info": {"own": None}}
+    groups = [group(1, "low"), group(2, "medium"), group(3, "high", "Capstone"), group(4, "high"),
+              group(5, "high"), group(6, "solved"), group(7, "very high", "Group", has_target=False),
+              group(8, "medium", "Group", has_target=False), group(9, "low", "Runaround")]
+    puzzles = [p for gid in (1, 2, 4, 5, 9) for p in target(gid)]
+    puzzles += target(3, edge="informs") + target(6, solved=True)
+    board = [g for g in build_board(puzzles, None, groups) if g["tag_group_id"] > 0]
+    assert [(g["tag_group_id"], g["priority"]) for g in board] == [
+        (7, "very high"),                                   # a plain group somebody raised
+        (4, "high"), (5, "high"), (3, "high"),              # metas oldest first, then the capstone
+        (2, "medium"), (8, "medium"),                       # a meta, then a plain group
+        (9, "low"), (1, "low"),                             # a runaround nobody needs is still Low
+        (6, "solved")]
+    assert all(g["priority_info"] == {"own": None} for g in board)

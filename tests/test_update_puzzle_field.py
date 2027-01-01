@@ -138,7 +138,7 @@ class TestUpdatePuzzleFieldPriority:
     """update_puzzle_field with field='priority'."""
 
     @patch("bot.core.puzzle_service.PuzzleJsonDb")
-    async def test_sets_valid_priority_and_commits(self, PuzzleDb):
+    async def test_sets_valid_priority(self, PuzzleDb):
         from bot.core.puzzle_service import PuzzleService
         svc = PuzzleService(None)
         hunt = make_hunt()
@@ -147,7 +147,7 @@ class TestUpdatePuzzleFieldPriority:
         await svc.update_puzzle_field(hunt, puzzle, "priority", "high")
 
         assert puzzle.priority == "high"
-        PuzzleDb.commit.assert_called_once_with(puzzle)
+        PuzzleDb.set_priority.assert_called_once_with(5, "high", kept=False)
 
     @patch("bot.core.puzzle_service.PuzzleJsonDb")
     async def test_sets_very_high_priority(self, PuzzleDb):
@@ -159,7 +159,7 @@ class TestUpdatePuzzleFieldPriority:
         await svc.update_puzzle_field(hunt, puzzle, "priority", "very high")
 
         assert puzzle.priority == "very high"
-        PuzzleDb.commit.assert_called_once_with(puzzle)
+        PuzzleDb.set_priority.assert_called_once_with(5, "very high", kept=False)
 
     @patch("bot.core.puzzle_service.PuzzleJsonDb")
     async def test_invalid_priority_raises_value_error(self, PuzzleDb):
@@ -171,7 +171,7 @@ class TestUpdatePuzzleFieldPriority:
         with pytest.raises(ValueError, match="priority"):
             await svc.update_puzzle_field(hunt, puzzle, "priority", "urgent")
 
-        PuzzleDb.commit.assert_not_called()
+        PuzzleDb.set_priority.assert_not_called()
 
 
 class TestUpdatePuzzleFieldPuzzleType:

@@ -59,7 +59,8 @@ import { puzzleVoiceCount, voiceCreateNotices, type LiveVoice } from "../lib/voi
 import { TypedConfirmModal } from "./TypedConfirmModal";
 import { AddMiniForm } from "./MiniPuzzlePanel";
 import { minisRow } from "../lib/minisRow";
-import { formatPriority, formatStatus, notifyError, priorityBadgeProps, showSheetWarning, statusBadgeProps } from "../util";
+import { TemplateMenu } from "./TemplateMenu";
+import { formatPriority, formatStatus, notifyError, priorityBadgeProps, showWarning, statusBadgeProps } from "../util";
 import { trackInToast } from "../lib/progressToast";
 
 interface Props {
@@ -195,7 +196,7 @@ export function PuzzleDrawer({ puzzle, parent = null, onOpenPuzzle, detail, voic
         : deletePuzzleMut.mutateAsync(id)),
       done: () => ({ message: `"${name}" permanently deleted.` }),
       failed: (reason) => `Couldn't delete "${name}": ${reason}`,
-    }).then(showSheetWarning);
+    }).then(showWarning);
   }
 
   function runDeleteMinis() {
@@ -208,7 +209,7 @@ export function PuzzleDrawer({ puzzle, parent = null, onOpenPuzzle, detail, voic
       run: () => deleteMinisMut.mutateAsync(id),
       done: (data) => ({ message: `Deleted ${data.deleted} ${data.deleted === 1 ? "mini" : "minis"} of "${name}".` }),
       failed: (reason) => `Couldn't delete the minis of "${name}": ${reason}`,
-    }).then(showSheetWarning);
+    }).then(showWarning);
   }
 
   // Enter or the tick button saves; Escape or the cross abandons. An unchanged
@@ -223,7 +224,7 @@ export function PuzzleDrawer({ puzzle, parent = null, onOpenPuzzle, detail, voic
     const puzzleId = puzzle.id;
     const send = (acceptChannelSuffix: boolean) =>
       rename.mutate({ puzzleId, name: newName, acceptChannelSuffix }, {
-        onSuccess: (data) => { showSheetWarning(data); setRenameEditing(false); },
+        onSuccess: (data) => { showWarning(data); setRenameEditing(false); },
         onError: (err) => {
           setRenameEditing(false);
           if (!channelClash.handle(err, () => send(true))) notifyError(err);
@@ -341,6 +342,7 @@ export function PuzzleDrawer({ puzzle, parent = null, onOpenPuzzle, detail, voic
               <MetaRow label="Priority">
                 <PriorityCell
                   value={puzzle.priority}
+                  info={puzzle.priority_info}
                   onChange={(priority) =>
                     update.mutate({ puzzleId: puzzle.id, patch: { priority } }, { onError: notifyError })
                   }
@@ -547,6 +549,9 @@ export function PuzzleDrawer({ puzzle, parent = null, onOpenPuzzle, detail, voic
                   Add
                 </Button>
               </Group>
+            )}
+            {editable && !puzzle.solved && (
+              <TemplateMenu key={`template-${puzzle.id}`} puzzleId={puzzle.id} puzzleName={puzzle.name} uid={uid} />
             )}
           </Stack>
 
