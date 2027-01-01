@@ -367,9 +367,10 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   and do not assume every tab in a file belongs to the same group. A shared file is named after all its groups
   (user, 2026-12-24): two in full ("Sideshow Alley and Big Top's file"); with more, the narrow places (the
   puzzle drawer) show the first two and a count ("Sideshow Alley, Big Top and 3 more's file") and the file's own
-  panel lists them all. **The spreadsheet itself is named the same way** (user, 2027-01-01): "Plum's Group Sheet",
-  "Plum and Big Top's Group Sheet", after the groups and never the target puzzle (`sheet_location.group_file_title`).
-  Anything that changes which groups name a file, or a group's name, calls `_name_group_file`; reconcile mends the rest.
+  panel lists them all. **The spreadsheet itself** (user, 2027-01-01) has the group's name, and when the
+  target puzzle has the same name "Plum's Meta Sheet" (the board's kind: Meta, Metameta, Capstone, Runaround); shared,
+  "Plum and Big Top" (`sheet_location.group_file_title`). `_settle_group_file_names` keeps it right after any change,
+  with the Meta Matching refresh; it remembers each name, so Drive is called only when one changes.
 - **Moving a tab** (sheet engine stage 3, migrations 088 and 089). `PuzzleService.move_block(hunt, puzzle, to_kind,
   to_sheet_id)` moves a puzzle's tab with its block (extras, subpuzzles' tabs, and every other tab when leaving
   a file of its own) to the hunt's spreadsheet, a file of its own, or (stage 4) a group's file. The order is the

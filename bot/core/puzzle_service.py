@@ -560,6 +560,8 @@ class PuzzleService:
         self._rename_tasks: set = set()
         # Per-hunt coalescing state for refresh_matching_tab_safe.
         self._matching_refresh: dict = {}
+        # {file id: the name a group's spreadsheet has in Drive, as last seen or given}.
+        self._group_file_names: dict = {}
         # Per-puzzle coalescing state for refresh_given_matching_safe, and the
         # scheduled tasks (held so they are not garbage-collected mid-run).
         self._given_matching_refresh: dict = {}
@@ -1351,6 +1353,7 @@ class PuzzleService:
                         "file_rename", title, f'file is named "{name}"'))
                     if apply:
                         await gsheet_cog.rename_file(row["spreadsheet_id"], title)
+                        self._group_file_names[row["spreadsheet_id"]] = title
                 if folder != want:
                     report.actions.append(ReconcileAction(
                         "file_move", name or row["spreadsheet_id"],
@@ -4945,32 +4948,63 @@ class PuzzleService:
         await self._name_group_file(hunt, file_id)
         return {"ok": True, "file_id": file_id, "made": not joined, "joined": joined}
 
-    @staticmethod
-    def _group_file_title(hunt, file_id) -> "str | None":
+    def _group_file_title(self, hunt, file_id) -> "str | None":
         """The name a group's file should have now, or None when no group names it."""
-        return sheet_location.group_file_title(
-            [g.name for g in TagGroupJsonDb.groups_of_file(hunt.id, file_id)])
+        groups = TagGroupJsonDb.groups_of_file(hunt.id, file_id)
+        kind = None
+        if len(groups) == 1 and groups[0].target_puzzle_id:
+            target = PuzzleJsonDb.get_by_attr(id=groups[0].target_puzzle_id)
+            if target is not None and (" ".join(target.name.split()).casefold()
+                                       == " ".join(groups[0].name.split()).casefold()):
+                kind = self.group_meta_kind(groups[0])
+        return sheet_location.group_file_title([g.name for g in groups], kind)
 
     async def _name_group_file(self, hunt, file_id) -> None:
-        """Name a group's file after the groups whose file it is. Called wherever
-        that set changes, or one of their names does. Never raises: the id and
-        link are unchanged, and reconcile puts a stale name right."""
+        """Name a group's file by the rule (group_file_title). Called wherever the
+        groups whose file it is change; _settle_group_file_names follows the rest.
+        Never raises: the id and link are unchanged, and reconcile puts a stale
+        name right."""
         try:
             title = self._group_file_title(hunt, file_id)
         except Exception:
             logger.exception("could not work out the name of group file %s", file_id)
             return
-        if title:
+        if title and self._group_file_names.get(file_id) != title:
             await self._rename_file_quietly(hunt, file_id, title)
 
     async def _rename_file_quietly(self, hunt, file_id, name) -> None:
         """Rename a spreadsheet in Drive; a failure is logged and left stale."""
+        self._group_file_names.pop(file_id, None)
         try:
             gsheet_cog = self._gsheet_cog(hunt)
             if gsheet_cog is not None:
                 await gsheet_cog.rename_file(file_id, name)
+                self._group_file_names[file_id] = name
         except Exception:
             logger.exception("could not rename spreadsheet %s", file_id)
+
+    async def _settle_group_file_names(self, hunt) -> None:
+        """Rename each group's file of *hunt* whose name is no longer right. It
+        depends on the group's and the target's names, which puzzle is the target
+        and the group's kind, which a tag alone can change (a meta fed only by
+        metas is a metameta), so it runs with the Meta Matching refresh, after
+        every change that could matter (refreshes_matching). Names are remembered
+        (_group_file_names): Drive is listed only for a file not seen since the
+        start, and written only for a changed name. Never raises."""
+        try:
+            files = [row["spreadsheet_id"] for row in SheetFilesDb.group_files(hunt.id) or []]
+            if any(f not in self._group_file_names for f in files):
+                gsheet_cog = self._gsheet_cog(hunt)
+                if gsheet_cog is None:
+                    return
+                for folder in (hunt.drive_folder_id, hunt.solved_folder_id):
+                    for item in await gsheet_cog.list_folder(folder) if folder else ():
+                        if item["id"] in files:
+                            self._group_file_names.setdefault(item["id"], item.get("name", ""))
+            for file_id in files:
+                await self._name_group_file(hunt, file_id)
+        except Exception:
+            logger.exception("could not settle the group file names of hunt %s", hunt.id)
 
     # The three deliberate moves. Each is move_block plus the "moved once"
     # flag; the locked runs both edges share are in bot/core/sheet_ops.py.
@@ -8010,7 +8044,7 @@ class PuzzleService:
     @pushes_board(matching=True)
     async def rename_group(self, guild, hunt, tag_group, name):
         """Rename a group: rename its Discord container(s), set tag_group.name and
-        rename its spreadsheet, which carries the names of the groups in it.
+        rename its spreadsheet, which is named after it.
 
         GROUP ONLY — never renames the target puzzle, its channel, or its sheet
         tab. Caller must check for duplicate names before calling. Discord renames
@@ -10220,8 +10254,13 @@ class PuzzleService:
             while True:
                 st["queued"] = False
                 try:
-                    problems = await self.refresh_matching_tab(
-                        HuntJsonDb.get_by_attr(id=hunt.id) or hunt)
+                    fresh = HuntJsonDb.get_by_attr(id=hunt.id) or hunt
+                except Exception:
+                    logger.exception("could not reload hunt %s", hunt.id)
+                    fresh = hunt
+                await self._settle_group_file_names(fresh)
+                try:
+                    problems = await self.refresh_matching_tab(fresh)
                     if problems:
                         logger.error("background refresh_matching_tab for hunt %s: %s",
                                      hunt.id, "; ".join(problems))

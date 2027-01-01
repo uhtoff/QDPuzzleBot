@@ -1699,9 +1699,10 @@ ordinary formulas between a target puzzle and the puzzles that feed it.
 - A group gets its spreadsheet when it is made. A group with a target puzzle: the target
   gets a spreadsheet of its own, which is the group's file. A group with no target gets a
   spreadsheet with one tab, a notes tab named after the group, which stays first.
-- The spreadsheet is called after the group ("Plum's Group Sheet"), so that is what its
-  browser tab says. One that several groups share has their names ("Plum and Big Top's
-  Group Sheet"). Renaming a group renames it too.
+- The spreadsheet has the group's name, so that is what its browser tab says. If the
+  target puzzle has the same name, it says what kind of group it is as well: "Plum's Meta
+  Sheet", "Cedar's Capstone Sheet". One that several groups share has their names ("Plum
+  and Big Top"). Within a few seconds it follows a rename or a change of type.
 - When you make a group with a target you can put the target's sheet in **another group's
   spreadsheet** instead, so a cluster of groups is one file: in the dashboard's new-group
   dialog, **Its target puzzle's sheet**; from Discord, `!mp Big Top sheet=Plum`. The new

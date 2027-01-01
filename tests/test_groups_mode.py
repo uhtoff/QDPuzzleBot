@@ -766,7 +766,7 @@ async def test_giving_a_group_its_own_file_moves_its_target_out_and_names_the_ne
         result = await svc.give_group_own_file(hunt, big_top)
 
         assert result["ok"] is True
-        cog.rename_file.assert_awaited_once_with("NEWFILE", "Big Top's Group Sheet")
+        cog.rename_file.assert_awaited_once_with("NEWFILE", "Big Top")
         svc.move_block.assert_awaited_once_with(hunt, target, "own", now=None)
         files.make_group.assert_called_once_with(10, "NEWFILE", 8, False)
         moves.rekind_from.assert_called_once_with(10, "NEWFILE", "own", "group")
@@ -1293,7 +1293,7 @@ async def test_a_plain_groups_file_is_made_with_a_notes_tab_named_after_the_grou
         result = await svc.ensure_group_file(hunt, plain)
 
         assert result == {"ok": True, "file_id": "NEWGROUPFILE", "made": True, "joined": False}
-        cog.new_empty_file.assert_awaited_once_with("Loose Ends's Group Sheet", "FOLDER")
+        cog.new_empty_file.assert_awaited_once_with("Loose Ends", "FOLDER")
         # The notes tab first (a spreadsheet cannot be empty), THEN the
         # template's own tabs are removed.
         cog.create_blank_tab.assert_awaited_once_with("NEWGROUPFILE", "Loose Ends", 0)
