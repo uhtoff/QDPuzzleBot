@@ -2,6 +2,8 @@
 shared by the Discord cog and the web routes."""
 from __future__ import annotations
 
+from bot.core.constants import PRIORITIES, format_priority
+from bot.core.errors import PriorityRefused
 from bot.store.puzzle_data import PuzzleData
 
 # `!solve` / `!solve_mini` on a puzzle whose answers are all in.
@@ -24,6 +26,17 @@ def below_minis_message(n: int) -> str:
     """The sentence for ValueError("below_minis"): a hand-set Expect under the
     *n* answers the group's minis give."""
     return f"It can't be set below the {n} answers its minis give."
+
+
+def priority_refusal(exc: PriorityRefused) -> str:
+    """Why a priority was not set."""
+    if exc.code == "puzzle_solved":
+        return "A solved puzzle's priority is always Solved."
+    if exc.code == "priority_too_low":
+        return (f"It can't be lower than {format_priority(exc.floor)}: "
+                f"{', '.join(exc.floor_from)} {'is' if len(exc.floor_from) == 1 else 'are'} "
+                f"{format_priority(exc.floor)}.")
+    return f"Priority should be one of {', '.join(PRIORITIES)}, or follow."
 
 
 def evidence_target_refusal(source: PuzzleData | None,

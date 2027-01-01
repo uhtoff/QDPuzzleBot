@@ -48,7 +48,7 @@ import bot.core.discord_channels as _channels
 from bot.core.hub_archive_run import archive_summary as _archive_summary, run_archive_to_hub
 from bot.core import matching
 from bot.core.refusals import (REGISTER_REFUSALS, TEMPLATE_REFUSALS, MINI_REFUSALS, below_minis_message, fold_sheets_summary,
-                                sheet_move_refusal)
+                                priority_refusal, sheet_move_refusal)
 from bot.core import sheet_ops, sheet_templates
 from bot.core import category_layout, hunt_archive, media_gc, mod_invite, multi_team, role_panel, server_setup, team_invites
 
@@ -64,7 +64,7 @@ from bot.core.locks import (_PUZZLE_LOCKS, puzzle_lock, puzzles_lock, convert_lo
                             group_type_done, hunt_create_lock,
                             hunt_sheet_lock, run_group_locked,
                             GROUP_MISSING, GROUP_BUSY, GROUP_DONE)
-from bot.core.errors import ChannelNameClash, FoldRefused, SheetRefreshError
+from bot.core.errors import ChannelNameClash, FoldRefused, PriorityRefused, SheetRefreshError
 from bot.core.refusals import ALREADY_SOLVED
 from bot.core.name_list import MAX_NAMES, NameList, split_names
 from bot.core.reconcile import NEEDS_A_PERSON, PART_ALL, PART_DISCORD, PART_SHEETS
@@ -72,6 +72,7 @@ from bot.core.puzzle_service import TYPE_DEFAULTS, GROUP_TYPES, TARGET_GROUP_TYP
     full_delete_puzzles
 from bot.cogs.ui import ChoiceView, ConfirmView
 from bot.core.placements import effective_placements
+from bot.core.priority_facts import hunt_priorities, shown_priority
 from bot.core.given import (
     MAX_GIVEN_PER_PASTE, GivenOnMini, GivenTooLong, TooManyGiven, parse_given, duplicates,
     DuplicateGiven, without_duplicates, find_given, find_given_by_text, split_mini_and_given,
@@ -170,6 +171,8 @@ _UNSTORED_SETTING_KEYS = {
         "shared_file": "It's worked out from where the puzzle's sheet is; use "
                        "`!move_sheet_to` / `!own_file`.",
         "sheet_moved_once": "The bot sets it when a puzzle's sheet is moved; it isn't a setting.",
+        "priority": "Use `!priority`.",
+        "priority_kept": "The bot sets it with `!priority`; it isn't a setting.",
         "solve_line": "The bot picks it when the puzzle is solved; it isn't stored or a setting.",
     },
     HuntData: {
@@ -195,6 +198,7 @@ _UNSTORED_SETTING_KEYS = {
                            "`!reconcile` mends it.",
         "url": "This is the group's page on the hunt site: set it from that page with "
                "the Puzzle Chat extension.",
+        "priority": "Use `!priority` in the group's general chat.",
     },
 }
 
@@ -438,7 +442,10 @@ class Puzzles(commands.Cog):
         self.bot = bot
         from bot.core.puzzle_service import PuzzleService
         from bot.core.notifier import CompositeNotifier, DiscordNotifier
-        self.service = PuzzleService(self.bot, notifier=CompositeNotifier([DiscordNotifier(self.bot)]))
+        from bot.core.priority_pins import PriorityPins
+        self.priority_pins = PriorityPins(self.bot)
+        self.service = PuzzleService(self.bot, notifier=CompositeNotifier(
+            [DiscordNotifier(self.bot, priority_pins=self.priority_pins)]))
         self.reminder_index=0
         # The help message the reminder loop posts, built by !start_reminders
         # for its hunt (the loop itself has no ctx to build the links from).
@@ -516,6 +523,8 @@ class Puzzles(commands.Cog):
                 self.service.sync_all_sheet_files())
             self._reference_tabs_task = asyncio.get_running_loop().create_task(
                 self.service.record_reference_pages())
+            self._priority_pins_task = asyncio.get_running_loop().create_task(
+                self.priority_pins.seed())
 
     @commands.Cog.listener()
     async def on_guild_channel_delete(self, channel):
@@ -6262,7 +6271,7 @@ class Puzzles(commands.Cog):
                 ("Solution", puzzle.solution),
                 ("Answers", progress),
                 ("Type", puzzle.puzzle_type),
-                ("Priority", format_priority(puzzle.priority)),
+                ("Priority", format_priority(shown_priority(puzzle))),
             ):
                 if value:
                     # A many-answer Solution passes the 1024-character field limit.
@@ -6459,7 +6468,7 @@ class Puzzles(commands.Cog):
         embed.add_field(name="Google Drive", value=spreadsheet_url)
         embed.add_field(name="Status", value=format_status(puzzle_data.status) or "?")
         embed.add_field(name="Type", value=puzzle_data.puzzle_type or "?")
-        embed.add_field(name="Priority", value=format_priority(puzzle_data.priority) or "?")
+        embed.add_field(name="Priority", value=format_priority(shown_priority(puzzle_data)))
         await ctx.send(embed=embed)
         await self.info(ctx, update=True)
 
@@ -6609,31 +6618,51 @@ class Puzzles(commands.Cog):
         await self.service.update_puzzle_field(hunt, puzzle, "puzzle_type", puzzle_type)
         await self.send_state(ctx, ctx.channel, puzzle, description=":white_check_mark: I've updated:" if puzzle_type else None)
 
-    @commands.hybrid_command(description="Update puzzle priority")
+    @commands.hybrid_command(description="Set how much this puzzle's (or group's) answer is needed")
     @app_commands.choices(priority=[
         app_commands.Choice(name="Low", value="low"),
         app_commands.Choice(name="Medium", value="medium"),
         app_commands.Choice(name="High", value="high"),
         app_commands.Choice(name="Very High", value="very high"),
+        app_commands.Choice(name="Follow what it feeds", value="follow"),
     ])
     @with_puzzle_mutex(wait=True)
     async def priority(self, ctx, *, priority: str):
-        """*Set this puzzle's priority.*
+        """*Set how much this puzzle's answer is needed.*
 
         Usage: `!priority value`
         Example: `!priority high`
-        One of: low, medium, high, very high. Run in the puzzle's channel."""
-        puzzle = self.get_puzzle(ctx)
-        if puzzle is None:
-            await self.send_not_puzzle_channel(ctx)
-            return
+        One of: low, medium, high, very high. A puzzle is always at least as high as
+        what it feeds. `!priority follow` undoes yours, and it follows that again.
+        Run in the puzzle's channel, or in a group's general chat for the group."""
         hunt = self.get_hunt(ctx)
+        puzzle = self.get_puzzle(ctx)
+        group = TagGroupJsonDb.get_by_chat_channel(ctx.channel.id) if puzzle is None else None
         try:
+            if group is not None:
+                await self._set_group_priority(ctx, hunt, group, priority)
+                return
+            if puzzle is None:
+                await self.send_not_puzzle_channel(ctx)
+                return
             await self.service.update_puzzle_field(hunt, puzzle, "priority", priority)
-        except ValueError:
-            await ctx.send(f":exclamation: Priority should be one of {self.PRIORITIES}, got \"{priority}\"")
+        except PriorityRefused as exc:
+            await ctx.send(f":exclamation: {priority_refusal(exc)}",
+                           allowed_mentions=discord.AllowedMentions.none())
             return
-        await self.send_state(ctx, ctx.channel, puzzle, description=":white_check_mark: I've updated:" if priority else None)
+        await self.send_state(ctx, ctx.channel, puzzle, description=":white_check_mark: I've updated:")
+
+    async def _set_group_priority(self, ctx, hunt, group, priority):
+        """`!priority` in a group's general chat. Raises PriorityRefused."""
+        if group.target_puzzle_id:
+            async with puzzle_lock(group.target_puzzle_id):
+                await self.service.set_group_priority(hunt, group, priority)
+        else:
+            await self.service.set_group_priority(hunt, group, priority)
+        shown = hunt_priorities(group.hunt_id).groups.get(group.id)
+        now = f" is now **{format_priority(shown.priority)}**" if shown is not None else " is updated"
+        await ctx.send(f":white_check_mark: {discord.utils.escape_markdown(group.name)}'s priority{now}.",
+                       allowed_mentions=discord.AllowedMentions.none())
 
     @commands.hybrid_command(aliases=["notes"], description="Show this puzzle's notes, or add a note if you pass text")
     @with_puzzle_mutex(wait=True)

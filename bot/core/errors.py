@@ -1,5 +1,5 @@
 """Shared service-layer exceptions (M5)."""
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Sequence
 
 if TYPE_CHECKING:
     from bot.core.puzzle_service import OldTargetDeletion
@@ -112,3 +112,13 @@ class ChannelNameClash(Exception):
         self.channel_name = channel_name
         self.suggested = suggested
         super().__init__(f"#{channel_name} already exists here; would use #{suggested}")
+
+
+class PriorityRefused(ValueError):
+    """A priority that may not be set. `code`: "bad_priority" (not one of
+    PRIORITIES), "puzzle_solved", or "priority_too_low", with the lowest allowed in
+    `floor` and the names of what holds it there in `floor_from`."""
+
+    def __init__(self, code: str, floor: str | None = None, floor_from: Sequence[str] = ()):
+        super().__init__(f"priority refused: {code}")
+        self.code, self.floor, self.floor_from = code, floor, tuple(floor_from)

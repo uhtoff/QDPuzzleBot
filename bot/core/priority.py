@@ -45,6 +45,7 @@ class Shown:
     unset: str                      # what it would show if nobody had set it
     floor: Optional[str] = None     # the lowest a person may set; None: no limit
     floor_from: tuple[str, ...] = ()    # what holds it there, by name
+    unneeded: bool = False          # all it feeds is solved
 
 
 @dataclass(frozen=True)
@@ -163,7 +164,8 @@ def work_out(puzzles: Iterable[PuzzleFacts], groups: Iterable[GroupFacts]) -> Pr
         if p.solved:
             result[pid] = Shown(PRIORITY_SOLVED, mine, unset)
         else:
-            result[pid] = Shown(shows[pid], mine, unset, floor, names)
+            result[pid] = Shown(shows[pid], mine, unset, floor, names,
+                                unneeded=not held and pid in unneeded)
 
     return Priorities(result, {
         g.id: result[g.target] if g.target in result

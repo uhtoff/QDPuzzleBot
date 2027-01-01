@@ -74,7 +74,12 @@ class PuzzleData:
     solved: bool = False
     on_solved_sheet: bool = False
     solution: Optional[str] = None
-    priority: str = ""
+    # What a person set (bot/core/priority.py works out what is shown); None when
+    # nobody has. Written only by PuzzleJsonDb.set_priority, never by commit().
+    priority: Optional[str] = None
+    # It was set while all the puzzle feeds was solved (migration 098). Written
+    # only by PuzzleJsonDb.set_priority / clear_priority_kept.
+    priority_kept: bool = False
     puzzle_type: str = ""
     notes: List[str] = field(default_factory=list)
     start_time: Optional[datetime.datetime] = None
@@ -142,7 +147,7 @@ class PuzzleData:
                     setattr(puz,attr,utc_date)
             elif attr == "feeds_nothing":
                 setattr(puz, attr, bool(puzzle_data.get(attr)))
-            elif attr == "sheet_moved_once":
+            elif attr in ("sheet_moved_once", "priority_kept"):
                 setattr(puz, attr, bool(puzzle_data.get(attr)))
             elif attr == "given_ready":
                 # A TINYINT comes back as an int; the sheet code tests `is True`.

@@ -4,7 +4,7 @@ import string
 import json
 import logging
 from mysql.connector.errors import IntegrityError
-from typing import TYPE_CHECKING, Any, Callable, Iterable, List, Optional
+from typing import TYPE_CHECKING, Any, Callable, Iterable, List, NamedTuple, Optional
 
 if TYPE_CHECKING:
     from . import MySQLReconnector
@@ -748,7 +748,7 @@ class MySQLTagGroupJsonDb(_MySQLBaseDb):
     # Each written only by its own setter, so a stale TagGroupData saved whole
     # can't revert them.
     SPECIAL_ATTR = ['expected_feeding_answers', 'expected_feeding_answers_confirmed',
-                    'google_sheet_id', 'chat_channel_id', 'url']
+                    'google_sheet_id', 'chat_channel_id', 'url', 'priority']
     #: Told each channel id recorded as a group's chat. Set by the message
     #: bridge, which may have judged that channel nobody's a moment before.
     on_chat_stored: Optional[Callable[[int], None]] = None
@@ -766,6 +766,12 @@ class MySQLTagGroupJsonDb(_MySQLBaseDb):
         own UPDATE (see SPECIAL_ATTR). Callers go through bot.core.group_link."""
         self._exec("UPDATE `tag_group` SET `url` = %s WHERE `id` = %s",
                    (url or None, group_id))
+
+    def set_priority(self, group_id: int, priority: Optional[str]) -> None:
+        """Record (or clear, with None) what a person set for a plain group
+        (migration 098). Its own UPDATE (see SPECIAL_ATTR)."""
+        self._exec("UPDATE `tag_group` SET `priority` = %s WHERE `id` = %s",
+                   (priority or None, group_id))
 
     def find_by_name(self, hunt_id: int, name: str) -> Optional[TagGroupData]:
         """The hunt's visible group called *name*, or None. The column collation
@@ -1098,6 +1104,15 @@ class MySQLRollupJsonDb(_MySQLBaseDb):
         rows = self._fetch_all(f"SELECT * FROM `{self.TABLE_NAME}` WHERE `hunt_id` = %s", (hunt_id,))
         return [RollupData.import_dict(row) for row in rows]
 
+class PriorityRows(NamedTuple):
+    """PuzzleJsonDb.priority_rows: plain rows, one list a table."""
+    puzzles: list[dict]
+    groups: list[dict]
+    tags: list[dict]
+    answers: list[dict]
+    placements: list[dict]
+
+
 class MySQLPuzzleJsonDb(_MySQLBaseDb):
     TABLE_NAME = 'puzzles'
     # voice_channel_id: written only by set_voice_channel (a stale PuzzleData
@@ -1105,7 +1120,7 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
     SPECIAL_ATTR = ['tags', 'additional_sheets', 'tag_edges', 'is_target', 'is_minimeta',
                     'voice_channel_id', 'answers', 'answers_dirty', 'given_answers', 'mini_of',
                     'mini_group_id', 'given_ready', 'shared_file', 'sheet_moved_once',
-                    'solve_line']
+                    'solve_line', 'priority', 'priority_kept']
 
     def construct_puzzle(self, row):
         return self.construct_puzzles([row])[0]
@@ -1172,6 +1187,45 @@ class MySQLPuzzleJsonDb(_MySQLBaseDb):
         skips the column (SPECIAL_ATTR), so a stale PuzzleData saved whole cannot
         put it back to 0 and send header writes to the wrong column."""
         self._exec("UPDATE `puzzles` SET `given_ready` = 1 WHERE `id` = %s", (puzzle_id,))
+
+    def set_priority(self, puzzle_id: int, priority: Optional[str], kept: bool) -> None:
+        """Record (or clear, with None) what a person set (migration 098). *kept*:
+        set while all the puzzle feeds was solved, so it is shown all the same.
+        Its own UPDATE: commit() skips both columns (SPECIAL_ATTR)."""
+        self._exec("UPDATE `puzzles` SET `priority` = %s, `priority_kept` = %s WHERE `id` = %s",
+                   (priority or None, int(kept), puzzle_id))
+
+    def clear_priority_kept(self, puzzle_id: int) -> None:
+        """The puzzle has been tagged to another meta: what was set earlier no
+        longer says it is wanted although all it feeds is solved."""
+        self._exec("UPDATE `puzzles` SET `priority_kept` = 0 WHERE `id` = %s", (puzzle_id,))
+
+    def priority_rows(self, hunt_id: int) -> "PriorityRows":
+        """The hunt's rows that bot/core/priority_facts.py reads, children included:
+        five light queries, and no hydration."""
+        return PriorityRows(
+            puzzles=self._fetch_all(
+                "SELECT p.id, p.name, p.solved, p.priority, p.priority_kept, p.expected_answers,"
+                " (SELECT sg.target_puzzle_id FROM tags st JOIN tag_group sg ON sg.id = st.tag_group_id"
+                "  WHERE st.puzzle_id = p.id AND st.edge_type = 'subpuzzle'"
+                "  ORDER BY st.tag_group_id LIMIT 1) AS parent"
+                " FROM puzzles p WHERE p.hunt_id = %s", (hunt_id,)),
+            groups=self._fetch_all(
+                "SELECT id, name, target_puzzle_id, priority FROM tag_group"
+                " WHERE hunt_id = %s AND COALESCE(type, '') <> 'Minimeta'", (hunt_id,)),
+            tags=self._fetch_all(
+                "SELECT tags.puzzle_id, tags.tag_group_id, tags.edge_type FROM tags"
+                " JOIN puzzles p ON p.id = tags.puzzle_id"
+                f" WHERE p.hunt_id = %s AND {_VISIBLE_TAG}", (hunt_id,)),
+            answers=self._fetch_all(
+                "SELECT a.id, a.puzzle_id, a.feeds_nothing FROM puzzle_answers a"
+                " JOIN puzzles p ON p.id = a.puzzle_id"
+                " WHERE p.hunt_id = %s AND a.`given` = 0", (hunt_id,)),
+            placements=self._fetch_all(
+                "SELECT ap.answer_id, ap.tag_group_id FROM answer_placements ap"
+                " JOIN puzzle_answers a ON a.id = ap.answer_id"
+                " JOIN puzzles p ON p.id = a.puzzle_id"
+                " WHERE p.hunt_id = %s AND a.`given` = 0", (hunt_id,)))
 
     def set_voice_channel(self, puzzle_id, channel_id):
         """Store (or clear, with None) a puzzle's voice channel. A single narrow

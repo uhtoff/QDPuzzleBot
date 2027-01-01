@@ -28,9 +28,9 @@ from bot.core.answers import (
 )
 from bot.core.given import GivenOnMini
 from bot.store.answer_data import AnswerData
-from bot.core import category_layout, category_order, drive_sharing, file_tabs, group_chat, group_link, hunt_archive, media_gc, mod_invite, register_tabs, role_gate, sheet_location, sheet_moves, sheet_ops, sheet_templates, voice
+from bot.core import category_layout, category_order, drive_sharing, file_tabs, group_chat, group_link, hunt_archive, media_gc, mod_invite, priority_facts, register_tabs, role_gate, sheet_location, sheet_moves, sheet_ops, sheet_templates, voice
 from bot.core.placements import (
-    answer_state, auto_place, effective_placements, eligible_targets, every_answer_has_a_meta,
+    answer_state, auto_place, effective_placements, eligible_targets,
     is_multi_answer, place, place_all, place_on_join, set_answer_feeds_nothing, set_puzzle_feeds_nothing, unplace, unplace_all,
 )
 from bot.core.constants import ADMIN_ROLES, STATUSES, PRIORITIES, UNSOLVED_STATUS, BACKSOLVED_STATUS, DEFAULT_HEADER_STYLE, HEADER_COMPACT, HEADER_FULL, HEADER_STYLES
@@ -42,7 +42,8 @@ from bot.core.locks import (GROUP_BUSY, group_file_lock, hunt_create_lock, rollu
                             puzzle_lock, register_lock, run_group_locked)
 from bot.core.team_name import clean_team_name
 from bot.core.errors import (
-    ChannelNameClash, FoldRefused, OldTargetNotDeleted, SheetRefreshError,
+    ChannelNameClash, FoldRefused, OldTargetNotDeleted, PriorityRefused,
+    SheetRefreshError,
 )
 from bot.core.sheet_tables import (
     EVIDENCE_TABLE_NAME, MATCHING_FEEDERS_TABLE_NAME, MATCHING_METAS_TABLE_NAME,
@@ -61,6 +62,7 @@ from bot.core.sheet_location import Link, additional_sheet_location, hunt_sheet_
 from bot.core.target_glyph import GLYPHS, PRIMARY_MARKER, marked_name
 from bot.core.target_extract import select_extract_puzzles
 from bot.core import matching
+from bot.core.priority import rank
 from bot.core.refusals import evidence_target_refusal
 
 logger = logging.getLogger(__name__)
@@ -505,11 +507,16 @@ def feeds_targets(puzzle) -> list[PuzzleData]:
     return _feeds_targets_from(fed, puzzle.mini_of, puzzle.id)
 
 
-def _feeds_only_solved(targets) -> bool:
-    """True when there is at least one target and every one is solved: nothing
-    still open needs the puzzle feeding them. One open target is enough to keep
-    that puzzle's priority (user, 2026-12-27)."""
-    return bool(targets) and all(t.solved for t in targets)
+#: What is sent in place of a priority to go back to following.
+FOLLOW = "follow"
+
+
+def _known_priority(value: str) -> str:
+    """*value* as it is stored, or FOLLOW; raises PriorityRefused on any other."""
+    value = value.strip().lower()
+    if value != FOLLOW and value not in PRIORITIES:
+        raise PriorityRefused("bad_priority")
+    return value
 
 
 _GLYPH_CHARS = frozenset("".join(GLYPHS.values()) + PRIMARY_MARKER)
@@ -2201,12 +2208,12 @@ class PuzzleService:
                 # Only a multi-answer puzzle needs to know where its answers are.
                 place_on_join(puzzle, group.id,
                               self._eligible(puzzle) if is_multi_answer(puzzle) else ())
-        # Only on joining: a priority raised by hand afterwards stays.
-        lowered = (newly_feeds and not puzzle.solved and puzzle.priority != "low"
-                   and self._no_longer_needed(puzzle))
-        if lowered:
-            puzzle.priority = "low"
         PuzzleJsonDb.commit(puzzle)
+        if newly_feeds and puzzle.priority_kept:
+            # What was set while nothing needed the puzzle says nothing about
+            # its new meta (bot/core/priority.py).
+            PuzzleJsonDb.clear_priority_kept(puzzle.id)
+            puzzle.priority_kept = False
         if first_meta:
             await self._move_channel_to_first_meta(guild, puzzle, group)
         if first_feed:
@@ -2217,63 +2224,8 @@ class PuzzleService:
             await self._refresh_header_if_fed_changed(hunt, puzzle, fed_before)
         if guild is not None:
             await self._refresh_host_target_glyphs(guild, hunt, [group.id])
-            if lowered:
-                await self._refresh_pin_safe(guild, hunt, puzzle)
         if failed:
             raise SheetRefreshError(failed_group_ids=failed)
-
-    async def _refresh_pin_safe(self, guild, hunt, puzzle) -> None:
-        """Refresh *puzzle*'s pinned message; a failure is only logged."""
-        try:
-            await self.notifier.refresh_info(guild, hunt, puzzle)
-        except Exception:
-            logger.exception("could not refresh the pin of puzzle %s", puzzle.id)
-
-    def _no_longer_needed(self, puzzle) -> bool:
-        """Every answer *puzzle* is expected to give feeds another puzzle, and
-        all the puzzles it feeds are solved (user, 2026-12-27). False when that
-        cannot be worked out: a priority must never fail a tag."""
-        try:
-            return (_feeds_only_solved(feeds_targets(puzzle))
-                    and every_answer_has_a_meta(puzzle, self._eligible(puzzle)))
-        except Exception:
-            logger.exception("could not tell whether puzzle %s is still needed", puzzle.id)
-            return False
-
-    def _schedule_lower_feeders(self, guild, hunt, target) -> None:
-        """*target* has just been solved: its unsolved feeders (its minis too)
-        go to low priority, in the background because each needs its own lock
-        and the caller holds the target's. Never awaits, never raises."""
-        ids = [p.id for p in self._feeders_of(target) if not p.solved and p.priority != "low"]
-        if ids:
-            self._spawn_sheet_task(self._lower_feeders(guild, hunt, ids),
-                                   f"lowering the priority of puzzle {target.id}'s feeders")
-
-    async def _lower_feeders(self, guild, hunt, puzzle_ids) -> None:
-        """Set each of *puzzle_ids* to low priority if, read again under its own
-        lock, it is unsolved and _no_longer_needed. One lock at a time.
-        One board push at the end; pins best-effort. Never raises."""
-        lowered = []
-        for puzzle_id in puzzle_ids:
-            try:
-                async with puzzle_lock(puzzle_id):
-                    puzzle = PuzzleJsonDb.get_by_attr(id=puzzle_id)
-                    if (puzzle is None or puzzle.solved or puzzle.priority == "low"
-                            or not self._no_longer_needed(puzzle)):
-                        continue
-                    puzzle.priority = "low"
-                    PuzzleJsonDb.commit(puzzle)
-                    lowered.append(puzzle)
-            except Exception:
-                logger.exception("could not lower the priority of puzzle %s", puzzle_id)
-        if not lowered:
-            return
-        try:
-            await self.notifier.board_changed(hunt)
-        except Exception:
-            logger.exception("lowered priorities: board push failed")
-        for puzzle in lowered:
-            await self._refresh_pin_safe(guild, hunt, puzzle)
 
     async def _move_channel_to_first_meta(self, guild, puzzle, group) -> None:
         """Best-effort: the tag is already written, so a failed move is logged,
@@ -5825,8 +5777,6 @@ class PuzzleService:
                                             answer=added, targets=targets)
 
             failed_group_ids, failed_puzzle_ids = await self._enter_solved(guild, hunt, puzzle)
-            if not was_solved:
-                self._schedule_lower_feeders(guild, hunt, puzzle)
             # Complete now: drop feeds tags to metas holding none of its answers.
             failed_group_ids.extend((await self._untag_unused_feeds(puzzle, guild, hunt))[1])
 
@@ -6690,7 +6640,6 @@ class PuzzleService:
                                         targets=new_targets)
             # _enter_solved ends with its own commit (after the sheet move).
             failed_group_ids, failed_puzzle_ids = await self._enter_solved(guild, hunt, puzzle)
-            self._schedule_lower_feeders(guild, hunt, puzzle)
             # Now complete: drop feeds tags to metas holding none of its answers.
             failed_group_ids.extend((await self._untag_unused_feeds(puzzle, guild, hunt))[1])
         elif was_solved and not puzzle.solved:
@@ -7111,7 +7060,8 @@ class PuzzleService:
 
     @pushes_board()
     async def update_puzzle_field(self, hunt, puzzle, field, value):
-        """Set status, priority, or puzzle_type on *puzzle* and commit.
+        """Set status, priority, or puzzle_type on *puzzle* and commit. A priority
+        that may not be set raises PriorityRefused (see _set_priority).
 
         Validates *field* against the allowed set and validates *value* against
         the known constants for status and priority.  Raises ValueError on bad
@@ -7145,12 +7095,48 @@ class PuzzleService:
             # verbatim is what left the column holding both "Stuck" and "stuck".
             value = value.lower()
         elif field == "priority":
-            if value.lower() not in {p.lower() for p in PRIORITIES}:
-                raise ValueError(f"Invalid priority {value!r}; must be one of {PRIORITIES}")
-            value = value.lower()   # same canonicalisation as status, same reason
+            self._set_priority(puzzle, value)
+            return
 
         setattr(puzzle, field, value)
         PuzzleJsonDb.commit(puzzle)
+
+    @staticmethod
+    def _set_priority(puzzle, value: str) -> None:
+        """Store what a person set for *puzzle*: one of PRIORITIES, or FOLLOW for
+        nobody's choice. Nothing else is written: what it and every other puzzle
+        shows is worked out (bot/core/priority.py)."""
+        value = _known_priority(value)
+        if puzzle.solved:
+            raise PriorityRefused("puzzle_solved")
+        if value == FOLLOW:
+            PuzzleJsonDb.set_priority(puzzle.id, None, kept=False)
+            puzzle.priority, puzzle.priority_kept = None, False
+            # A group given this target lends it what the group had been set to.
+            for gid in puzzle.tags:
+                group = TagGroupJsonDb.get_by_attr(id=gid)
+                if group is not None and group.target_puzzle_id == puzzle.id and group.priority:
+                    TagGroupJsonDb.set_priority(group.id, None)
+            return
+        shown = priority_facts.hunt_priorities(puzzle.hunt_id).puzzles.get(puzzle.id)
+        if shown is not None and shown.floor is not None and rank(value) < rank(shown.floor):
+            raise PriorityRefused("priority_too_low", shown.floor, shown.floor_from)
+        kept = shown is not None and shown.unneeded
+        PuzzleJsonDb.set_priority(puzzle.id, value, kept=kept)
+        puzzle.priority, puzzle.priority_kept = value, kept
+
+    @pushes_board()
+    async def set_group_priority(self, hunt, group, value: str) -> None:
+        """Set a group's priority: its target's when it has one (the caller holds
+        that puzzle's lock), else its own. Raises PriorityRefused."""
+        target = (PuzzleJsonDb.get_by_attr(id=group.target_puzzle_id)
+                  if group.target_puzzle_id else None)
+        if target is not None:
+            self._set_priority(target, value)
+            return
+        value = _known_priority(value)
+        TagGroupJsonDb.set_priority(group.id, None if value == FOLLOW else value)
+
     @pushes_board()
     async def add_note(self, hunt, puzzle, text, attribution):
         """Append a note to the puzzle.  Each surface passes its own attribution
@@ -8181,7 +8167,6 @@ class PuzzleService:
             hunt_id=hunt.id,
             start_time=datetime.datetime.now(tz=pytz.UTC),
             status='unstarted',
-            priority='low' if minimeta.solved else 'medium',
             # In hand before the tag exists: the sheet code reads it to place
             # the mini's tab in its parent's file.
             mini_of=minimeta.id,
@@ -8920,14 +8905,9 @@ class PuzzleService:
             hunt_id=hunt.id,
             start_time=datetime.datetime.now(tz=pytz.UTC),
             status='unstarted',
-            priority='medium',
         )
         if is_meta:
             new_puzzle.is_target = True
-        elif (round_data is not None and (round_data.target_puzzle_id or 0) > 0
-                and default_edge_for_group(round_data) == "feeds"
-                and _feeds_only_solved(_feeds_targets_from([round_data.id]))):
-            new_puzzle.priority = "low"
         new_puzzle.header_layout = self._header_layout_for(hunt)
         # Another team's hand-set URL beats the bot's guess (and applies even
         # when this hunt has no base URL of its own).

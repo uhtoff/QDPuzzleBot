@@ -66,6 +66,10 @@ class TagGroupData:
     # target's link; "" for none. Written only by TagGroupJsonDb.set_url, never
     # by the generic commit. The rules are in bot/core/group_link.py.
     url: str = ""
+    # A plain group's own priority (migration 098); None when nobody has set it. A
+    # group with a target shows its target's (bot/core/priority.py). Written only
+    # by TagGroupJsonDb.set_priority, never by the generic commit.
+    priority: Optional[str] = None
 
     @property
     def has_target(self) -> bool:
