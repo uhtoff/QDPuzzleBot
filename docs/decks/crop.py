@@ -29,6 +29,10 @@ CUTS = {  # name: (guide picture, box, width to save at)
     "status":   ("05-puzzle-drawer.png", (1540, 385, 2400, 585), 860),
     "notes":    ("05-puzzle-drawer.png", (1540, 1600, 2400, 1990), 860),
     "toolbar":  ("03-board-by-group.png", (1500, 356, 2400, 464), 900),
+    "evidence": ("06-evidence.png", (32, 422, 1917, 936), 1800),
+    "markup":   ("12-markup.png", (640, 635, 1769, 1441), 900),
+    "jigsaw":   ("27-jigsaw-board.png", (608, 635, 1823, 1503), 900),
+    "overlay":  ("17-overlay.png", (315, 575, 1460, 1393), 900),
     "solve":    ("13-solve-window.png", (60, 60, 940, 1062), 880),
     # the organiser and admin decks
     "arrange":  ("07-arrange.png", (20, 424, 2380, 1716), 1770),
