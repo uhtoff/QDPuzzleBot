@@ -7,6 +7,7 @@ from bot.store.tag_group_category_data import (
     TagGroupCategoryData, ROLE_UNSOLVED, ROLE_SOLVED,
 )
 from bot.core.discord_channels import SOLVE_DIVIDER
+from tests.channel_orders import listen, sent
 
 
 def test_tag_group_category_defaults():
@@ -117,9 +118,10 @@ def _split_fixtures(divider_pos=2):
     primary.text_channels = primary.channels
     solved_cat = MagicMock(id=200)
     solved_cat.channels = []
+    solved_cat.text_channels = solved_cat.channels
     solved_cat.edit = AsyncMock()
     primary.clone = AsyncMock(return_value=solved_cat)
-    guild = MagicMock()
+    guild = listen(MagicMock())
     guild.categories = [primary]
     return guild, primary, solved_cat, div, [u1, u2], [s1]
 
@@ -135,11 +137,8 @@ async def test_split_group_moves_solved_deletes_divider_writes_rows():
 
     await layout.split_group(guild, tag_group, dao)
 
-    # Solved channel moved into the new solved category WITH an explicit
-    # position (discord.py only re-sorts when `position` is given; without it
-    # the channel keeps its old absolute position number); unsolved untouched.
-    solved[0].edit.assert_awaited_once_with(category=solved_cat, position=0)
-    unsolved[0].edit.assert_not_awaited()
+    # The solved channel moved into the new solved category; unsolved untouched.
+    assert sent(guild) == [([solved[0].id], {solved[0].id: 200})]
     # Divider deleted.
     div.delete.assert_awaited_once()
     # Two rows written: unsolved seq0 -> primary, solved seq0 -> solved_cat.
@@ -170,8 +169,8 @@ async def test_split_group_leaves_voice_channels_alone():
 
     await layout.split_group(guild, tag_group, dao)
 
-    voice.edit.assert_not_awaited()          # stays in the unsolved category
-    solved[0].edit.assert_awaited_once()     # real solved text channel still moves
+    # The voice channel stays in the unsolved category; the solved text channel moves.
+    assert sent(guild) == [([solved[0].id], {solved[0].id: 200})]
 
 
 @pytest.mark.asyncio
@@ -196,6 +195,7 @@ def _cat(cid, position, n_channels, name="round-1"):
     cat = MagicMock(id=cid, position=position)
     cat.name = name
     cat.channels = chans
+    cat.text_channels = chans
     cat.edit = AsyncMock()
     return cat
 
@@ -385,6 +385,7 @@ async def test_pick_unsolved_reuses_primary_when_split_alone_frees_enough_room(m
     primary.text_channels = primary.channels   # same list: all text, stays in sync
     solved_cat = MagicMock(id=200)
     solved_cat.channels = []
+    solved_cat.text_channels = solved_cat.channels
     solved_cat.edit = AsyncMock()
     primary.clone = AsyncMock(return_value=solved_cat)
 
@@ -392,16 +393,14 @@ async def test_pick_unsolved_reuses_primary_when_split_alone_frees_enough_room(m
     # on the category's live .channels list, so reproduce it: moving/deleting
     # a channel removes it from primary (and, for a move, appends it to its
     # new home) exactly as the real guild cache would after a successful edit.
-    def _move_to_solved(ch):
-        async def _do(*, category=None, **kw):
+    async def _move(_guild_id, payload, **_):
+        for ch in [c for c in (s1, s2) for e in payload
+                   if e["id"] == c.id and e.get("parent_id") == 200]:
             primary.channels.remove(ch)
             solved_cat.channels.append(ch)
-        return _do
-    s1.edit = AsyncMock(side_effect=_move_to_solved(s1))
-    s2.edit = AsyncMock(side_effect=_move_to_solved(s2))
     div.delete = AsyncMock(side_effect=lambda **kw: primary.channels.remove(div))
 
-    guild = MagicMock(); guild.categories = [primary]
+    guild = listen(MagicMock(), fails=_move); guild.categories = [primary]
     dao = MagicMock()
     dao.get_for_group.side_effect = [
         [],  # pick_unsolved_category's initial not-split check
@@ -447,7 +446,7 @@ def test_group_id_for_category_works_with_hunt_rows():
 @pytest.mark.asyncio
 async def test_move_channel_to_solved_moves_into_solved_category():
     solved_cat = _cat(200, 6, n_channels=0)
-    guild = MagicMock(); guild.categories = [solved_cat]
+    guild = listen(MagicMock()); guild.categories = [solved_cat]
     dao = MagicMock()
     dao.get_for_group.return_value = [
         TagGroupCategoryData(group_id=5, category_id=100, role="unsolved", seq=0),
@@ -458,24 +457,23 @@ async def test_move_channel_to_solved_moves_into_solved_category():
     channel = MagicMock(); channel.category = source; channel.edit = AsyncMock()
 
     returned_source = await layout.move_channel_to_solved(guild, tag_group, dao, channel)
-    channel.edit.assert_awaited_once_with(category=solved_cat, position=0)
+    assert sent(guild) == [([channel.id], {channel.id: 200})]
     assert returned_source is source
 
 
 @pytest.mark.asyncio
 async def test_move_channel_to_solved_appends_after_existing_channels():
-    """Regression: channel.edit(category=X) with no `position` keeps the
-    channel's OLD absolute position number (discord.py only re-sorts when
-    `position` is given) — it must always be requested explicitly, or a
-    moved-in channel can land above an existing one (e.g. the round's own
+    """Regression: a channel moved without a position keeps its OLD absolute
+    position number, and can land above an existing one (e.g. the round's own
     target puzzle) instead of after it."""
     target_puzzle = MagicMock(); target_puzzle.name = "target"; target_puzzle.position = 0
     other = MagicMock(); other.name = "other"; other.position = 1
     solved_cat = MagicMock(id=200, position=6)
     solved_cat.name = "round-1 — solved"
     solved_cat.channels = [target_puzzle, other]   # already there before the move
+    solved_cat.text_channels = solved_cat.channels
     solved_cat.edit = AsyncMock()
-    guild = MagicMock(); guild.categories = [solved_cat]
+    guild = listen(MagicMock()); guild.categories = [solved_cat]
     dao = MagicMock()
     dao.get_for_group.return_value = [
         TagGroupCategoryData(group_id=5, category_id=100, role="unsolved", seq=0),
@@ -490,13 +488,14 @@ async def test_move_channel_to_solved_appends_after_existing_channels():
 
     await layout.move_channel_to_solved(guild, tag_group, dao, channel)
 
-    channel.edit.assert_awaited_once_with(category=solved_cat, position=2)
+    assert sent(guild) == [
+        ([target_puzzle.id, other.id, channel.id], {channel.id: 200})]
 
 
 @pytest.mark.asyncio
 async def test_move_channel_to_solved_noop_if_already_there():
     solved_cat = _cat(200, 6, n_channels=0)
-    guild = MagicMock(); guild.categories = [solved_cat]
+    guild = listen(MagicMock()); guild.categories = [solved_cat]
     dao = MagicMock()
     dao.get_for_group.return_value = [
         TagGroupCategoryData(group_id=5, category_id=200, role="solved", seq=0),
@@ -505,7 +504,7 @@ async def test_move_channel_to_solved_noop_if_already_there():
     channel = MagicMock(); channel.category = solved_cat; channel.edit = AsyncMock()
 
     returned = await layout.move_channel_to_solved(guild, tag_group, dao, channel)
-    channel.edit.assert_not_awaited()
+    assert sent(guild) == []
     assert returned is None
 
 
@@ -518,8 +517,9 @@ async def test_move_channel_to_unsolved_appends_after_existing_channels():
     unsolved_cat = MagicMock(id=100, position=5)
     unsolved_cat.name = "round-1"
     unsolved_cat.channels = [target_puzzle]
+    unsolved_cat.text_channels = unsolved_cat.channels
     unsolved_cat.edit = AsyncMock()
-    guild = MagicMock(); guild.categories = [unsolved_cat]
+    guild = listen(MagicMock()); guild.categories = [unsolved_cat]
     dao = MagicMock()
     dao.get_for_group.return_value = [
         TagGroupCategoryData(group_id=5, category_id=100, role="unsolved", seq=0),
@@ -531,7 +531,7 @@ async def test_move_channel_to_unsolved_appends_after_existing_channels():
 
     await layout.move_channel_to_unsolved(guild, tag_group, dao, channel)
 
-    channel.edit.assert_awaited_once_with(category=unsolved_cat, position=1)
+    assert sent(guild) == [([target_puzzle.id, channel.id], {channel.id: 100})]
 
 
 @pytest.mark.asyncio
@@ -569,7 +569,7 @@ async def test_move_channel_to_owner_legacy_destination_cleans_vacated_source(mo
     other = MagicMock(); other.name = "general"; other.position = 3
     primary = MagicMock(id=500)
     primary.channels = [other]
-    guild = MagicMock(); guild.categories = [primary]
+    guild = listen(MagicMock()); guild.categories = [primary]
     owner = MagicMock(id=5, category_id=500, name="General")
     dao = MagicMock(); dao.get_for_group.return_value = []
     source_cat = MagicMock(id=201)
@@ -617,7 +617,7 @@ async def test_consolidate_folds_top_overflow_into_lower(monkeypatch):
     monkeypatch.setattr(layout, "CATEGORY_SOFT_LIMIT", 8)
     u0 = _filled_cat(100, 5, n=2)
     u1 = _filled_cat(101, 6, n=2)          # movers=2 <= free(6) - margin(4)
-    guild = MagicMock(); guild.categories = [u0, u1]
+    guild = listen(MagicMock()); guild.categories = [u0, u1]
     dao, store = _dao_with_rows([
         TagGroupCategoryData(id=1, group_id=5, category_id=100, role="unsolved", seq=0),
         TagGroupCategoryData(id=2, group_id=5, category_id=101, role="unsolved", seq=1),
@@ -626,8 +626,9 @@ async def test_consolidate_folds_top_overflow_into_lower(monkeypatch):
     await layout.consolidate(guild, 5, dao)
 
     m1, m2 = u1.channels
-    m1.edit.assert_awaited_once_with(category=u0, position=2)
-    m2.edit.assert_awaited_once_with(category=u0, position=3)
+    there = [ch.id for ch in u0.channels]
+    assert sent(guild) == [(there + [m1.id], {m1.id: 100}),
+                           (there + [m1.id, m2.id], {m2.id: 100})]
     u1.delete.assert_awaited_once()
     assert [r.id for r in store] == [1]    # only the seq=0 row survives
     u0.edit.assert_not_called()            # no rename, no reposition of survivors
@@ -640,7 +641,7 @@ async def test_consolidate_respects_margin(monkeypatch):
     monkeypatch.setattr(layout, "CATEGORY_SOFT_LIMIT", 8)
     u0 = _filled_cat(100, 5, n=6)          # free = 2
     u1 = _filled_cat(101, 6, n=2)          # movers=2 > free(2) - margin(1) -> would leave 0 free
-    guild = MagicMock(); guild.categories = [u0, u1]
+    guild = listen(MagicMock()); guild.categories = [u0, u1]
     dao, store = _dao_with_rows([
         TagGroupCategoryData(id=1, group_id=5, category_id=100, role="unsolved", seq=0),
         TagGroupCategoryData(id=2, group_id=5, category_id=101, role="unsolved", seq=1),
@@ -648,8 +649,7 @@ async def test_consolidate_respects_margin(monkeypatch):
 
     await layout.consolidate(guild, 5, dao)
 
-    for ch in u1.channels:
-        ch.edit.assert_not_awaited()
+    assert sent(guild) == []
     u1.delete.assert_not_awaited()
     assert len(store) == 2
 
@@ -744,7 +744,7 @@ async def test_consolidate_tracks_capacity_across_moves_in_one_run(monkeypatch):
     u0 = _filled_cat(100, 5, n=4)          # cached free = 4
     u1 = _filled_cat(101, 6, n=3)
     u2 = _filled_cat(102, 7, n=2)
-    guild = MagicMock(); guild.categories = [u0, u1, u2]
+    guild = listen(MagicMock()); guild.categories = [u0, u1, u2]
     dao, store = _dao_with_rows([
         TagGroupCategoryData(id=1, group_id=5, category_id=100, role="unsolved", seq=0),
         TagGroupCategoryData(id=2, group_id=5, category_id=101, role="unsolved", seq=1),
@@ -760,11 +760,11 @@ async def test_consolidate_tracks_capacity_across_moves_in_one_run(monkeypatch):
     u2.delete.assert_awaited_once()
     u1.delete.assert_not_awaited()
     assert {r.id for r in store} == {1, 2}
-    # And the fold-#1 movers landed after u0's cached channels at 4,5 —
-    # the second mover's position accounts for the first (cache won't).
+    # And the fold-#1 movers landed after u0's cached channels, in order.
     m1, m2 = u2.channels
-    m1.edit.assert_awaited_once_with(category=u0, position=4)
-    m2.edit.assert_awaited_once_with(category=u0, position=5)
+    there = [ch.id for ch in u0.channels]
+    assert sent(guild) == [(there + [m1.id], {m1.id: 100}),
+                           (there + [m1.id, m2.id], {m2.id: 100})]
 
 
 # ----------------------------------------------------------------- triggers
@@ -1134,7 +1134,8 @@ async def test_move_channel_to_owner_not_split_unsolved_positions_above_divider(
     other = MagicMock(); other.name = "general"; other.position = 0
     primary = MagicMock(id=500)
     primary.channels = [div, other]
-    guild = MagicMock(); guild.categories = [primary]
+    primary.text_channels = primary.channels
+    guild = listen(MagicMock()); guild.categories = [primary]
     owner = MagicMock(id=5, category_id=500, name="General")
     dao = MagicMock(); dao.get_for_group.return_value = []
     channel = MagicMock(); channel.category_id = 999
@@ -1143,7 +1144,7 @@ async def test_move_channel_to_owner_not_split_unsolved_positions_above_divider(
     result = await layout.move_channel_to_owner(guild, owner, dao, channel, False)
 
     assert result is True
-    channel.edit.assert_awaited_once_with(category=primary, position=5)
+    assert sent(guild) == [([other.id, channel.id, div.id], {channel.id: 500})]
 
 
 @pytest.mark.asyncio
@@ -1152,7 +1153,8 @@ async def test_move_channel_to_owner_not_split_solved_positions_after_divider():
     other = MagicMock(); other.name = "general"; other.position = 0
     primary = MagicMock(id=500)
     primary.channels = [div, other]
-    guild = MagicMock(); guild.categories = [primary]
+    primary.text_channels = primary.channels
+    guild = listen(MagicMock()); guild.categories = [primary]
     owner = MagicMock(id=5, category_id=500, name="General")
     dao = MagicMock(); dao.get_for_group.return_value = []
     channel = MagicMock(); channel.category_id = 999
@@ -1161,7 +1163,7 @@ async def test_move_channel_to_owner_not_split_solved_positions_after_divider():
     result = await layout.move_channel_to_owner(guild, owner, dao, channel, True)
 
     assert result is True
-    channel.edit.assert_awaited_once_with(category=primary, position=6)
+    assert sent(guild) == [([other.id, div.id, channel.id], {channel.id: 500})]
 
 
 @pytest.mark.asyncio
@@ -1169,7 +1171,8 @@ async def test_move_channel_to_owner_not_split_no_divider_appends_at_end():
     other = MagicMock(); other.name = "general"; other.position = 3
     primary = MagicMock(id=500)
     primary.channels = [other]           # no SOLVE_DIVIDER channel present
-    guild = MagicMock(); guild.categories = [primary]
+    primary.text_channels = primary.channels
+    guild = listen(MagicMock()); guild.categories = [primary]
     owner = MagicMock(id=5, category_id=500, name="General")
     dao = MagicMock(); dao.get_for_group.return_value = []
     channel = MagicMock(); channel.category_id = 999
@@ -1178,22 +1181,22 @@ async def test_move_channel_to_owner_not_split_no_divider_appends_at_end():
     result = await layout.move_channel_to_owner(guild, owner, dao, channel, False)
 
     assert result is True
-    channel.edit.assert_awaited_once_with(category=primary, position=4)
+    assert sent(guild) == [([other.id, channel.id], {channel.id: 500})]
 
 
 @pytest.mark.asyncio
 async def test_move_channel_to_owner_not_split_edit_failure_returns_false():
     primary = MagicMock(id=500)
     primary.channels = []
-    guild = MagicMock(); guild.categories = [primary]
+    guild = listen(MagicMock(), fails=RuntimeError("boom")); guild.categories = [primary]
     owner = MagicMock(id=5, category_id=500, name="General")
     dao = MagicMock(); dao.get_for_group.return_value = []
     channel = MagicMock(); channel.category_id = 999
-    channel.edit = AsyncMock(side_effect=RuntimeError("boom"))
 
     result = await layout.move_channel_to_owner(guild, owner, dao, channel, False)
 
     assert result is False
+    assert len(sent(guild)) == 1        # it was Discord that refused
 
 
 @pytest.mark.asyncio
@@ -1235,7 +1238,7 @@ async def test_move_channel_to_owner_in_place_home_full_skips_without_recursion(
     parent = _cat(100, 5, n_channels=layout.CATEGORY_SOFT_LIMIT)   # full host
     home_channel = MagicMock(id=555)
     home_channel.category = parent
-    guild = MagicMock()
+    guild = listen(MagicMock())
     guild.categories = [parent]                  # 555 is NOT a category
     guild.get_channel.return_value = home_channel
     owner = MagicMock(id=5, category_id=555, name="Meta")
@@ -1246,7 +1249,7 @@ async def test_move_channel_to_owner_in_place_home_full_skips_without_recursion(
     result = await layout.move_channel_to_owner(guild, owner, dao, channel, False)
 
     assert result is False
-    channel.edit.assert_not_awaited()
+    assert sent(guild) == []
     dao.commit.assert_not_called()               # never tried to split the host
 
 
@@ -1259,7 +1262,7 @@ async def test_move_channel_to_owner_in_place_home_with_room_still_places():
         ch.position = i
     home_channel = MagicMock(id=555)
     home_channel.category = parent
-    guild = MagicMock()
+    guild = listen(MagicMock())
     guild.categories = [parent]
     guild.get_channel.return_value = home_channel
     owner = MagicMock(id=5, category_id=555, name="Meta")
@@ -1270,7 +1273,8 @@ async def test_move_channel_to_owner_in_place_home_with_room_still_places():
     result = await layout.move_channel_to_owner(guild, owner, dao, channel, False)
 
     assert result is True
-    channel.edit.assert_awaited_once()
+    assert sent(guild) == [
+        ([ch.id for ch in parent.channels] + [channel.id], {channel.id: 100})]
 
 
 @pytest.mark.asyncio
@@ -1280,7 +1284,7 @@ async def test_move_channel_to_owner_returns_false_when_split_makes_no_progress(
     bail out with False instead."""
     primary = MagicMock(id=100)
     primary.channels = [MagicMock() for _ in range(layout.CATEGORY_SOFT_LIMIT)]  # full
-    guild = MagicMock(); guild.categories = [primary]
+    guild = listen(MagicMock()); guild.categories = [primary]
     owner = MagicMock(id=5, category_id=100, name="General")
     dao = MagicMock(); dao.get_for_group.return_value = []   # never becomes split
     monkeypatch.setattr(layout, "split_group", AsyncMock())  # silently no-ops
@@ -1290,7 +1294,7 @@ async def test_move_channel_to_owner_returns_false_when_split_makes_no_progress(
     result = await layout.move_channel_to_owner(guild, owner, dao, channel, False)
 
     assert result is False
-    channel.edit.assert_not_awaited()
+    assert sent(guild) == []
 
 
 @pytest.mark.asyncio
@@ -1620,5 +1624,4 @@ async def test_splitting_a_full_category_leaves_the_group_chat_in_the_first():
 
     await layout.split_group(guild, MagicMock(id=5, category_id=100, name="Round 1"), dao)
 
-    chat.edit.assert_not_awaited()
-    solved[0].edit.assert_awaited_once_with(category=solved_cat, position=0)
+    assert sent(guild) == [([solved[0].id], {solved[0].id: 200})]

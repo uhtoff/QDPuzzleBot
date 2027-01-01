@@ -648,8 +648,10 @@ async def test_create_puzzle_url_uses_shared_guess():
 
 class _FakeGuild:
     """Just enough of a guild to make a group in. Positions behave as Discord's
-    do for this: a new channel goes to the bottom, and editing a position puts
-    the channel before whatever held it."""
+    do for this: a new channel goes to the bottom, and an order sent for a
+    category sets its channels' positions."""
+
+    id = 1
 
     def __init__(self, *, existing=1, cached=True):
         self.cached = cached
@@ -661,6 +663,12 @@ class _FakeGuild:
         self.category = None
         self.create_text_channel = AsyncMock(side_effect=self._create)
         self._next = 100
+        self._state = MagicMock()
+        self._state.http.bulk_channel_update = AsyncMock(side_effect=self._bulk)
+
+    async def _bulk(self, _guild_id, payload, *, reason=None):
+        for entry in payload:
+            next(c for c in self.made if c.id == entry["id"]).position = entry["position"]
 
     def _clone(self, name):
         category = MagicMock(id=2, channels=[])
@@ -679,17 +687,11 @@ class _FakeGuild:
 
     def _create(self, name, category=None, position=None, **_):
         self._next += 1
-        channel = MagicMock(id=self._next, category=category, type=discord.ChannelType.text)
+        channel = MagicMock(id=self._next, category=category, type=discord.ChannelType.text,
+                            category_id=getattr(category, "id", None))
         channel.name = name
         channel.mention = f"<#{self._next}>"
         channel.position = self._next if position is None else position
-
-        async def edit(position=None, **_):
-            ordered = [c for c in self.ordered() if c is not channel]
-            index = next((i for i, c in enumerate(ordered) if c.position >= position), len(ordered))
-            ordered.insert(index, channel)
-            for i, c in enumerate(ordered):
-                c.position = i
 
         async def delete(**_):
             if channel not in self.made:
@@ -697,7 +699,7 @@ class _FakeGuild:
             self.made.remove(channel)
             if channel in category.channels:
                 category.channels.remove(channel)
-        channel.edit = AsyncMock(side_effect=edit)
+        channel.edit = AsyncMock()
         channel.delete = AsyncMock(side_effect=delete)
         self.made.append(channel)
         if self.cached:

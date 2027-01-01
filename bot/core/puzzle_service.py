@@ -881,9 +881,12 @@ class PuzzleService:
                 if placements is not None:
                     await place(text_channel)
                 else:
-                    divider = solve_divider_position(category)
-                    if divider is not False:
-                        await text_channel.edit(position=divider)
+                    async with category_layout.layout_lock:
+                        # With no solved line it is at the end already.
+                        if solve_divider_position(category) is not False:
+                            await category_layout.place_channel(
+                                guild, category, text_channel, category_layout.ABOVE_LINE,
+                                reason="reconcile")
             puzzle.channel_id = text_channel.id
             puzzle.channel_name = text_channel.name
             puzzle.channel_mention = text_channel.mention
@@ -7516,10 +7519,9 @@ class PuzzleService:
 
             # Ordering: target + unsolved feeders, then the divider, then solved
             # feeders. Sub-metas never appear here (excluded by select_extract_puzzles).
-            unsolved = [p for p in puzzles if not p.solved]
-            solved = [p for p in puzzles if p.solved]
-            pos = 0 if chat is None else 1
-            for p in unsolved:
+            # One order, worked out once: see category_layout.apply_category_order.
+            unsolved, solved = [], []
+            for p in puzzles:
                 channel = guild.get_channel(p.channel_id)
                 if channel is None:
                     logger.warning(
@@ -7529,23 +7531,12 @@ class PuzzleService:
                 src = getattr(channel, "category", None)
                 if src is not None and src.id != new_category.id:
                     sources.add(src.id)
-                await channel.edit(category=new_category, position=pos)
-                pos += 1
-            if divider is not None:
-                await divider.edit(position=pos)
-                pos += 1
-            for p in solved:
-                channel = guild.get_channel(p.channel_id)
-                if channel is None:
-                    logger.warning(
-                        "extract_target_to_category: channel %s for puzzle %s not "
-                        "found; skipping", p.channel_id, p.id)
-                    continue
-                src = getattr(channel, "category", None)
-                if src is not None and src.id != new_category.id:
-                    sources.add(src.id)
-                await channel.edit(category=new_category, position=pos)
-                pos += 1
+                (solved if p.solved else unsolved).append(channel)
+            await category_layout.apply_category_order(
+                guild, new_category,
+                ([chat] if chat is not None else []) + unsolved
+                + ([divider] if divider is not None else []) + solved,
+                reason="extract_target_to_category")
 
             meta.category_id = new_category.id
             TagGroupJsonDb.commit(meta)
@@ -7580,7 +7571,9 @@ class PuzzleService:
             if chat is None:
                 return await group_chat.make(guild, meta, category, position=0), True, None
             source = chat.category_id
-            await chat.edit(category=category, position=0)
+            await category_layout.place_channel(
+                guild, category, chat, category_layout.TOP,
+                reason="extract_target_to_category")
         except Exception:  # noqa: BLE001
             logger.exception("extract_target_to_category: no chat in group %s's new category",
                              meta.id)
@@ -7633,13 +7626,10 @@ class PuzzleService:
         left in place (and protected by keep_ids) rather than aborting the drain."""
         try:
             async with category_layout.layout_lock:
-                divider_pos = solve_divider_position(category)
-                if divider_pos is not False:
-                    pos = (max((c.position for c in category.channels), default=0) + 1
-                           if solved else divider_pos)
-                else:
-                    pos = max((c.position for c in category.channels), default=-1) + 1
-                await channel.edit(category=category, position=pos)
+                await category_layout.place_channel(
+                    category.guild, category, channel,
+                    category_layout.END if solved else category_layout.ABOVE_LINE,
+                    reason="place channel")
         except Exception:
             logger.exception(
                 "_place_channel_in_category: could not place channel %s",
@@ -7803,9 +7793,8 @@ class PuzzleService:
             moved = await category_layout.move_channel_to_owner(
                 guild, destination, TagGroupCategoryDb, channel, solved)
         if moved:
-            # Each single move renumbers every text channel in the server
-            # from the cache: wait until the cache shows THIS move before
-            # the next one is worked out from it.
+            # The caller goes on to ask what is left in the old category:
+            # wait until the cache shows that this channel is not.
             await self._wait_until_left(channel, was_in)
         if not moved or getattr(channel, "category_id", None) in owned_ids:
             logger.warning(
@@ -9002,9 +8991,12 @@ class PuzzleService:
             if created:
                 made_channel = text_channel
                 if category is not None:
-                    divider = solve_divider_position(category)
-                    if divider is not False:
-                        await text_channel.edit(position=divider)
+                    async with category_layout.layout_lock:
+                        # With no solved line it is at the end already.
+                        if solve_divider_position(category) is not False:
+                            await category_layout.place_channel(
+                                guild, category, text_channel, category_layout.ABOVE_LINE,
+                                reason="create_puzzle")
                 new_puzzle.channel_mention = text_channel.mention
                 new_puzzle.channel_id = text_channel.id
                 new_puzzle.channel_name = text_channel.name

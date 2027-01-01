@@ -1206,7 +1206,7 @@ class TestApplyMoveHelpers:
         from unittest.mock import AsyncMock, patch
 
         guild = MagicMock()
-        channel = MagicMock(); channel.edit = AsyncMock()
+        channel = MagicMock()
         channel.category = MagicMock()
         tag_group = MagicMock(id=5)
 
@@ -1214,12 +1214,14 @@ class TestApplyMoveHelpers:
         cog.get_solve_divider_position = MagicMock(return_value=3)
         with patch("bot.cogs.puzzles.category_layout") as cl:
             cl.is_split.return_value = False
+            cl.place_channel = AsyncMock()
             cl.move_channel_to_solved = AsyncMock()
 
             await cog._apply_solved_move(guild, channel)
 
         cl.move_channel_to_solved.assert_not_awaited()
-        channel.edit.assert_awaited_once_with(position=4)
+        cl.place_channel.assert_awaited_once_with(
+            guild, channel.category, channel, cl.BELOW_LINE, reason="solved")
 
     @pytest.mark.asyncio
     async def test_apply_solved_move_single_serializes_with_layout_lock(self, cog):
@@ -1232,13 +1234,14 @@ class TestApplyMoveHelpers:
         from unittest.mock import AsyncMock, patch
 
         guild = MagicMock()
-        channel = MagicMock(); channel.edit = AsyncMock()
+        channel = MagicMock()
         channel.category = MagicMock()
         tag_group = MagicMock(id=5)
         cog._category_group = MagicMock(return_value=tag_group)
 
         with patch("bot.cogs.puzzles.category_layout") as cl:
             cl.is_split.return_value = False
+            cl.place_channel = AsyncMock()
             lock = aio.Lock()
             cl.layout_lock = lock
             reads = []
@@ -1248,13 +1251,14 @@ class TestApplyMoveHelpers:
             await lock.acquire()          # a split is "in progress"
             task = aio.ensure_future(cog._apply_solved_move(guild, channel))
             await aio.sleep(0)
-            assert channel.edit.await_count == 0   # blocked behind the lock
+            assert cl.place_channel.await_count == 0   # blocked behind the lock
             assert reads == []                     # divider not read pre-lock
             lock.release()
             await task
 
         assert reads == [True]                     # read INSIDE the lock
-        channel.edit.assert_awaited_once_with(position=4)
+        cl.place_channel.assert_awaited_once_with(
+            guild, channel.category, channel, cl.BELOW_LINE, reason="solved")
 
     @pytest.mark.asyncio
     async def test_apply_unsolved_move_single_serializes_with_layout_lock(self, cog):
@@ -1262,13 +1266,14 @@ class TestApplyMoveHelpers:
         from unittest.mock import AsyncMock, patch
 
         guild = MagicMock()
-        channel = MagicMock(); channel.edit = AsyncMock()
+        channel = MagicMock()
         channel.category = MagicMock()
         tag_group = MagicMock(id=5)
         cog._category_group = MagicMock(return_value=tag_group)
 
         with patch("bot.cogs.puzzles.category_layout") as cl:
             cl.is_split.return_value = False
+            cl.place_channel = AsyncMock()
             lock = aio.Lock()
             cl.layout_lock = lock
             cog.get_solve_divider_position = MagicMock(return_value=3)
@@ -1276,11 +1281,12 @@ class TestApplyMoveHelpers:
             await lock.acquire()
             task = aio.ensure_future(cog._apply_unsolved_move(guild, channel))
             await aio.sleep(0)
-            assert channel.edit.await_count == 0
+            assert cl.place_channel.await_count == 0
             lock.release()
             await task
 
-        channel.edit.assert_awaited_once_with(position=3)
+        cl.place_channel.assert_awaited_once_with(
+            guild, channel.category, channel, cl.ABOVE_LINE, reason="unsolved")
 
     @pytest.mark.asyncio
     async def test_apply_solved_move_split_hunt_category(self, cog):

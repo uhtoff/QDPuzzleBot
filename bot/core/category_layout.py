@@ -182,13 +182,13 @@ async def split_group(guild, tag_group, dao):
                 ch for ch in list(primary.text_channels)
                 if ch.name != SOLVE_DIVIDER and ch.position > divider_pos
             ]
-            # Explicit positions, appended after anything already in the target
-            # (the reused-by-name resume path): discord.py only re-sorts when
-            # `position` is passed — without it each mover keeps its old
-            # absolute position number in the new category.
-            base_pos = max((c.position for c in solved_cat.channels), default=-1) + 1
-            for i, ch in enumerate(movers):
-                await ch.edit(category=solved_cat, position=base_pos + i)
+            # After anything already in the target (the reused-by-name resume path).
+            if movers:
+                await apply_category_order(
+                    guild, solved_cat,
+                    sorted(solved_cat.text_channels, key=_sibling_order)
+                    + sorted(movers, key=_sibling_order),
+                    reason="split: move solved out")
             divider = discord.utils.get(primary.channels, name=SOLVE_DIVIDER)
             if divider is not None:
                 await divider.delete(reason=DELETE_REASON)
@@ -288,17 +288,8 @@ async def move_channel_to_solved(guild, tag_group, dao, channel):
     target = await pick_solved_category(guild, tag_group, dao)
     if target is None or (source is not None and target.id == source.id):
         return None
-    # Discord's channel.edit only re-sorts position when a `position` kwarg is
-    # given (discord.py's abc._edit calls _move only in that case) — passing
-    # just `category=` reparents the channel but keeps its OLD absolute
-    # position number, which can easily be lower than everything already in
-    # the new category, landing it at the top instead of the end. Always
-    # request a position explicitly — computed INSIDE the lock (not before
-    # it), so two concurrent moves into the same category can't both read the
-    # same stale channel list and race for the same slot.
     async with layout_lock:
-        position = max((ch.position for ch in target.channels), default=-1) + 1
-        await channel.edit(category=target, position=position)
+        await place_channel(guild, target, channel, END, reason="move to solved")
     return source
 
 
@@ -308,12 +299,8 @@ async def move_channel_to_unsolved(guild, tag_group, dao, channel):
     target = await pick_unsolved_category(guild, tag_group, dao)
     if target is None or (source is not None and target.id == source.id):
         return None
-    # See move_channel_to_solved: position must be explicit and computed
-    # inside the lock, or the channel keeps its old (wrong) absolute position,
-    # or two concurrent moves race for the same freshly-computed slot.
     async with layout_lock:
-        position = max((ch.position for ch in target.channels), default=-1) + 1
-        await channel.edit(category=target, position=position)
+        await place_channel(guild, target, channel, END, reason="move to unsolved")
     return source
 
 
@@ -377,28 +364,9 @@ async def move_channel_to_owner(guild, owner, dao, channel, solved):
 
     source = getattr(channel, "category", None)
     try:
-        # Computed INSIDE the lock (not before it), so two concurrent moves
-        # into primary can't both read the same stale channel list and race
-        # for the same slot.
         async with layout_lock:
-            divider_pos = solve_divider_position(primary)
-            if divider_pos is not False:
-                # Discord's channel-move inserts before the first existing channel
-                # whose *own* position >= the requested value, so requesting
-                # divider_pos - 1 can exactly collide with an existing channel
-                # already sitting right before the divider (e.g. a lone target
-                # puzzle with nothing between it and the divider yet) and land the
-                # new channel ahead of it instead of after. Request the divider's
-                # own position instead: that always inserts immediately before the
-                # divider — after everything already above it — without
-                # disturbing their order.
-                position = (
-                    max((ch.position for ch in primary.channels), default=0) + 1
-                    if solved else divider_pos
-                )
-            else:
-                position = max((ch.position for ch in primary.channels), default=-1) + 1
-            await channel.edit(category=primary, position=position)
+            await place_channel(guild, primary, channel, END if solved else ABOVE_LINE,
+                                reason="move to owner")
     except Exception:
         logger.exception("move_channel_to_owner: could not move channel %s",
                          getattr(channel, "id", "?"))
@@ -427,11 +395,13 @@ async def consolidate(guild, owner_id, dao):
     async with layout_lock:
         # The guild cache only reflects our own moves after the gateway
         # round-trips, so track what this run adds per target category and
-        # count with it — otherwise two successive folds could overfill.
-        added = {}
+        # count what the cache does not show there yet — otherwise two
+        # successive folds could overfill.
+        added = {}          # category id -> the channel ids put in it
 
         def _count(cat):
-            return puzzle_count(cat) + added.get(cat.id, 0)
+            shown = {ch.id for ch in cat.channels}
+            return puzzle_count(cat) + len(added.get(cat.id, set()) - shown)
 
         for role in (ROLE_UNSOLVED, ROLE_SOLVED):
             await _consolidate_role(guild, owner_id, dao, role, _count, added)
@@ -478,17 +448,23 @@ async def _consolidate_role(guild, owner_id, dao, role, _count, added):
             return
         movers = sorted(
             (ch for ch in top_cat.text_channels if ch.name != SOLVE_DIVIDER),
-            key=lambda ch: ch.position)
+            key=_sibling_order)
         free = sum(max(0, CATEGORY_SOFT_LIMIT - _count(c)) for c in lowers)
         if len(movers) > free - CONSOLIDATE_MARGIN:
             return
         try:
-            for ch in movers:
-                target = next(c for c in lowers if _count(c) < CATEGORY_SOFT_LIMIT)
-                position = (max((c2.position for c2 in target.channels), default=-1)
-                            + 1 + added.get(target.id, 0))
-                await ch.edit(category=target, position=position)
-                added[target.id] = added.get(target.id, 0) + 1
+            waiting = movers
+            for target in lowers:
+                room = max(0, CATEGORY_SOFT_LIMIT - _count(target))
+                batch, waiting = waiting[:room], waiting[room:]
+                if not batch:
+                    continue
+                arrived = added.setdefault(target.id, set())
+                arrived.update(ch.id for ch in batch)
+                await apply_category_order(
+                    guild, target,
+                    sorted(target.text_channels, key=_sibling_order) + batch,
+                    reason="consolidate: fold an overflow category")
             await top_cat.delete(reason=DELETE_REASON)
         except Exception:
             logger.exception("consolidate: fold of category %s failed midway "
@@ -524,6 +500,10 @@ async def apply_category_order(guild, category, ordered, *, reason):
     before anything moves, never from the cache between requests, so the
     stale-cache scatter above cannot happen. A request that fails raises,
     leaving the channels of the requests before it moved in.
+
+    Returns once the cache shows the new order (or after a short wait), so
+    that whoever takes layout_lock next works from the channels as they are.
+    Caller holds layout_lock.
     """
     members = {ch.id for ch in category.text_channels}
     incoming = [ch for ch in ordered if ch.id not in members]
@@ -541,6 +521,51 @@ async def apply_category_order(guild, category, ordered, *, reason):
                 entry["parent_id"] = category.id
             payload.append(entry)
         await guild._state.http.bulk_channel_update(guild.id, payload, reason=reason)
+    for _ in range(_CACHE_WAIT_TRIES):
+        if _shows_order(category, ordered):
+            return
+        await asyncio.sleep(_CACHE_WAIT_DELAY)
+    logger.warning("the new channel order of category %s never reached the cache", category.id)
+
+
+# How long to wait for the CHANNEL_UPDATE events of a move (normally within ms).
+_CACHE_WAIT_TRIES = 30
+_CACHE_WAIT_DELAY = 0.1
+
+
+def _shows_order(category, ordered) -> bool:
+    """True when the cache shows every channel of *ordered* in *category*, its
+    text channels in that order."""
+    if any(ch.category_id != category.id for ch in ordered):
+        return False
+    wanted = {ch.id for ch in ordered}
+    shown = [ch.id for ch in sorted(category.text_channels, key=_sibling_order)
+             if ch.id in wanted]
+    # A voice channel can ride along in a fold: Discord orders those apart.
+    return shown == [ch.id for ch in ordered if ch.id in set(shown)]
+
+
+# Where place_channel puts a channel among its siblings.
+TOP = "top"                  # above everything
+ABOVE_LINE = "above_line"    # last of the unsolved; at the end with no solved line
+BELOW_LINE = "below_line"    # first of the solved; at the end with no solved line
+END = "end"                  # below everything
+
+
+async def place_channel(guild, category, channel, where, *, reason):
+    """Put one text channel at *where* in *category*, from wherever it is.
+
+    The one way to position a single channel. channel.edit(position=...) is not:
+    it renumbers every text channel in the server from the cache, so a channel
+    moved a moment ago, here or in another category, goes back to its old number
+    (see apply_category_order). Caller holds layout_lock. Raises when Discord
+    refuses."""
+    others = sorted((ch for ch in category.text_channels if ch.id != channel.id),
+                    key=_sibling_order)
+    line = next((i for i, ch in enumerate(others) if ch.name == SOLVE_DIVIDER), len(others))
+    at = {TOP: 0, ABOVE_LINE: line, BELOW_LINE: line + 1, END: len(others)}[where]
+    await apply_category_order(guild, category, others[:at] + [channel] + others[at:],
+                               reason=reason)
 
 
 def tidy_order(category, puzzle_channel_ids, solved_channel_ids, pinned_channel_id=None,

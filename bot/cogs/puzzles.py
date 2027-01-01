@@ -2236,7 +2236,9 @@ class Puzzles(commands.Cog):
             async with category_layout.layout_lock:
                 divider = self.get_solve_divider_position(None, channel.category)
                 if divider is not False:
-                    await channel.edit(position=divider + 1)
+                    await category_layout.place_channel(
+                        guild, channel.category, channel, category_layout.BELOW_LINE,
+                        reason="solved")
 
     async def _apply_unsolved_move(self, guild, channel):
         """Category-aware reposition of a just-unsolved channel: SPLIT (round- or
@@ -2256,10 +2258,9 @@ class Puzzles(commands.Cog):
             async with category_layout.layout_lock:
                 divider = self.get_solve_divider_position(None, channel.category)
                 if divider is not False:
-                    await channel.edit(position=divider)
-
-    def get_first_channel(self, ctx, category):
-        return _channels.first_channel_position(category)
+                    await category_layout.place_channel(
+                        guild, channel.category, channel, category_layout.ABOVE_LINE,
+                        reason="unsolved")
 
     def get_solve_divider_position(self, ctx, category):
         return _channels.solve_divider_position(category)
@@ -2277,8 +2278,10 @@ class Puzzles(commands.Cog):
             # Threads live inside a channel and can't be repositioned within a category.
             await ctx.send(":information_source: This is a thread, which can't be repositioned.")
             return
-        position = self.get_first_channel(ctx, channel.category)
-        await channel.edit(position=position)
+        async with category_layout.layout_lock:
+            await category_layout.place_channel(
+                self.get_guild(ctx), channel.category, channel, category_layout.TOP,
+                reason="move_to_top")
         await ctx.send(":white_check_mark: Channel moved to top of category")
 
     @commands.hybrid_command(description="Move the channel to the bottom of the unsolved section of the category (organisers only)",)
@@ -7874,14 +7877,14 @@ class Puzzles(commands.Cog):
         if hunt_category is None or solved_category is None:
             await ctx.send(":x: Couldn't find this hunt's category or its solved category.")
             return
-        last_position = 0
-        for hunt_channel in hunt_category.channels:
-            logger.debug(f"{hunt_channel.name} : {hunt_channel.position}")
-            if hunt_channel.position > last_position:
-                last_position = hunt_channel.position
+
+        async def to_the_end(channel):
+            async with category_layout.layout_lock:
+                await category_layout.place_channel(
+                    guild, hunt_category, channel, category_layout.END,
+                    reason="archive_solved_manually")
 
         # Delete the channels without many messages and move the others to the end of the main category
-        # TODO Look at the channel move method
         for channel in solved_category.channels:
             num_messages = len([m async for m in channel.history(limit=10)])
             try:
@@ -7895,13 +7898,11 @@ class Puzzles(commands.Cog):
                     or (puzzle is not None and not puzzle.solved)):
                 # A group's general chat, or a puzzle still being worked on, is
                 # moved however quiet, under its own name.
-                last_position += 1
-                await channel.edit(category=hunt_category, position=last_position)
+                await to_the_end(channel)
             elif num_messages > 7:
-                last_position += 1
                 # Category/position aren't rename-limited; apply them immediately,
                 # then defer the (strict-bucket) rename if necessary.
-                await channel.edit(category=hunt_category, position=last_position)
+                await to_the_end(channel)
                 await self.service.safe_rename(channel, "solved-" + channel.name)
             else:
                 await channel.delete(reason=self.DELETE_REASON)

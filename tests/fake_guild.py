@@ -6,9 +6,11 @@ deleted, and a deleted category leaves its channels behind with no category (as
 Discord does). Every request yields to the loop once, as a real one would.
 
 `FakeGuild.lag` delays what the bot's cache shows: a request that moves a
-channel returns at once, and `channel.category_id` and `category.channels` go
-on showing the old place until the gateway event arrives, `lag` seconds later.
-`FakeChannel.really_in` is where the channel is on the server.
+channel returns at once, and `channel.category_id`, `channel.position` and
+`category.channels` go on showing the old place until the gateway event arrives,
+`lag` seconds later. `FakeChannel.really_in` is where the channel is on the
+server. `edit(position=...)` renumbers every channel of the server from that
+cache, as discord.py does (abc.GuildChannel._move).
 """
 import asyncio
 from contextlib import ExitStack, contextmanager
@@ -61,6 +63,12 @@ class FakeChannel:
             self.category_id = category_id
         self.guild.event(show)
 
+    def put_at(self, position):
+        """The same for its position."""
+        def show():
+            self.position = position
+        self.guild.event(show)
+
     def history(self, limit=None):
         async def read():
             if self.unreadable:
@@ -79,14 +87,13 @@ class FakeChannel:
             self.guild.moves.append((self.id, changes["category"].id))
             self.put_in(changes["category"].id)
         if "position" in changes:
-            siblings = sorted((c for c in self.guild.channels
-                               if c is not self and c.really_in == self.really_in),
-                              key=lambda c: (c.position, c.id))
-            at = next((i for i, c in enumerate(siblings)
-                       if c.position >= changes["position"]), len(siblings))
-            siblings.insert(at, self)
-            for i, c in enumerate(siblings):
-                c.position = i
+            everyone = sorted((c for c in self.guild.channels if c is not self),
+                              key=lambda c: c.position)
+            at = next((i for i, c in enumerate(everyone)
+                       if c.position >= changes["position"]), len(everyone))
+            everyone.insert(at, self)
+            for i, c in enumerate(everyone):
+                c.put_at(i)
         if "name" in changes:
             self.name = changes["name"]
 
@@ -203,7 +210,7 @@ class FakeGuild:
         for e in payload:
             ch = self.get_channel(e["id"])
             assert ch is not None, f"channel {e['id']} is gone"
-            ch.position = e["position"]
+            ch.put_at(e["position"])
             if "parent_id" in e:
                 self.moves.append((ch.id, e["parent_id"]))
                 ch.put_in(e["parent_id"])

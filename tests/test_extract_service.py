@@ -70,7 +70,7 @@ def env(monkeypatch):
     svc._refresh_channel_glyph = AsyncMock()
     return dict(svc=svc, guild=guild, hunt=hunt, meta=meta, template=template,
                 host=host, new_cat=new_cat, target=target, feeder=feeder,
-                target_ch=target_ch, feeder_ch=feeder_ch)
+                target_ch=target_ch, feeder_ch=feeder_ch, divider=MagicMock())
 
 
 async def test_extract_clones_from_template_and_flips_category_id(env, monkeypatch):
@@ -78,10 +78,10 @@ async def test_extract_clones_from_template_and_flips_category_id(env, monkeypat
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as mpdb, \
          patch("bot.core.puzzle_service.TagGroupJsonDb") as mrdb, \
          patch("bot.core.puzzle_service.get_or_create_channel",
-               AsyncMock(return_value=(MagicMock(edit=AsyncMock()), True))), \
-         patch("bot.core.puzzle_service.solve_divider_position", return_value=False), \
+               AsyncMock(return_value=(env["divider"], True))), \
          patch("bot.core.puzzle_service.category_layout") as mcl:
         mcl.layout_lock = asyncio.Lock()
+        mcl.apply_category_order = AsyncMock()
         mcl._category_by_id.return_value = None  # meta does NOT own a real category
         mcl.maybe_consolidate_category = MagicMock()
         mpdb.get_by_attr.return_value = env["target"]
@@ -95,10 +95,9 @@ async def test_extract_clones_from_template_and_flips_category_id(env, monkeypat
     assert meta.category_id == env["new_cat"].id       # flipped channel-home -> category
     mrdb.commit.assert_called_with(meta)
     # both the target channel and the exclusive feeder channel were reparented
-    env["target_ch"].edit.assert_awaited()
-    env["feeder_ch"].edit.assert_awaited()
-    moved_to = {c.kwargs.get("category") for c in env["target_ch"].edit.await_args_list}
-    assert env["new_cat"] in moved_to
+    mcl.apply_category_order.assert_awaited_once_with(
+        guild, env["new_cat"], [env["target_ch"], env["feeder_ch"], env["divider"]],
+        reason="extract_target_to_category")
     svc._refresh_channel_glyph.assert_awaited_once_with(guild, hunt, env["target"])
 
 
@@ -107,10 +106,10 @@ async def test_extract_triggers_consolidation_on_vacated_source(env):
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as mpdb, \
          patch("bot.core.puzzle_service.TagGroupJsonDb") as mrdb, \
          patch("bot.core.puzzle_service.get_or_create_channel",
-               AsyncMock(return_value=(MagicMock(edit=AsyncMock()), True))), \
-         patch("bot.core.puzzle_service.solve_divider_position", return_value=False), \
+               AsyncMock(return_value=(env["divider"], True))), \
          patch("bot.core.puzzle_service.category_layout") as mcl:
         mcl.layout_lock = asyncio.Lock()
+        mcl.apply_category_order = AsyncMock()
         # None for the meta's own home; the host category for the vacated-source lookup
         mcl._category_by_id.side_effect = lambda g, cid: None if cid == meta.category_id else env["host"]
         mcl.maybe_consolidate_category = MagicMock()
@@ -144,23 +143,25 @@ async def test_extract_orders_target_unsolved_divider_solved(env):
     # status="solved" here would let a status-string comparison pass while the
     # real thing never matches it.
     solved_feeder = _puzzle(3, 803, [(10, EDGE_FEEDS)], status="Solved", solved=True)
-    divider = MagicMock(); divider.edit = AsyncMock()
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as mpdb, \
          patch("bot.core.puzzle_service.TagGroupJsonDb") as mrdb, \
          patch("bot.core.puzzle_service.get_or_create_channel",
-               AsyncMock(return_value=(divider, True))), \
+               AsyncMock(return_value=(env["divider"], True))), \
          patch("bot.core.puzzle_service.category_layout") as mcl:
         mcl.layout_lock = asyncio.Lock()
+        mcl.apply_category_order = AsyncMock()
         mcl._category_by_id.return_value = None
         mcl.maybe_consolidate_category = MagicMock()
         mpdb.get_by_attr.return_value = env["target"]
-        mpdb.get_all_from_tag_group.return_value = [env["target"], env["feeder"], solved_feeder]
+        mpdb.get_all_from_tag_group.return_value = [env["target"], solved_feeder, env["feeder"]]
         mrdb.get_all.return_value = [meta]
         await svc.extract_target_to_category(guild, hunt, meta)
-    assert env["target_ch"].edit.await_args.kwargs["position"] == 0
-    assert env["feeder_ch"].edit.await_args.kwargs["position"] == 1
-    assert divider.edit.await_args.kwargs["position"] == 2
-    assert solved_ch.edit.await_args.kwargs["position"] == 3
+    # One order for the whole category. (Was: a channel.edit per channel, the
+    # positions 0 to 3; Discord scattered them, user 2026-12-31.)
+    mcl.apply_category_order.assert_awaited_once_with(
+        guild, env["new_cat"],
+        [env["target_ch"], env["feeder_ch"], env["divider"], solved_ch],
+        reason="extract_target_to_category")
 
 
 async def test_extract_refuses_when_template_missing(env):

@@ -228,7 +228,6 @@ async def test_consolidate_solved_target_placed_below_divider_in_dest_primary(en
 async def test_consolidate_target_that_fails_to_place_is_kept(env):
     svc, guild, hunt, meta, dest = (env[k] for k in ("svc", "guild", "hunt", "meta", "dest"))
     env["target"].is_target = True
-    env["target_ch"].edit = AsyncMock(side_effect=RuntimeError("cap"))  # placement fails
     svc._refresh_channel_glyph = AsyncMock()
     with patch("bot.core.puzzle_service.PuzzleJsonDb") as mpdb, \
          patch("bot.core.puzzle_service.TagGroupJsonDb"), \
@@ -244,9 +243,12 @@ async def test_consolidate_target_that_fails_to_place_is_kept(env):
         mcl.puzzle_count.return_value = 48
         mcl.CATEGORY_SOFT_LIMIT = 48
         mcl.move_channel_to_owner = AsyncMock(return_value=True)
+        mcl.place_channel = AsyncMock(side_effect=RuntimeError("cap"))  # placement fails
         _unsplit(mcl)
-        mpdb.get_by_attr.side_effect = lambda **kw: env["target"] if kw.get("id") == 1 else None
+        mpdb.get_by_attr.side_effect = lambda **kw: (
+            env["target"] if kw.get("id") == 1 or kw.get("channel_id") == 801 else None)
         await svc.consolidate_to(guild, hunt, meta, dest, force=True)  # must NOT raise
+    mcl.place_channel.assert_awaited_once()
     env["target_ch"].delete.assert_not_awaited()   # failed-to-place target is kept, not deleted
 
 
@@ -392,6 +394,7 @@ async def test_a_fold_placing_channels_one_at_a_time_waits_for_the_cache_between
         mcl.puzzle_count.return_value = 48             # full: one at a time
         mcl.CATEGORY_SOFT_LIMIT = 48
         mcl.move_channel_to_owner = AsyncMock(return_value=False)   # the feeder's move fails
+        mcl.place_channel = AsyncMock()
         _unsplit(mcl)
         mpdb.get_by_attr.side_effect = lambda **kw: (
             env["target"] if kw.get("id") == 1 or kw.get("channel_id") == 801
@@ -694,6 +697,24 @@ async def test_extract_moves_the_chat_a_group_kept_and_makes_none():
     assert w.names_in("Fern") == ["fern-general", "fern", "fennel", SOLVE_DIVIDER]
     assert len(w.guild.channels) == channels + 1        # the solved line only
     w.notifier.welcome.assert_not_awaited()
+
+
+@pytest.mark.parametrize("lag", [0, 0.02])
+@pytest.mark.parametrize("chat", [True, False])
+async def test_extract_keeps_the_order_while_the_cache_is_behind(chat, lag):
+    """Each channel used to be moved by itself, its number worked out from a
+    cache the last move had not reached: the target landed under the solved
+    line (user, 2026-12-31)."""
+    w = _in_place_world(chat=chat, **({"posts": [SOMEONE]} if chat else {}))
+    plum = _named(w, "Plum")
+    w.puzzle(32, "Frond", plum, {3: "feeds"})
+    for number, name in ((33, "Moss"), (34, "Spore")):
+        w.puzzle(number, name, plum, {3: "feeds"}).solved = True
+    w.guild.lag = lag
+    await _extract(w)
+    assert w.names_in("Fern") == ["fern-general", "fern", "fennel", "frond",
+                                  SOLVE_DIVIDER, "moss", "spore"]
+    assert w.names_in("Plum") == ["plum-general", "plum", SOLVE_DIVIDER]
 
 
 async def test_extract_gives_a_numbered_chat_its_plain_name_back():

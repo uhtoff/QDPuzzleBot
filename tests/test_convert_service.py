@@ -1180,14 +1180,6 @@ class _PlumGuild(_FakeGuild):
         self.chat = self.named("plum-general")
         self.chat.reset_mock()
         self.create_text_channel.reset_mock()
-        self._state = MagicMock()
-        self._state.http.bulk_channel_update = AsyncMock(side_effect=self._bulk)
-
-    async def _bulk(self, _guild_id, payload, *, reason=None):
-        for entry in payload:
-            next(c for c in self.made if c.id == entry["id"]).position = entry["position"]
-
-    id = 1
 
     def get_channel(self, channel_id):
         return next((c for c in self.made if c.id == channel_id), None)

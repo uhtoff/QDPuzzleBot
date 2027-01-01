@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from bot.core.discord_channels import MAX_CHANNELS_PER_CATEGORY, SOLVE_DIVIDER
+from tests.channel_orders import listen, sent
 from tests.conftest import make_hunt, make_puzzle, make_round
 
 
@@ -41,11 +42,18 @@ def _svc():
 
 
 def _general_category(cat_id=500, divider_pos=1):
-    div = MagicMock(); div.name = SOLVE_DIVIDER; div.position = divider_pos
-    general_ch = MagicMock(); general_ch.name = "general"; general_ch.position = 0
+    div = MagicMock(id=502); div.name = SOLVE_DIVIDER; div.position = divider_pos
+    general_ch = MagicMock(id=501); general_ch.name = "general"; general_ch.position = 0
     cat = MagicMock(id=cat_id)
     cat.channels = [general_ch, div]
+    cat.text_channels = cat.channels
     return cat
+
+
+def _above_the_line(channel_id):
+    """The one order sent: *channel_id* goes into the general category, last of
+    the unsolved."""
+    return [([501, channel_id, 502], {channel_id: 500})]
 
 
 @pytest.mark.asyncio
@@ -65,7 +73,7 @@ async def test_keep_puzzles_deletes_target_and_relocates_feeder():
     round_cat.delete = AsyncMock()
     general_cat = _general_category()
 
-    guild = MagicMock()
+    guild = listen(MagicMock())
     guild.categories = [round_cat, general_cat]
     guild.get_channel = MagicMock(side_effect=lambda cid: {901: target_ch, 902: feeder_ch}.get(cid))
     guild.get_channel_or_thread = guild.get_channel
@@ -87,7 +95,7 @@ async def test_keep_puzzles_deletes_target_and_relocates_feeder():
         failed = await svc.delete_round(guild, hunt, tag_group)
 
     pdb.delete.assert_called_once_with(1)                                       # only the target's DB row
-    feeder_ch.edit.assert_awaited_once_with(category=general_cat, position=1)    # unsolved: just above divider(1)
+    assert sent(guild) == _above_the_line(902)    # unsolved: just above divider(1)
     target_ch.delete.assert_awaited_once()
     assert failed == []
 
@@ -116,7 +124,7 @@ async def test_keep_puzzles_prefers_sibling_group_category_over_general():
     sibling_cat = MagicMock(id=200)
     sibling_cat.channels = []
 
-    guild = MagicMock()
+    guild = listen(MagicMock())
     guild.categories = [round_cat, general_cat, sibling_cat]
     guild.get_channel = MagicMock(side_effect=lambda cid: {902: feeder_ch}.get(cid))
     guild.get_channel_or_thread = guild.get_channel
@@ -138,7 +146,7 @@ async def test_keep_puzzles_prefers_sibling_group_category_over_general():
         failed = await svc.delete_round(guild, hunt, tag_group)
 
     tgdb.get_by_attr.assert_called_once_with(id=7)     # tag_group.id (5) excluded
-    feeder_ch.edit.assert_awaited_once_with(category=sibling_cat, position=0)
+    assert sent(guild) == [([902], {902: 200})]
     assert failed == []
 
 
@@ -163,7 +171,7 @@ async def test_keep_puzzles_falls_back_to_general_when_sibling_group_has_no_cate
     round_cat.delete = AsyncMock()
     general_cat = _general_category()
 
-    guild = MagicMock()
+    guild = listen(MagicMock())
     guild.categories = [round_cat, general_cat]
     guild.get_channel = MagicMock(side_effect=lambda cid: {902: feeder_ch}.get(cid))
     guild.get_channel_or_thread = guild.get_channel
@@ -184,7 +192,7 @@ async def test_keep_puzzles_falls_back_to_general_when_sibling_group_has_no_cate
 
         failed = await svc.delete_round(guild, hunt, tag_group)
 
-    feeder_ch.edit.assert_awaited_once_with(category=general_cat, position=1)
+    assert sent(guild) == _above_the_line(902)
     assert failed == []
 
 
@@ -207,7 +215,7 @@ async def test_keep_puzzles_relocation_failure_reported():
     # Discord-side failure while splitting (e.g. category-create rejected) — genuine failure.
     general_cat.clone = AsyncMock(side_effect=RuntimeError("no space"))
 
-    guild = MagicMock()
+    guild = listen(MagicMock())
     guild.categories = [round_cat, general_cat]
     guild.get_channel = MagicMock(side_effect=lambda cid: {902: feeder_ch}.get(cid))
     guild.get_channel_or_thread = guild.get_channel
@@ -226,7 +234,7 @@ async def test_keep_puzzles_relocation_failure_reported():
 
         failed = await svc.delete_round(guild, hunt, tag_group)
 
-    feeder_ch.edit.assert_not_awaited()
+    assert sent(guild) == []
     feeder_ch.delete.assert_not_called()      # never destroyed — just left where it is
     assert failed == ["Feeder"]
     pdb.delete.assert_not_called()            # feeder's DB row untouched despite the relocation failure
@@ -250,7 +258,7 @@ async def test_keep_puzzles_group_type_deletes_chat_channel_keeps_feeder():
     round_cat.delete = AsyncMock()
     general_cat = _general_category()
 
-    guild = MagicMock()
+    guild = listen(MagicMock())
     guild.categories = [round_cat, general_cat]
     guild.get_channel = MagicMock(side_effect=lambda cid: {902: feeder_ch, 800: chat_ch}.get(cid))
     guild.get_channel_or_thread = guild.get_channel
@@ -269,7 +277,7 @@ async def test_keep_puzzles_group_type_deletes_chat_channel_keeps_feeder():
         failed = await svc.delete_round(guild, hunt, tag_group)
 
     chat_ch.delete.assert_awaited_once()
-    feeder_ch.edit.assert_awaited_once_with(category=general_cat, position=1)
+    assert sent(guild) == _above_the_line(902)
     pdb.delete.assert_not_called()
     assert failed == []
 
@@ -307,7 +315,7 @@ async def test_keep_puzzles_split_state_protects_relocation_failure_from_blanket
     # Discord-side failure while splitting (e.g. category-create rejected) — genuine failure.
     general_cat.clone = AsyncMock(side_effect=RuntimeError("no space"))
 
-    guild = MagicMock()
+    guild = listen(MagicMock())
     guild.categories = [round_cat, general_cat]
     guild.get_channel = MagicMock(side_effect=lambda cid: {902: feeder_ch}.get(cid))
     guild.get_channel_or_thread = guild.get_channel
@@ -326,7 +334,7 @@ async def test_keep_puzzles_split_state_protects_relocation_failure_from_blanket
 
         failed = await svc.delete_round(guild, hunt, tag_group)
 
-    feeder_ch.edit.assert_not_awaited()
+    assert sent(guild) == []
     feeder_ch.delete.assert_not_called()      # still a puzzle's
     stray_ch.delete.assert_awaited_once()     # unprotected channel still swept
     round_cat.delete.assert_not_awaited()     # it still holds the feeder's channel
@@ -352,7 +360,7 @@ async def test_deletes_categories_before_deleting_group_row():
     round_cat.text_channels = []
     round_cat.delete = AsyncMock()
 
-    guild = MagicMock()
+    guild = listen(MagicMock())
     guild.categories = [round_cat]
     guild.get_channel = MagicMock(return_value=None)
     guild.get_channel_or_thread = guild.get_channel
@@ -399,7 +407,7 @@ async def test_full_delete_protects_foreign_target_puzzle():
     round_cat.delete = AsyncMock()
     general_cat = _general_category()
 
-    guild = MagicMock()
+    guild = listen(MagicMock())
     guild.categories = [round_cat, general_cat]
     guild.get_channel = MagicMock(
         side_effect=lambda cid: {902: ordinary_ch, 903: nested_ch}.get(cid))
@@ -423,7 +431,7 @@ async def test_full_delete_protects_foreign_target_puzzle():
 
     pdb.delete.assert_called_once_with(2)                                        # only the ordinary puzzle's DB row
     ordinary_ch.delete.assert_awaited_once()                                     # ordinary puzzle: deleted
-    nested_ch.edit.assert_awaited_once_with(category=general_cat, position=1)    # nested meta target: relocated
+    assert sent(guild) == _above_the_line(903)    # nested meta target: relocated
     nested_ch.delete.assert_not_called()
     assert failed == []
 
@@ -446,7 +454,7 @@ async def test_keep_puzzles_empty_target_less_round_still_deletes_chat_channel()
     round_cat.text_channels = [chat_ch]
     round_cat.delete = AsyncMock()
 
-    guild = MagicMock()
+    guild = listen(MagicMock())
     guild.categories = [round_cat]
     guild.get_channel = MagicMock(side_effect=lambda cid: {800: chat_ch}.get(cid))
     guild.get_channel_or_thread = guild.get_channel
@@ -492,7 +500,7 @@ async def test_full_delete_keeps_shared_feeder_deletes_exclusive_feeder():
     round_cat.delete = AsyncMock()
     general_cat = _general_category()
 
-    guild = MagicMock()
+    guild = listen(MagicMock())
     guild.categories = [round_cat, general_cat]
     guild.get_channel = MagicMock(
         side_effect=lambda cid: {901: target_ch, 902: exclusive_ch, 903: shared_ch}.get(cid))
@@ -520,7 +528,7 @@ async def test_full_delete_keeps_shared_feeder_deletes_exclusive_feeder():
     target_ch.delete.assert_awaited_once()
     exclusive_ch.delete.assert_awaited_once()
     shared_ch.delete.assert_not_called()                          # shared feeder: never destroyed
-    shared_ch.edit.assert_awaited_once_with(category=general_cat, position=1)  # relocated instead
+    assert sent(guild) == _above_the_line(903)  # relocated instead
     assert failed == []
 
 
@@ -555,7 +563,7 @@ async def test_full_delete_relocates_kept_target_whose_home_is_doomed_to_general
     p_ch.category = round_cat          # its parent is the doomed category
     general_cat = _general_category()
 
-    guild = MagicMock()
+    guild = listen(MagicMock())
     guild.categories = [round_cat, general_cat]
     guild.get_channel = MagicMock(side_effect=lambda cid: {901: own_ch, 903: p_ch}.get(cid))
     guild.get_channel_or_thread = guild.get_channel
@@ -581,7 +589,7 @@ async def test_full_delete_relocates_kept_target_whose_home_is_doomed_to_general
 
     pdb.delete.assert_called_once_with(1)                                    # only group 10's own target
     p_ch.delete.assert_not_called()                                          # foreign target never destroyed
-    p_ch.edit.assert_awaited_once_with(category=general_cat, position=1)      # relocated to general, not orphaned
+    assert sent(guild) == _above_the_line(903)      # relocated to general, not orphaned
     assert failed == []
 
 
@@ -611,7 +619,7 @@ async def test_full_delete_relocates_foreign_channel_before_category_teardown():
     round_cat.delete = AsyncMock()
     general_cat = _general_category()
 
-    guild = MagicMock()
+    guild = listen(MagicMock())
     guild.categories = [round_cat, general_cat]
     guild.get_channel = MagicMock(
         side_effect=lambda cid: {901: target_ch, 555: foreign_ch}.get(cid))
@@ -637,7 +645,7 @@ async def test_full_delete_relocates_foreign_channel_before_category_teardown():
     pdb.delete.assert_called_once_with(1)              # only the round's own target deleted
     target_ch.delete.assert_awaited_once()
     foreign_ch.delete.assert_not_called()               # foreign channel: never destroyed
-    foreign_ch.edit.assert_awaited_once_with(category=general_cat, position=1)  # relocated out
+    assert sent(guild) == _above_the_line(555)  # relocated out
     assert failed == []
 
 
@@ -665,7 +673,7 @@ async def test_full_delete_refreshes_other_fed_targets():
     round_cat.text_channels = []
     round_cat.delete = AsyncMock()
 
-    guild = MagicMock()
+    guild = listen(MagicMock())
     guild.categories = [round_cat]
     guild.get_channel = MagicMock(side_effect=lambda cid: {902: feeder_ch}.get(cid))
     guild.get_channel_or_thread = guild.get_channel

@@ -11,11 +11,12 @@ in test_category_layout.py cover):
       strong reference until the task completes.
 
 The end-to-end test uses a faithful guild model where a category's channel list
-is DERIVED from each channel's current category_id, so channel.edit()/delete()
+is DERIVED from each channel's current category_id, so a channel order or a delete()
 actually change what puzzle_count() sees (the mocked category_layout unit tests
 don't exercise the real trigger→create_task→consolidate chain).
 """
 import asyncio
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -36,12 +37,6 @@ class _Channel:
         self.name = name
         self.category_id = category_id
         self.position = position
-
-    async def edit(self, category=None, position=None, **kw):
-        if category is not None:
-            self.category_id = category.id
-        if position is not None:
-            self.position = position
 
     async def delete(self, reason=None):
         self.guild._channels.pop(self.id, None)
@@ -78,6 +73,14 @@ class _Guild:
         self._channels = {}
         self._categories = {}
         self._next_id = 5000
+        self.id = 1
+        self._state = SimpleNamespace(http=SimpleNamespace(bulk_channel_update=self._order))
+
+    async def _order(self, _guild_id, payload, *, reason=None):
+        for entry in payload:
+            channel = self._channels[entry["id"]]
+            channel.position = entry["position"]
+            channel.category_id = entry.get("parent_id", channel.category_id)
 
     def _mint(self):
         self._next_id += 1

@@ -465,6 +465,11 @@ pipenv run basedpyright bot/    # must report 0 errors; CI enforces it
   promoted to a target has its file formed in the background (`sheet_ops.form_group_file`: the tab moves to a
   file of its own, which becomes the group's; its link changes once). Rules 8 and 9 send a sheet back to
   `ungrouped_kind(hunt)` (`return_sheet_to_ungrouped`, scheduled as `sheet_ops.return_to_ungrouped`).
+- **No channel is moved with `channel.edit(position=...)`** (user, 2027-01-01; `tests/test_channel_moves_guard.py`
+  fails on one): one channel goes through `category_layout.place_channel` (TOP, ABOVE_LINE, BELOW_LINE, END), several
+  through one `apply_category_order`. Both are called with `layout_lock` held and return once the cache shows the new
+  order, so the next move, by anyone, is worked out from the channels as they are. Test a loop of moves over
+  `tests/fake_guild.py` with `lag` set: a mock cannot show the fault.
 - **Reconcile places channels in one request per category** (user, 2026-12-25): the whole-hunt reconcile
   records what needs placing and `_apply_channel_placements` applies one bulk order per category
   (`category_layout.apply_category_order`). Never a loop of `channel.edit(position=...)`: each one makes

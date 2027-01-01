@@ -55,6 +55,15 @@ def _no_background_emoji_copy(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _short_wait_for_the_channel_cache(monkeypatch):
+    """A mocked server's cache never shows a move: don't wait seconds for it.
+    Long enough still for tests/fake_guild.py, whose cache does catch up."""
+    from bot.core import category_layout
+
+    monkeypatch.setattr(category_layout, "_CACHE_WAIT_DELAY", 0.003)
+
+
+@pytest.fixture(autouse=True)
 def _no_background_category_order(monkeypatch):
     """Keep a solve or a change of target from leaving a task that looks at the
     categories three seconds later, after the test's mocks are gone. A test that

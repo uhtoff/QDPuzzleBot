@@ -94,15 +94,6 @@ def solve_divider_position(category):
     return False
 
 
-def first_channel_position(category):
-    """Return the lowest channel position in *category*, or False."""
-    position = False
-    for channel in category.channels:
-        if position is False or channel.position < position:
-            position = channel.position
-    return position
-
-
 def bottom_position(category) -> int:
     """Return a position that sorts below every channel in *category*: one past
     the highest cached position, 0 when it is empty. Discord positions are not
