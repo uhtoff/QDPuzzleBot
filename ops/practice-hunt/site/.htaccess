@@ -1,0 +1,4 @@
+# Every address that is not a real file (style.css, logo.png) goes to index.php.
+RewriteEngine On
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteRule ^ index.php [L]

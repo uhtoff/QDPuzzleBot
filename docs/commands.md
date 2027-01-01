@@ -156,8 +156,8 @@ nothing. `!make_target` in that chat asks the same.
 | `!link` *(slash)* | | `url` | puzzle channel | anyone | Set/update the puzzle's hunt URL. |
 | `!status` *(slash)* | | `value` | puzzle channel | anyone | Set status: Unstarted, In Progress, Stuck, Needs Extraction, Needs Submission, Solved, Backsolved. Stored lowercase; the case you type does not matter. |
 | `!type` *(slash)* | | `puzzle_type` | puzzle channel | anyone | Set a freeform type label (e.g. crossword); the slash form autocompletes from types already used in the hunt. |
-| `!priority` *(slash)* | | `value` | puzzle channel | anyone | Set priority: low, medium, high, very high. |
-| `!info` | | — | any hunt channel | anyone | Re-post/refresh the channel's pinned info message. |
+| `!priority` *(slash)* | | `value` | puzzle channel, or a group's general chat | anyone | Set priority: low, medium, high, very high. A puzzle is always at least as high as what it feeds; `follow` undoes yours so it follows that again. In a group's general chat it sets the group's. A solved puzzle's priority cannot be set. |
+| `!info` | | — | any hunt channel | anyone | Post an up-to-date copy of the channel's pinned info message. The pin itself is left alone: `!refresh_pins` rewrites pins. |
 | `!list_puzzles` *(slash)* | `!list` | — | puzzle/group channel | anyone | List puzzles in the current group with status/solution. |
 | `!delete_puzzle` | | — | puzzle channel | organisers/admins | Delete the puzzle, its channel and sheet (confirms). |
 

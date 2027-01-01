@@ -21,6 +21,7 @@ def _person(uid, name, dms_open=True, bot=False):
     p.id = uid
     p.display_name = name
     p.bot = bot
+    p.roles = [MagicMock(id=ROSTER)]
     p.send = AsyncMock(side_effect=None if dms_open else _forbidden())
     return p
 
@@ -67,6 +68,8 @@ class World:
         self.lobby.create_invite = create_invite
         cmds = MagicMock()
         cmds.name = "bot-commands"
+        cmds.send = AsyncMock()
+        self.cmds = cmds
         self.guild = MagicMock()
         self.guild.text_channels = [cmds, self.lobby] if lobby else [cmds]
         here_ids = {p.id for p in here}
@@ -156,8 +159,8 @@ async def test_a_failed_dm_logs_discords_status_and_error_code(caplog):
         {"code": 50007, "message": "Cannot send messages to this user"}))
     bob = _person(2, "Bob")
     bob.send = AsyncMock(side_effect=discord.HTTPException(
-        MagicMock(status=429, reason="Too Many Requests"),
-        {"code": 40003, "message": "You are opening direct messages too fast"}))
+        MagicMock(status=400, reason="Bad Request"),
+        {"code": 50278, "message": "Cannot send messages to this user due to having no mutual guilds"}))
     w = World(members=[ann, bob])
     with caplog.at_level("WARNING", logger="bot.core.team_invites"):
         report, _idb, _hdb = await w.send()
@@ -165,7 +168,7 @@ async def test_a_failed_dm_logs_discords_status_and_error_code(caplog):
     lines = [r.getMessage() for r in caplog.records if "invite DM" in r.getMessage()]
     assert len(lines) == 2, lines
     assert "user 1" in lines[0] and "403" in lines[0] and "50007" in lines[0]
-    assert "user 2" in lines[1] and "429" in lines[1] and "40003" in lines[1]
+    assert "user 2" in lines[1] and "400" in lines[1] and "50278" in lines[1]
     assert all(f"hunt {HUNT_ID}" in line for line in lines)
     # Never the link: the invite URL must not reach the log.
     assert not any(inv.url in line for inv in w.invites for line in lines)

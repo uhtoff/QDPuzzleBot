@@ -3998,13 +3998,10 @@ async def post_guild_setup(guild_id):
 
     invites = None
     if outcome.ok and outcome.hunt is not None and body.get("send_invites"):
-        try:
-            invites = team_invites.report_text(
-                await team_invites.send_invites(bot, guild, outcome.hunt))
-        except Exception:
-            logger.exception("setup_server: sending invites failed for guild %s", guild_id)
-            invites = ("Setup finished, but sending invites failed — the error has been "
-                       f"logged. Run !send_invites {body['hunt_name']} in #bot-commands.")
+        # Paced, so it can take minutes: longer than this request may.
+        team_invites.schedule_send(bot, guild, outcome.hunt)
+        invites = ("Invites are going out now, one every couple of seconds. The report will "
+                   "be posted in #bot-commands.")
 
     hunt_uid = outcome.hunt.uid if outcome.hunt is not None else None
     await _audit("setup_server", hunt_uid=hunt_uid,

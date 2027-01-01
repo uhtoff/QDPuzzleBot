@@ -63,16 +63,17 @@ class TeamServers(commands.Cog):
             # Scheduled, not awaited: a slow Drive revoke must not delay the
             # team-server kick / invite below.
             drive_sharing.schedule_member_roles_changed(self.bot, before, after, added, removed)
-        if added:
-            try:
-                await team_invites.on_hub_roles_added(self.bot, after, added)
-            except Exception:
-                logger.exception("late-joiner invite failed for member %s", getattr(after, "id", "?"))
         if removed:
             try:
                 await team_invites.on_hub_roles_removed(self.bot, after, removed)
             except Exception:
                 logger.exception("team-leaving check failed for member %s", getattr(after, "id", "?"))
+        # Last: an invite DM may wait its turn for minutes.
+        if added:
+            try:
+                await team_invites.on_hub_roles_added(self.bot, after, added)
+            except Exception:
+                logger.exception("late-joiner invite failed for member %s", getattr(after, "id", "?"))
 
 
 async def setup(bot):

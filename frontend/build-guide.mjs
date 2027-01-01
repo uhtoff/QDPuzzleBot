@@ -48,78 +48,93 @@ const escapeHtml = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt
 const inline = (md) => marked.parseInline(md);
 const plainTitle = (md) => md.replace(/[`*_]/g, "");
 
-const baseCss = `
-  h1 { font-size: 1.9em; border-bottom: 3px solid #2f9e44; padding-bottom: 6px; }
-  h2 { font-size: 1.35em; color: #1864ab; margin-top: 1.8em;
-       border-bottom: 1px solid #dee2e6; padding-bottom: 4px; }
+// Every colour is a variable, so the guide follows the device's light or dark setting as the
+// dashboard does (MantineProvider defaultColorScheme="auto"; it has no switch of its own). The
+// dark values are Mantine's dark scale, which is what the dashboard shows.
+const paletteCss = `
+  :root { color-scheme: light dark;
+    --text: #1a1a2e; --bg: #fff; --accent: #2f9e44; --link: #1864ab; --line: #dee2e6;
+    --line-strong: #ced4da; --soft: #f1f3f5; --tint: #e7f5ff; --quote: #74c0fc;
+    --muted: #495057; --faint: #868e96; }
+  @media (prefers-color-scheme: dark) {
+    :root { --text: #c9c9c9; --bg: #242424; --accent: #51cf66; --link: #74c0fc; --line: #424242;
+      --line-strong: #5c5c5c; --soft: #2e2e2e; --tint: #1f3349; --quote: #4dabf7;
+      --muted: #b8b8b8; --faint: #909090; }
+  }
+`;
+const baseCss = `${paletteCss}
+  h1 { font-size: 1.9em; border-bottom: 3px solid var(--accent); padding-bottom: 6px; }
+  h2 { font-size: 1.35em; color: var(--link); margin-top: 1.8em;
+       border-bottom: 1px solid var(--line); padding-bottom: 4px; }
   h3 { font-size: 1.1em; margin-top: 1.4em; }
   code { font-family: ui-monospace, 'Cascadia Code', Menlo, monospace;
-         font-size: 0.85em; background: #f1f3f5; padding: 1px 5px; border-radius: 4px; }
-  pre { background: #f1f3f5; padding: 10px 14px; border-radius: 8px;
+         font-size: 0.85em; background: var(--soft); padding: 1px 5px; border-radius: 4px; }
+  pre { background: var(--soft); padding: 10px 14px; border-radius: 8px;
         overflow-x: auto; }
   pre code { background: none; padding: 0; }
   table { border-collapse: collapse; width: 100%; margin: 1em 0; font-size: 0.92em; }
-  th, td { border: 1px solid #ced4da; padding: 6px 10px; text-align: left; }
-  th { background: #e7f5ff; }
-  img { max-width: 100%; border: 1px solid #dee2e6; border-radius: 8px; margin: 0.6em 0; }
-  blockquote { border-left: 4px solid #74c0fc; margin-left: 0; padding-left: 14px;
-               color: #495057; }
-  hr { border: none; border-top: 1px solid #dee2e6; margin: 2em 0; }
-  a { color: #1864ab; }
+  th, td { border: 1px solid var(--line-strong); padding: 6px 10px; text-align: left; }
+  th { background: var(--tint); }
+  img { max-width: 100%; border: 1px solid var(--line); border-radius: 8px; margin: 0.6em 0; }
+  blockquote { border-left: 4px solid var(--quote); margin-left: 0; padding-left: 14px;
+               color: var(--muted); }
+  hr { border: none; border-top: 1px solid var(--line); margin: 2em 0; }
+  a { color: var(--link); }
   .back { font-size: 0.9em; }
 `;
 const font = `font-family: system-ui, -apple-system, 'Segoe UI', Arial, sans-serif;
-         font-size: 16px; line-height: 1.55; color: #1a1a2e;`;
+         font-size: 16px; line-height: 1.55; color: var(--text);`;
 
 // The single-page layout (commands.html), as before.
-const singleCss = `body { ${font} max-width: 880px; margin: 0 auto; padding: 24px 20px 80px; }${baseCss}`;
+const singleCss = `body { ${font} background: var(--bg); max-width: 880px; margin: 0 auto; padding: 24px 20px 80px; }${baseCss}`;
 
 // The guide: sidebar beside the page; on narrow screens a top bar with a Menu button.
-const guideCss = `body { ${font} margin: 0; background: #fff; }${baseCss}
+const guideCss = `body { ${font} margin: 0; background: var(--bg); }${baseCss}
   .layout { display: grid; grid-template-columns: 270px minmax(0, 1fr); gap: 44px;
             max-width: 1180px; margin: 0 auto; padding: 0 20px; }
   .side { position: sticky; top: 0; align-self: start; max-height: 100vh; overflow-y: auto;
           padding: 24px 4px 40px 0; font-size: 0.93em; }
   main { padding: 20px 0 80px; max-width: 820px; min-width: 0; }
   main > h2:first-child { font-size: 1.75em; margin-top: 0.3em; }
-  .brand { display: block; font-weight: 700; color: #1a1a2e; text-decoration: none;
+  .brand { display: block; font-weight: 700; color: var(--text); text-decoration: none;
            margin-bottom: 12px; font-size: 1.05em; }
   .search input { width: 100%; box-sizing: border-box; padding: 7px 10px; font: inherit;
-                  border: 1px solid #ced4da; border-radius: 8px; }
+                  border: 1px solid var(--line-strong); border-radius: 8px;
+                  background: var(--bg); color: var(--text); }
   #results { list-style: none; padding: 0; margin: 6px 0 10px; }
   #results a { display: block; padding: 6px 8px; border-radius: 6px; text-decoration: none;
-               color: #1a1a2e; }
-  #results a:hover, #results a:focus { background: #f1f3f5; }
+               color: var(--text); }
+  #results a:hover, #results a:focus { background: var(--soft); }
   #results b { display: block; }
-  #results span { display: block; font-size: 0.8em; color: #1864ab; }
-  #results small { display: block; color: #495057; }
-  #results .none { color: #868e96; padding: 6px 8px; }
+  #results span { display: block; font-size: 0.8em; color: var(--link); }
+  #results small { display: block; color: var(--muted); }
+  #results .none { color: var(--faint); padding: 6px 8px; }
   .toc { list-style: none; padding: 0; margin: 10px 0; }
   .toc a { display: block; padding: 4px 8px; border-radius: 6px; text-decoration: none;
-           color: #1a1a2e; }
-  .toc a:hover { background: #f1f3f5; }
-  .toc a.current { background: #e7f5ff; color: #1864ab; font-weight: 600; }
+           color: var(--text); }
+  .toc a:hover { background: var(--soft); }
+  .toc a.current { background: var(--tint); color: var(--link); font-weight: 600; }
   .toc ul { list-style: none; padding-left: 10px; margin: 2px 0 8px 8px;
-            border-left: 2px solid #e7f5ff; }
-  .toc ul a { font-size: 0.95em; color: #495057; padding: 3px 8px; }
-  .more { border-top: 1px solid #dee2e6; padding-top: 10px; line-height: 1.9; }
+            border-left: 2px solid var(--tint); }
+  .toc ul a { font-size: 0.95em; color: var(--muted); padding: 3px 8px; }
+  .more { border-top: 1px solid var(--line); padding-top: 10px; line-height: 1.9; }
   .more a { text-decoration: none; }
   .pager { display: flex; justify-content: space-between; gap: 12px; margin-top: 3em;
-           padding-top: 1em; border-top: 1px solid #dee2e6; }
+           padding-top: 1em; border-top: 1px solid var(--line); }
   .pager a { text-decoration: none; max-width: 48%; }
   .pager .next { margin-left: auto; text-align: right; }
-  .pager small { display: block; color: #868e96; }
+  .pager small { display: block; color: var(--faint); }
   .contents li { margin: 3px 0; }
   .topbar { display: none; }
   @media (max-width: 820px) {
     .layout { grid-template-columns: 1fr; padding: 0 16px; }
     .topbar { display: flex; position: sticky; top: 0; z-index: 2; gap: 12px;
-              align-items: center; background: #fff; border-bottom: 1px solid #dee2e6;
+              align-items: center; background: var(--bg); border-bottom: 1px solid var(--line);
               padding: 8px 16px; }
-    .topbar a { font-weight: 600; text-decoration: none; color: #1a1a2e; }
-    .topbar button { font: inherit; padding: 5px 10px; border: 1px solid #ced4da;
-                     border-radius: 8px; background: #fff; }
-    .side { display: none; position: fixed; inset: 49px 0 0 0; z-index: 1; background: #fff;
+    .topbar a { font-weight: 600; text-decoration: none; color: var(--text); }
+    .topbar button { font: inherit; padding: 5px 10px; border: 1px solid var(--line-strong);
+                     border-radius: 8px; background: var(--bg); color: var(--text); }
+    .side { display: none; position: fixed; inset: 49px 0 0 0; z-index: 1; background: var(--bg);
             max-height: none; align-self: stretch; overflow-y: auto; padding: 16px; }
     body.nav-open { overflow: hidden; }
     body.nav-open .side { display: block; }
@@ -334,6 +349,7 @@ const forwardPage = (prefix, fallbackId) => `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
 <title>${GUIDE_TITLE}</title>
 <script>
 (() => {
