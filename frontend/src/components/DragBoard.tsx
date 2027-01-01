@@ -51,7 +51,7 @@ import {
   type RetagMode,
   ApiError,
 } from "../api";
-import { formatStatus, notifyError, showSheetWarning, sortPuzzles, statusBadgeProps } from "../util";
+import { formatStatus, notifyError, showWarning, sortPuzzles, statusBadgeProps } from "../util";
 import { trackInToast } from "../lib/progressToast";
 import { answerProgress } from "../lib/answers";
 import { puzzlesById } from "../lib/boardPuzzles";
@@ -930,7 +930,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
       // concurrent call.
       retagAsync({ puzzleId, metaCode: groupCode, mode, edge })
         .then((data) => {
-          showSheetWarning(data);
+          showWarning(data);
         })
         .catch((err) => {
           notifyError(err);
@@ -954,7 +954,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
   const runPlace = useCallback(
     (puzzleId: number, answerId: number, mode: "add" | "only" | "remove" | "clear", groupCode?: string) => {
       placeAsync({ puzzleId, answerId, groupCode, mode })
-        .then((data) => showSheetWarning(data))
+        .then((data) => showWarning(data))
         .catch(notifyError);
     },
     [placeAsync],
@@ -963,7 +963,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
   const runFeedsNothing = useCallback(
     (puzzleId: number, on: boolean, answerId: number | null) => {
       feedsNothingAsync({ puzzleId, on, answerId })
-        .then((data) => showSheetWarning(data))
+        .then((data) => showWarning(data))
         .catch(notifyError);
     },
     [feedsNothingAsync],
@@ -998,7 +998,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
         };
       },
       failed: (reason) => `Couldn't convert "${name}" to a feeder: ${reason}`,
-    }).then(showSheetWarning);
+    }).then(showWarning);
   }
 
   function runDeletePuzzle() {
@@ -1010,7 +1010,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
       run: () => deletePuzzleMut.mutateAsync(id),
       done: () => ({ message: `"${name}" permanently deleted.` }),
       failed: (reason) => `Couldn't delete "${name}": ${reason}`,
-    }).then(showSheetWarning);
+    }).then(showWarning);
   }
 
   const { mutate: convertToMetaMutate } = convertToMeta;
@@ -1018,7 +1018,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
     (puzzleId: number) => {
       convertToMetaMutate(puzzleId, {
         onSuccess: (data) => {
-          showSheetWarning(data);
+          showWarning(data);
           notifications.show({ message: "Converted to a metapuzzle.", color: "green" });
         },
         onError: notifyError,
@@ -1032,7 +1032,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
     (puzzleId: number) => {
       convertToCapstoneMutate(puzzleId, {
         onSuccess: (data) => {
-          showSheetWarning(data);
+          showWarning(data);
           notifications.show({ message: "Converted to a capstone.", color: "green" });
         },
         onError: notifyError,
@@ -1046,7 +1046,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
     (puzzleId: number) => {
       convertToRunaroundMutate(puzzleId, {
         onSuccess: (data) => {
-          showSheetWarning(data);
+          showWarning(data);
           notifications.show({ message: "Converted to a runaround.", color: "green" });
         },
         onError: notifyError,
@@ -1106,7 +1106,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
           return rest;
         });
         // Also says why a puzzle that was to be deleted is still there.
-        showSheetWarning(data);
+        showWarning(data);
       });
     },
     [changeTypeMutate],
@@ -1151,7 +1151,7 @@ export const DragBoard = memo(function DragBoard({ detail, uid, isNarrow = false
         },
       }).then((data) => {
         if (!data) return;
-        showSheetWarning(data);
+        showWarning(data);
         const { deleteWarning } = makeTargetToast(puzzle.name, group.name, kind, data);
         if (deleteWarning) notifications.show({ message: deleteWarning, color: "yellow" });
       });

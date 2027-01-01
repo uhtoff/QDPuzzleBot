@@ -8,7 +8,7 @@ import {
 } from "../api";
 import type { BoardGroup } from "../types";
 import { trackInToast } from "../lib/progressToast";
-import { showSheetWarning } from "../util";
+import { showWarning } from "../util";
 import { isRealGroup } from "../lib/placements";
 import { sheetsFoldCarries } from "../lib/groupFile";
 
@@ -74,7 +74,7 @@ export function ExtractCategoryModal({
             };
       },
       failed: (reason) => `Couldn't move "${group.name}" into its own category: ${reason}`,
-    }).then(showSheetWarning);
+    }).then(showWarning);
   }
 
   return (
@@ -223,7 +223,7 @@ export function FoldCategoryModal({
         }
         return `Couldn't fold "${group.name}" into "${into}"'s category: ${reason}`;
       },
-    }).then(showSheetWarning);
+    }).then(showWarning);
   }
 
   return (

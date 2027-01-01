@@ -812,7 +812,7 @@ async def solve_puzzle(puzzle_id):
             from bot.core.notifier import solve_line
             resp["line"] = solve_line(puzzle)
         if warning:
-            resp["sheet_warning"] = warning
+            resp["warning"] = warning
         return jsonify(resp)
 
 
@@ -860,7 +860,7 @@ async def _answer_write_route(puzzle_id, audit_name, mode, write, errors=(), pre
                      detail=puzzle.solution)
         resp = {"ok": True, "solution": puzzle.solution, "solved": bool(puzzle.solved)}
         if warning:
-            resp["sheet_warning"] = warning
+            resp["warning"] = warning
         return jsonify(resp)
 
 
@@ -1262,7 +1262,7 @@ async def _placement_write_route(puzzle_id, audit_name, detail, write, errors):
     """Shared body of the placement / feeds-nothing routes. `write(cog, guild,
     hunt_obj, puzzle)` does the service call(s); `errors` maps exception types
     it may raise before any commit to (slug, status). A sheet refresh failure
-    after the commit becomes a non-fatal `sheet_warning`."""
+    after the commit becomes a non-fatal `warning`."""
     ctx, hunt_obj, cog, guild, err = await _route_ctx(_visible_hunt_for_puzzle(puzzle_id))
     if err:
         return err
@@ -1295,7 +1295,7 @@ async def _placement_write_route(puzzle_id, audit_name, detail, write, errors):
                      detail=detail)
         resp: dict[str, Any] = {"ok": True}
         if warning:
-            resp["sheet_warning"] = warning
+            resp["warning"] = warning
         return jsonify(resp)
 
 
@@ -1695,7 +1695,7 @@ async def delete_minis_of_puzzle(puzzle_id):
         except SheetRefreshError as exc:
             await _audit("delete_minis", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
             await cog.web_refresh_info(guild, hunt_obj, puzzle)
-            return jsonify({"ok": True, "deleted": exc.deleted or 0, "sheet_warning": str(exc)})
+            return jsonify({"ok": True, "deleted": exc.deleted or 0, "warning": str(exc)})
         except RuntimeError as exc:
             if str(exc) == "no_minis":
                 return jsonify({"error": "no_minis"}), 400
@@ -1758,7 +1758,7 @@ async def convert_to_meta(puzzle_id):
 
     resp: dict[str, Any] = {"ok": True}
     if warning:
-        resp["sheet_warning"] = warning
+        resp["warning"] = warning
     return jsonify(resp)
 
 
@@ -1810,7 +1810,7 @@ async def rename_puzzle(puzzle_id):
 
     resp: dict[str, Any] = {"ok": True}
     if warning:
-        resp["sheet_warning"] = warning
+        resp["warning"] = warning
     return jsonify(resp)
 
 
@@ -2597,7 +2597,7 @@ async def retag_puzzle(puzzle_id):
         await _audit("retag", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"], detail=group_code)
         resp: dict[str, Any] = {"ok": True}
         if warning:
-            resp["sheet_warning"] = warning
+            resp["warning"] = warning
         return jsonify(resp)
 
 
@@ -2687,7 +2687,7 @@ async def convert_to_feeder(puzzle_id):
         if warning:
             unfinished.insert(0, warning)
         if unfinished:
-            resp["sheet_warning"] = " ".join(unfinished)
+            resp["warning"] = " ".join(unfinished)
         return jsonify(resp)
 
 
@@ -2757,7 +2757,7 @@ def _convert_to_type_handler(puzzle_id, new_type, error_if_not_meta: bool | None
             await _audit(f"convert_to_{new_type.lower()}", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
             resp: dict[str, Any] = {"ok": True, "summary": summary}
             if warning:
-                resp["sheet_warning"] = warning
+                resp["warning"] = warning
             return jsonify(resp)
 
     return handler
@@ -2864,7 +2864,7 @@ async def delete_puzzle(puzzle_id):
                 await cog.web_refresh_info(guild, hunt_obj, parent)
         resp: dict[str, Any] = {"ok": True}
         if warning:
-            resp["sheet_warning"] = warning
+            resp["warning"] = warning
         return jsonify(resp)
 
 
@@ -3221,7 +3221,7 @@ async def change_group_type(tag_group_id):
                            if deleting else ""))
     resp = {"ok": True, "summary": summary}
     if warning:
-        resp["sheet_warning"] = warning
+        resp["warning"] = warning
     if promoted is not None and promoted.target_puzzle_id:
         target = PuzzleJsonDb.get_by_attr(id=promoted.target_puzzle_id)
         if target is not None:
@@ -3356,7 +3356,7 @@ async def make_group_target(tag_group_id):
                         f"old_target={old_target}")
     resp: dict[str, Any] = {"ok": True, "summary": summary}
     if warning:
-        resp["sheet_warning"] = warning
+        resp["warning"] = warning
     # Only when the delete ran: whether the old target really went, and the
     # sentence to show (a failure says how to retry).
     if deletion is not None:
@@ -3466,7 +3466,7 @@ async def extract_category(tag_group_id):
     if own_file is not None:
         reply["own_file"] = own_file
     if unfinished:
-        reply["sheet_warning"] = " ".join(unfinished)
+        reply["warning"] = " ".join(unfinished)
     return jsonify(reply)
 
 
@@ -3546,7 +3546,7 @@ async def consolidate_category(tag_group_id):
         task.add_done_callback(_SHEET_TASKS.discard)
     reply = {"ok": True, "destination_name": dest.name, "sheets": sheets}
     if unfinished:
-        reply["sheet_warning"] = " ".join(unfinished)
+        reply["warning"] = " ".join(unfinished)
     return jsonify(reply)
 
 
@@ -4714,7 +4714,7 @@ async def delete_mini(puzzle_id, mini_id):
             await cog.web_refresh_info(guild, hunt_obj, minimeta)
         resp: dict[str, Any] = {"ok": True}
         if warning:
-            resp["sheet_warning"] = warning
+            resp["warning"] = warning
         return jsonify(resp)
 
 
@@ -4757,7 +4757,7 @@ async def unsolve_puzzle(puzzle_id):
         await _audit("unsolve", puzzle_id=puzzle.id, hunt_uid=ctx["hunt"]["uid"])
 
         if warning:
-            return jsonify({"ok": True, "sheet_warning": warning})
+            return jsonify({"ok": True, "warning": warning})
         return jsonify({"ok": True})
 
 

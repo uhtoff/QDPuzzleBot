@@ -73,9 +73,9 @@ async def test_a_stale_sheet_is_a_warning_not_a_400():
 
     assert resp.status_code == 200, body
     assert body["ok"] is True
-    assert "sheet_warning" in body
+    assert "warning" in body
     assert body["deleted"] == 3
-    assert "5" in body["sheet_warning"]
+    assert "5" in body["warning"]
 
 
 @pytest.mark.asyncio

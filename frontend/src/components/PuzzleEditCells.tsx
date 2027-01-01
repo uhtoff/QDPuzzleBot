@@ -24,7 +24,7 @@ import type { Puzzle } from "../types";
 import { ApiError, useEditAnswer, useRemoveAnswer, useSetExpectedAnswers, useSolvePuzzle, useUnsolvePuzzle, type SolveMode } from "../api";
 import { BACKSOLVED_TOOLTIP, COMPLETE_MARK, SOLVE_BUTTON_TOOLTIPS, answerProgress, canSubmitAnswer, cutShortPrompt, solveShortfall, wouldReopenOnRemove } from "../lib/answers";
 import { sendSolve, type ShortPrompt, type SolveDraft } from "../lib/solveSend";
-import { notifyError, showSheetWarning, priorityBadgeProps, statusBadgeProps, formatStatus, formatPriority } from "../util";
+import { notifyError, showWarning, priorityBadgeProps, statusBadgeProps, formatStatus, formatPriority } from "../util";
 
 // Stored (lowercase) values -- these go to the API verbatim. The Title Case a
 // user sees is produced by formatStatus/formatPriority at render. Sending the
@@ -270,7 +270,7 @@ export function SolveModal({
         done: (id, message, color) =>
           notifications.update({ id, loading: false, color, message, autoClose: 4000, withCloseButton: true }),
         hide: (id) => notifications.hide(id),
-        sheetWarning: showSheetWarning,
+        showWarning: showWarning,
         error: notifyError,
         reopen: (draft) => {
           if (!mounted.current || openId.current !== null) return false;

@@ -321,12 +321,12 @@ async def test_extract_and_fold_pass_on_what_was_left_undone(web):
     category.name = "Spies"
     web.cog.service.extract_target_to_category = _leaves_undone("no chat yet", category)
     resp = await web.client.post("/api/tag_groups/5/extract-category")
-    assert (await resp.get_json())["sheet_warning"] == "no chat yet"
+    assert (await resp.get_json())["warning"] == "no chat yet"
 
     web.cog.service.consolidate_to = _leaves_undone("the category stays")
     resp = await web.client.post("/api/tag_groups/5/consolidate",
                                  json={"destination_tag_group_id": 6})
-    assert (await resp.get_json())["sheet_warning"] == "the category stays"
+    assert (await resp.get_json())["warning"] == "the category stays"
 
 
 @pytest.mark.asyncio
@@ -341,6 +341,6 @@ async def test_convert_passes_on_a_chat_that_would_not_delete(web, sheet_failed)
                AsyncMock(return_value=(make_hunt_ctx(), None))), \
          patch("bot.web.actions.convert_lock_ids", return_value=[50]):
         resp = await web.client.post("/api/puzzles/50/convert-to-feeder")
-    warning = (await resp.get_json())["sheet_warning"]
+    warning = (await resp.get_json())["warning"]
     assert warning.endswith("the chat is still there")
     assert ("failed to refresh" in warning) is sheet_failed

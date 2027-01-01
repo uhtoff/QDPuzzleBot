@@ -131,7 +131,7 @@ async def test_change_type_reports_a_sheet_failure_as_a_warning_not_a_500(web):
     assert resp.status_code == 200
     body = await resp.get_json()
     assert body["ok"] is True
-    assert "sheet_warning" in body
+    assert "warning" in body
 
 
 @pytest.mark.asyncio
@@ -372,7 +372,7 @@ async def test_a_saved_change_with_a_warning_says_whether_the_puzzle_went(web, w
     web.cog.service.convert_tag_group_type.side_effect = exc
     status, body = await _change(web, type="Group", on_target="delete", expected_target_id=9)
     assert status == 200 and body["ok"] is True
-    assert (body["deleted"], body["sheet_warning"]) == (went, str(exc))
+    assert (body["deleted"], body["warning"]) == (went, str(exc))
 
 
 async def _preview(web):
@@ -550,7 +550,7 @@ async def test_the_reply_names_the_puzzle_used_and_whether_it_is_new(web, made, 
 
     web.cog.service.convert_tag_group_type = convert
     status, body = await _change(web, type="Metapuzzle")
-    assert status == 200 and ("sheet_warning" in body) is warned
+    assert status == 200 and ("warning" in body) is warned
     assert body["target"] == {"id": made, "name": f"Plum {made}", "new": new}
 
 

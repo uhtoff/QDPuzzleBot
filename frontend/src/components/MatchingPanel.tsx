@@ -43,7 +43,7 @@ function describeOp(op: PendingOp): string {
   }
 }
 
-function send(op: PendingOp): Promise<{ sheet_warning?: string }> {
+function send(op: PendingOp): Promise<{ warning?: string }> {
   switch (op.kind) {
     case "place":
       return placeAnswerRequest({ puzzleId: op.puzzleId, answerId: op.answerId, groupCode: op.groupCode, mode: op.mode });

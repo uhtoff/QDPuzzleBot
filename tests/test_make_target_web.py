@@ -103,14 +103,14 @@ async def test_make_target_maps_runtime_error_400(web):
 
 
 @pytest.mark.asyncio
-async def test_make_target_sheet_warning_200(web):
+async def test_make_target_warning_200(web):
     from bot.core.errors import SheetRefreshError
     web.cog.service.make_group_target = AsyncMock(
         side_effect=SheetRefreshError(failed_group_ids=[5], failed_puzzle_ids=()))
     resp = await web.client.post(URL, json={"puzzle_id": 9, "type": "Metapuzzle", "expected_target_id": None})
     assert resp.status_code == 200
     body = await resp.get_json()
-    assert body["ok"] is True and body["sheet_warning"]
+    assert body["ok"] is True and body["warning"]
     web.audit.assert_awaited_once()
 
 
@@ -121,7 +121,7 @@ async def test_make_target_http_error_is_a_warning_not_a_500(web):
         side_effect=HttpError(MagicMock(status=503), b"down"))
     resp = await web.client.post(URL, json={"puzzle_id": 9, "type": "Metapuzzle", "expected_target_id": None})
     assert resp.status_code == 200
-    assert "sheet_warning" in await resp.get_json()
+    assert "warning" in await resp.get_json()
 
 
 @pytest.mark.asyncio
@@ -231,7 +231,7 @@ async def test_make_target_reports_the_delete_outcome(web, deleted):
 
 
 @pytest.mark.asyncio
-async def test_make_target_delete_outcome_on_sheet_warning(web):
+async def test_make_target_delete_outcome_on_warning(web):
     from bot.core.errors import SheetRefreshError
     from bot.core.puzzle_service import OldTargetDeletion
     exc = SheetRefreshError(failed_group_ids=[5])
@@ -239,7 +239,7 @@ async def test_make_target_delete_outcome_on_sheet_warning(web):
     web.cog.service.make_group_target = AsyncMock(side_effect=exc)
     resp = await web.client.post(URL, json={"puzzle_id": 9, "old_target": "delete", "expected_target_id": None})
     body = await resp.get_json()
-    assert resp.status_code == 200 and body["sheet_warning"]
+    assert resp.status_code == 200 and body["warning"]
     assert body["deleted"] is False
 
 

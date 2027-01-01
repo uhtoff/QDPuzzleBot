@@ -636,7 +636,7 @@ export function useConvertToMeta(uid: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (puzzleId: number) =>
-      apiSend<{ ok: boolean; sheet_warning?: string }>(
+      apiSend<{ ok: boolean; warning?: string }>(
         `/api/puzzles/${puzzleId}/convert-to-meta`, "POST",
       ),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
@@ -648,7 +648,7 @@ export function useRenamePuzzle(uid: string) {
   return useMutation({
     mutationFn: ({ puzzleId, name, acceptChannelSuffix }:
                  { puzzleId: number; name: string; acceptChannelSuffix?: boolean }) =>
-      apiSend<{ ok: boolean; sheet_warning?: string }>(
+      apiSend<{ ok: boolean; warning?: string }>(
         `/api/puzzles/${puzzleId}/rename`, "POST",
         acceptChannelSuffix ? { name, accept_channel_suffix: true } : { name },
       ),
@@ -679,7 +679,7 @@ export function useChangeGroupType(uid: string) {
       keptPuzzleId?: number; newTarget?: boolean;
     }) =>
       // deleted: present only when a delete was tried; whether the puzzle went.
-      apiSend<ChangeTypeResult & { ok: boolean; summary?: string; sheet_warning?: string }>(
+      apiSend<ChangeTypeResult & { ok: boolean; summary?: string; warning?: string }>(
         `/api/tag_groups/${tagGroupId}/change-type`, "POST",
         { type, on_target: onTarget, expected_target_id: expectedTargetId,
           kept_puzzle_id: keptPuzzleId, new_target: newTarget },
@@ -717,7 +717,7 @@ export function useMakeGroupTarget(uid: string) {
       expectedTargetId: number | null;
     }) =>
       // deleted/delete_note: present only when old_target "delete" ran.
-      apiSend<{ ok: boolean; summary?: string; sheet_warning?: string; deleted?: boolean;
+      apiSend<{ ok: boolean; summary?: string; warning?: string; deleted?: boolean;
                 delete_note?: string }>(
         `/api/tag_groups/${tagGroupId}/make-target`, "POST",
         { puzzle_id: puzzleId, old_target: oldTarget, expected_target_id: expectedTargetId,
@@ -762,7 +762,7 @@ export function useExtractCategory(uid: string) {
         category_name: string;
         /** Present only when a file of its own was asked for too. */
         own_file?: { ok: boolean; url?: string | null; error?: string; message?: string };
-        sheet_warning?: string;
+        warning?: string;
       }>(
         `/api/tag_groups/${tagGroupId}/extract-category`, "POST", ownFile ? { own_file: true } : undefined,
       ),
@@ -785,7 +785,7 @@ export function useConsolidateCategory(uid: string) {
       /** Also move tabs that are already in another group's file (their links change). */
       movePlacedSheets?: boolean;
     }) =>
-      apiSend<{ ok: boolean; destination_name: string; sheets: number; sheet_warning?: string }>(
+      apiSend<{ ok: boolean; destination_name: string; sheets: number; warning?: string }>(
         `/api/tag_groups/${tagGroupId}/consolidate`, "POST",
         { destination_tag_group_id: destinationTagGroupId, force, move_placed_sheets: movePlacedSheets },
       ),
@@ -872,7 +872,7 @@ export function useSolvePuzzle(uid: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ puzzleId, solution, mode, allowShort, backsolved }: { puzzleId: number; solution: string; mode?: SolveMode; allowShort?: boolean; backsolved?: boolean }) =>
-      apiSend<{ ok: boolean; solution: string; solved: boolean; line?: string; sheet_warning?: string }>(
+      apiSend<{ ok: boolean; solution: string; solved: boolean; line?: string; warning?: string }>(
         `/api/puzzles/${puzzleId}/solve`,
         "POST",
         {
@@ -1245,7 +1245,7 @@ export function useDeleteMini(uid: string) {
   return useMutation({
     // Nested under the parent: the server checks the mini really is its child.
     mutationFn: ({ parentId, miniId }: { parentId: number; miniId: number }) =>
-      apiSend<{ ok: boolean; sheet_warning?: string }>(
+      apiSend<{ ok: boolean; warning?: string }>(
         `/api/puzzles/${parentId}/minis/${miniId}`,
         "DELETE"
       ),
@@ -1259,7 +1259,7 @@ export function useDeleteMinis(uid: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (puzzleId: number) =>
-      apiSend<{ ok: boolean; deleted: number; sheet_warning?: string }>(
+      apiSend<{ ok: boolean; deleted: number; warning?: string }>(
         `/api/puzzles/${puzzleId}/minis`,
         "DELETE"
       ),
@@ -1319,7 +1319,7 @@ export function retagRequest({ puzzleId, metaCode, mode, edge }: {
   mode: RetagMode;
   edge?: EdgeType;
 }) {
-  return apiSend<{ ok: boolean; sheet_warning?: string }>(`/api/puzzles/${puzzleId}/meta`, "POST", {
+  return apiSend<{ ok: boolean; warning?: string }>(`/api/puzzles/${puzzleId}/meta`, "POST", {
     group_code: metaCode,
     mode,
     ...(edge ? { edge } : {}),
@@ -1342,7 +1342,7 @@ export function placeAnswerRequest({ puzzleId, answerId, groupCode, mode }: {
   groupCode?: string;
   mode: PlaceMode | "clear";
 }) {
-  return apiSend<{ ok: boolean; sheet_warning?: string }>(
+  return apiSend<{ ok: boolean; warning?: string }>(
     `/api/puzzles/${puzzleId}/answers/${answerId}/placement`,
     "POST",
     mode === "clear" ? { mode } : { group_code: groupCode, mode },
@@ -1363,7 +1363,7 @@ export function feedsNothingRequest({ puzzleId, on, answerId }: {
   on: boolean;
   answerId: number | null;
 }) {
-  return apiSend<{ ok: boolean; sheet_warning?: string }>(`/api/puzzles/${puzzleId}/feeds_nothing`, "POST", {
+  return apiSend<{ ok: boolean; warning?: string }>(`/api/puzzles/${puzzleId}/feeds_nothing`, "POST", {
     on,
     answer_id: answerId,
   });
@@ -1424,7 +1424,7 @@ export function useConvertToFeeder(uid: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (puzzleId: number) =>
-      apiSend<{ ok: boolean; orphaned?: number; sheet_warning?: string }>(
+      apiSend<{ ok: boolean; orphaned?: number; warning?: string }>(
         `/api/puzzles/${puzzleId}/convert-to-feeder`,
         "POST"
       ),
@@ -1436,7 +1436,7 @@ export function useConvertToCapstone(uid: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (puzzleId: number) =>
-      apiSend<{ ok: boolean; sheet_warning?: string }>(
+      apiSend<{ ok: boolean; warning?: string }>(
         `/api/puzzles/${puzzleId}/convert-to-capstone`, "POST",
       ),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
@@ -1447,7 +1447,7 @@ export function useConvertToRunaround(uid: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (puzzleId: number) =>
-      apiSend<{ ok: boolean; sheet_warning?: string }>(
+      apiSend<{ ok: boolean; warning?: string }>(
         `/api/puzzles/${puzzleId}/convert-to-runaround`, "POST",
       ),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
@@ -1458,7 +1458,7 @@ export function useDeletePuzzle(uid: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (puzzleId: number) =>
-      apiSend<{ ok: boolean; sheet_warning?: string }>(`/api/puzzles/${puzzleId}`, "DELETE"),
+      apiSend<{ ok: boolean; warning?: string }>(`/api/puzzles/${puzzleId}`, "DELETE"),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
   });
 }

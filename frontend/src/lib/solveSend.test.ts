@@ -3,14 +3,14 @@ import { ApiError } from "../api";
 import { COMPLETE_MARK } from "./answers";
 import { sendSolve, type SolveDraft, type SolveSendDeps } from "./solveSend";
 
-function setup(result: { solved: boolean; line?: string; sheet_warning?: string } | Error, canReopen = true) {
+function setup(result: { solved: boolean; line?: string; warning?: string } | Error, canReopen = true) {
   const drafts: SolveDraft[] = [];
   const deps = {
     solve: vi.fn((_vars: Parameters<SolveSendDeps["solve"]>[0]) => (result instanceof Error ? Promise.reject(result) : Promise.resolve(result))),
     progress: vi.fn(),
     done: vi.fn(),
     hide: vi.fn(),
-    sheetWarning: vi.fn(),
+    showWarning: vi.fn(),
     error: vi.fn(),
     reopen: vi.fn((d: SolveDraft) => { drafts.push(d); return canReopen; }),
   } satisfies SolveSendDeps;
@@ -66,11 +66,11 @@ describe("sendSolve", () => {
   });
 
   it("passes allowShort and the sheet warning through", async () => {
-    const data = { solved: true, sheet_warning: "tab stuck" };
+    const data = { solved: true, warning: "tab stuck" };
     const { deps } = setup(data);
     await sendSolve({ ...req, allowShort: true }, deps);
     expect(deps.solve.mock.calls[0][0].allowShort).toBe(true);
-    expect(deps.sheetWarning).toHaveBeenCalledWith(data);
+    expect(deps.showWarning).toHaveBeenCalledWith(data);
   });
 
   it("words an unsolved result by mode", async () => {
