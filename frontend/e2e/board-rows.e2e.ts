@@ -7,8 +7,9 @@ import type { Locator, Page } from "@playwright/test";
 import { expect, openBoard, openByGroup, test } from "./helpers";
 
 const row = (page: Page, name: string) => page.locator("tr", { hasText: name }).first();
+// The Status cell's, the first of the two: a solved row says Solved for its priority as well.
 const pill = (page: Page, name: string, status: string) =>
-  row(page, name).locator(".mantine-Badge-root", { hasText: status });
+  row(page, name).locator(".mantine-Badge-root", { hasText: status }).first();
 const css = (el: Locator, prop: "color" | "backgroundColor") =>
   el.evaluate((node, p) => getComputedStyle(node)[p], prop);
 

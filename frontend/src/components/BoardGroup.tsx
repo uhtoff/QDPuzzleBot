@@ -29,6 +29,7 @@ import {
   useDeleteRound,
   useRebuildRollup,
   useRollupAnswers,
+  useSetGroupPriority,
   useUpdatePuzzle,
 } from "../api";
 import { DeleteRoundModal } from "./DeleteRoundModal";
@@ -41,9 +42,9 @@ import { MetaBadge, getKind, kindAccentVar } from "./MetaBadge";
 import { MiniCountBadge } from "./MiniCountBadge";
 import { headerProgress, type MiniBadges } from "../lib/matching";
 import { MiniPuzzlePanel } from "./MiniPuzzlePanel";
-import { StatusCell } from "./PuzzleEditCells";
+import { PriorityCell, StatusCell } from "./PuzzleEditCells";
 import { PuzzleRowActionButtons, PuzzleRowActions } from "./PuzzleRowActions";
-import { formatStatus, notifyError, relativeTime, sortPuzzles, statusBadgeProps } from "../util";
+import { formatPriority, formatStatus, notifyError, priorityBadgeProps, relativeTime, sortPuzzles, statusBadgeProps } from "../util";
 import { trackInToast } from "../lib/progressToast";
 import { extensionSupports, openRound } from "../lib/extension";
 import { ownSheetUrls } from "../lib/sheetMode";
@@ -350,6 +351,12 @@ export const BoardGroup = memo(function BoardGroup({
     [updateMutate],
   );
 
+  const { mutate: priorityMutate } = useSetGroupPriority(detail.hunt.uid);
+  const onPriorityChange = useCallback(
+    (priority: string) => priorityMutate({ groupId: group.tag_group_id, priority }, { onError: notifyError }),
+    [priorityMutate, group.tag_group_id],
+  );
+
   // The live feed only matters to the Activity sort; other sorts don't re-run on each message.
   const sortLive = sort?.column === "activity" ? live : undefined;
   const sortedRows = useMemo(
@@ -440,6 +447,16 @@ export const BoardGroup = memo(function BoardGroup({
             </Text>
           </Group>
         </Accordion.Control>
+        {/* Beside the heading, not in it: that is a button, and this opens a menu. */}
+        {group.priority && (
+          <Box mr="sm" style={{ flexShrink: 0 }} data-testid="group-priority">
+            {editable ? (
+              <PriorityCell value={group.priority} info={group.priority_info} onChange={onPriorityChange} />
+            ) : (
+              <Badge {...priorityBadgeProps(group.priority)}>{formatPriority(group.priority)}</Badge>
+            )}
+          </Box>
+        )}
         {group.rollup_stale && editable && detail.hunt.can_manage && (
           <ActionIcon
             variant="subtle"

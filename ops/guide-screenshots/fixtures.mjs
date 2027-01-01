@@ -20,6 +20,71 @@ function rng(seed) {
 // Fixed instant so regenerating gives identical pictures (a few hours into the hunt).
 export const FIXED_NOW = Date.parse("2026-12-03T23:30:00Z");
 
+const PRIORITIES = ["low", "medium", "high", "very high"];
+const everyPuzzle = (board) => {
+  const byId = new Map();
+  for (const g of board) for (const p of g.puzzles) for (const x of [p, ...p.mini_puzzles]) byId.set(x.id, x);
+  return [...byId.values()];
+};
+
+/** Set what every puzzle and group on *board* shows, from what was set by hand (`ownPuzzle`,
+ *  `ownGroup`: id to priority or null). bot/core/priority.py's rule, for the shapes this hunt
+ *  has: no loops, no plain group given a target, nothing kept after its metas were solved. */
+export function applyPriorities(board, ownPuzzle, ownGroup) {
+  const rank = (p) => PRIORITIES.indexOf(p);
+  const highest = (list, none) => list.reduce((a, b) => (rank(b) > rank(a) ? b : a), list[0] ?? none);
+  const byId = new Map(everyPuzzle(board).map((p) => [p.id, p]));
+  const parentOf = new Map([...byId.values()].flatMap((p) => p.mini_puzzles.map((m) => [m.id, p.id])));
+  const groups = new Map(board.filter((g) => g.bucket == null).map((g) => [g.tag_group_id, g]));
+  const groupShows = (id) => ownGroup.get(id) ?? "medium";
+  const shown = new Map();
+
+  const work = (pid) => {
+    if (shown.has(pid)) return shown.get(pid);
+    const p = byId.get(pid);
+    const own = ownPuzzle.get(pid) ?? null;
+    const tagged = p.rounds.filter((r) => groups.has(r.id) && !r.is_target_of);
+    const targetOf = (r) => byId.get(groups.get(r.id).target_puzzle_id);
+    const fed = tagged.filter((r) => r.edges.includes("feeds")).map(targetOf).filter(Boolean);
+    if (parentOf.has(pid)) fed.push(byId.get(parentOf.get(pid)));
+    const follows = new Set(fed.filter((t) => !t.solved));
+    if (tagged.length === 1 && tagged[0].edges.includes("informs")) {
+      const t = targetOf(tagged[0]);
+      if (t && !t.solved) follows.add(t);
+    }
+    const plain = tagged.filter((r) => !groups.get(r.id).target_puzzle_id).map((r) => groups.get(r.id));
+    const held = [
+      ...[...follows].map((t) => [work(t.id).open, t.name]),
+      ...plain.filter((g) => rank(groupShows(g.tag_group_id)) > rank("medium")).map((g) => [groupShows(g.tag_group_id), g.name]),
+    ];
+    const unneeded = fed.length > 0 && follows.size === 0;
+    const floor = held.length ? highest(held.map(([v]) => v)) : null;
+    const unset = floor ?? (unneeded ? "low" : highest(plain.map((g) => groupShows(g.tag_group_id)), "medium"));
+    const open = floor ? highest([floor, own ?? floor]) : unneeded ? "low" : own ?? unset;
+    const r = {
+      open,
+      priority: p.solved ? "solved" : open,
+      priority_info: {
+        own, unset, floor: p.solved ? null : floor,
+        floor_from: p.solved ? [] : [...new Set(held.filter(([v]) => v === floor).map(([, n]) => n))].sort(),
+      },
+    };
+    shown.set(pid, r);
+    return r;
+  };
+
+  for (const g of board) for (const top of g.puzzles) for (const p of [top, ...top.mini_puzzles]) {
+    const { priority, priority_info } = work(p.id);
+    Object.assign(p, { priority, priority_info });
+  }
+  for (const g of groups.values()) {
+    const t = byId.get(g.target_puzzle_id);
+    Object.assign(g, t
+      ? { priority: t.priority, priority_info: t.priority_info }
+      : { priority: groupShows(g.tag_group_id), priority_info: { own: ownGroup.get(g.tag_group_id) ?? null, unset: "medium", floor: null, floor_from: [] } });
+  }
+}
+
 export function buildFixtures(now = FIXED_NOW) {
   const iso = (msAgo) => new Date(now - msAgo).toISOString();
   const ago = (min) => iso(min * MIN);
@@ -73,7 +138,7 @@ export function buildFixtures(now = FIXED_NOW) {
       answers: o.answers ?? [],
       expected_answers: o.expected ?? 1,
       expected_answers_confirmed: true,
-      priority: o.priority ?? "medium",
+      priority: o.priority ?? null,    // what was set by hand, until applyPriorities
       puzzle_type: o.type ?? null,
       notes: o.notes ?? [],
       start_time: o.solved || o.status !== "unstarted" ? ago(o.startedAgo ?? 200) : null,
@@ -265,6 +330,7 @@ export function buildFixtures(now = FIXED_NOW) {
       .map((id) => groups.get(id));
   }
   const board = buildBoard();
+  applyPriorities(board, new Map(everyPuzzle(board).map((p) => [p.id, p.priority])), new Map());
   const total = puzzles.filter((p) => !p.is_meta || true).length;
   const solved = puzzles.filter((p) => p.solved).length;
 

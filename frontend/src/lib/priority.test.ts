@@ -8,11 +8,12 @@
 // a `?? medium` default, so "very high" — the one value whose whole point is to
 // outrank "high" — sorted below it, indistinguishable from "medium".
 import { describe, expect, it } from "vitest";
-import { priorityColor, priorityRank } from "./priority";
+import { isTooLow, priorityColor, priorityRank, withPriorityApplied } from "./priority";
 
 // Deliberately scrambled: an input already in rank order would pass against an
 // implementation that ranked nothing at all.
 const SCRAMBLED: (string | null)[] = [
+  "solved",
   "low",
   null,
   "very high",
@@ -32,6 +33,7 @@ describe("priorityRank", () => {
       "medium",
       "aggressively urgent",
       "low",
+      "solved",
       null,
     ]);
   });
@@ -72,5 +74,60 @@ describe("priorityColor", () => {
   it("colours an unrecognised or unset priority as medium", () => {
     expect(priorityColor("aggressively urgent")).toBe(priorityColor("medium"));
     expect(priorityColor(null)).toBe(priorityColor("medium"));
+  });
+});
+
+const info = (over = {}) => ({ own: null, unset: "medium", floor: null, floor_from: [], ...over });
+
+describe("isTooLow", () => {
+  it("is what sits below the floor, not the floor itself", () => {
+    const held = info({ floor: "high", floor_from: ["Plum Meta"] });
+    expect(["low", "medium", "high", "very high"].filter((p) => isTooLow(p, held))).toEqual(["low", "medium"]);
+  });
+  it("is nothing without one", () => {
+    expect(isTooLow("low", info())).toBe(false);
+    expect(isTooLow("low", undefined)).toBe(false);
+  });
+});
+
+describe("withPriorityApplied", () => {
+  const seed = { id: 9, priority: "medium", priority_info: info() };
+  const plum = { id: 5, priority: "low", priority_info: info({ own: "low", unset: "high" }), mini_puzzles: [] };
+  const fig = { id: 6, priority: "medium", priority_info: info(), mini_puzzles: [seed] };
+  const board = [
+    { tag_group_id: 1, target_puzzle_id: 5, priority: "low", priority_info: plum.priority_info, puzzles: [plum, fig] },
+    { tag_group_id: 2, target_puzzle_id: 0, priority: "medium", priority_info: info(), puzzles: [fig] },
+    { tag_group_id: 0, target_puzzle_id: 0, priority: null, puzzles: [] },
+  ];
+  const groups = (b: typeof board) => b.map((g) => g.priority);
+  const puzzles = (b: typeof board) => b.map((g) => g.puzzles.map((p) => p.priority));
+
+  it("sets a target and its group together, whichever was picked on", () => {
+    for (const on of [{ puzzleId: 5 }, { groupId: 1 }]) {
+      const after = withPriorityApplied(board, on, "very high");
+      expect(groups(after)).toEqual(["very high", "medium", null]);
+      expect(puzzles(after)).toEqual([["very high", "medium"], ["medium"], []]);
+      expect(after[0].priority_info?.own).toBe("very high");
+    }
+  });
+  it("sets a puzzle everywhere it is listed, and no group it is only in", () => {
+    const after = withPriorityApplied(board, { puzzleId: 6 }, "high");
+    expect(groups(after)).toEqual(["low", "medium", null]);
+    expect(puzzles(after)).toEqual([["low", "high"], ["high"], []]);
+  });
+  it("sets a plain group alone", () => {
+    const after = withPriorityApplied(board, { groupId: 2 }, "high");
+    expect(groups(after)).toEqual(["low", "high", null]);
+    expect(puzzles(after)).toEqual(puzzles(board));
+  });
+  it("reaches a child", () => {
+    const after = withPriorityApplied(board, { puzzleId: 9 }, "high");
+    expect(after[1].puzzles[0].mini_puzzles?.[0].priority).toBe("high");
+    expect(after[1].puzzles[0].priority).toBe("medium");
+  });
+  it("goes back to what it would show on follow", () => {
+    const after = withPriorityApplied(board, { puzzleId: 5 }, "follow");
+    expect(after[0].priority).toBe("high");
+    expect(after[0].puzzles[0].priority_info?.own).toBeNull();
   });
 });

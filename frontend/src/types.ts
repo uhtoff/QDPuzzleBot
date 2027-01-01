@@ -178,6 +178,18 @@ export interface GivenAnswer {
   placed_on?: number[];
 }
 
+/** What a priority picker needs beside the priority shown. */
+export interface PriorityInfo {
+  /** What a person set; null when nobody has. */
+  own: string | null;
+  /** What it would show if nobody had set it. */
+  unset: string;
+  /** The lowest it may be set; null when there is no limit. */
+  floor: string | null;
+  /** The names of what holds it there. */
+  floor_from: string[];
+}
+
 export interface Puzzle {
   id: number;
   name: string;
@@ -200,7 +212,11 @@ export interface Puzzle {
   given_answers?: GivenAnswer[];
   expected_answers: number;
   expected_answers_confirmed: boolean;
+  /** What it shows: worked out by the server from what it feeds (bot/core/priority.py),
+   *  one of "low" to "very high", or "solved". */
   priority: string | null;
+  /** Absent from an older server. */
+  priority_info?: PriorityInfo;
   puzzle_type: string | null;
   notes: string[];
   start_time: string | null;
@@ -255,6 +271,9 @@ export interface BoardGroup {
   source_mode: string;  // "round" | "subtree" | "explicit" (M7)
   group_type: string | null;
   target_puzzle_id: number | null;
+  /** Its target's priority, or a plain group's own. Null on a bucket. */
+  priority?: string | null;
+  priority_info?: PriorityInfo | null;
   /** A target group with a Discord category of its own (false for a meta made
    *  in place, and for target-less groups). Drives Extract vs Fold in Arrange. */
   own_category?: boolean;

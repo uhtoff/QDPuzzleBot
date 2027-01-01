@@ -24,7 +24,7 @@ import type { MiniBadges } from "../lib/matching";
 import { PriorityCell, StatusCell, TypeCell } from "./PuzzleEditCells";
 import { MiniPuzzlePanel } from "./MiniPuzzlePanel";
 import { PuzzleRowActions } from "./PuzzleRowActions";
-import { answerLength, formatPriority, formatStatus, notifyError, priorityColor, relativeTime, sortPuzzles, statusBadgeProps } from "../util";
+import { answerLength, formatPriority, formatStatus, notifyError, priorityBadgeProps, relativeTime, sortPuzzles, statusBadgeProps } from "../util";
 import { puzzleMatches, type PuzzleFilter } from "../lib/puzzleFilter";
 import { PuzzleFilterBar } from "./PuzzleFilterBar";
 import { PuzzleSortControls } from "./PuzzleSortControls";
@@ -328,10 +328,11 @@ const PuzzleTableRow = memo(function PuzzleTableRow({
           {editable ? (
             <PriorityCell
               value={p.priority}
+              info={p.priority_info}
               onChange={onPriorityChange}
             />
           ) : p.priority ? (
-            <Badge variant="dot" color={priorityColor(p.priority)}>
+            <Badge {...priorityBadgeProps(p.priority)}>
               {formatPriority(p.priority)}
             </Badge>
           ) : (

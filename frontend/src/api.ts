@@ -12,6 +12,7 @@ import type { LoadPanel, LoadServer } from "./lib/loadChart";
 import type { SiteInfo } from "./lib/siteInfo";
 import { withEvidenceUsed } from "./lib/evidenceUsed";
 import { cutShortPrompt } from "./lib/answers";
+import { withPriorityApplied } from "./lib/priority";
 import { notifyError } from "./util";
 
 function csrfToken(): string {
@@ -844,7 +845,38 @@ export function useUpdatePuzzle(uid: string) {
   return useMutation({
     mutationFn: ({ puzzleId, patch }: { puzzleId: number; patch: PuzzlePatch }) =>
       apiSend<{ ok: boolean }>(`/api/puzzles/${puzzleId}`, "PATCH", patch),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
+    onMutate: ({ puzzleId, patch }) =>
+      patch.priority ? showPriority(qc, uid, { puzzleId }, patch.priority) : undefined,
+    onError: (_e, _v, ctx) => {
+      if (ctx?.previous) qc.setQueryData(["hunt", uid], ctx.previous);
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
+  });
+}
+
+/** Show a picked priority now; returns the board to go back to if it is refused. */
+async function showPriority(
+  qc: QueryClient, uid: string, on: { puzzleId: number } | { groupId: number }, priority: string,
+) {
+  await qc.cancelQueries({ queryKey: ["hunt", uid] });
+  const previous = qc.getQueryData<HuntDetail>(["hunt", uid]);
+  if (previous?.board) {
+    qc.setQueryData(["hunt", uid], { ...previous, board: withPriorityApplied(previous.board, on, priority) });
+  }
+  return { previous };
+}
+
+/** A group's priority: its target's, or a plain group's own. */
+export function useSetGroupPriority(uid: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ groupId, priority }: { groupId: number; priority: string }) =>
+      apiSend<{ ok: boolean }>(`/api/tag_groups/${groupId}/priority`, "POST", { priority }),
+    onMutate: ({ groupId, priority }) => showPriority(qc, uid, { groupId }, priority),
+    onError: (_e, _v, ctx) => {
+      if (ctx?.previous) qc.setQueryData(["hunt", uid], ctx.previous);
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: ["hunt", uid] }),
   });
 }
 

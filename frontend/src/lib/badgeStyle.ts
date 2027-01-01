@@ -34,10 +34,10 @@ export function statusBadgeProps(status: string | null) {
   } as const;
 }
 
-/** The same for a priority. "Medium" is the default, so it is plain grey text
- *  and the dot is left for a priority someone chose. */
+/** The same for a priority. "Medium" is the default and "Solved" needs nobody, so
+ *  both are plain grey text and the dot is left for one that says something. */
 export function priorityBadgeProps(priority: string | null) {
-  const quiet = (priority ?? "").toLowerCase() === "medium";
+  const quiet = ["medium", "solved"].includes((priority ?? "").toLowerCase());
   return {
     color: priorityColor(priority),
     variant: quiet ? "transparent" : "dot",

@@ -6,9 +6,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { Page, Route, WebSocketRoute } from "@playwright/test";
-import { buildFixtures, FIXED_NOW, HUNT_UID, ORIGIN } from "../../ops/guide-screenshots/fixtures.mjs";
+import { applyPriorities, buildFixtures, FIXED_NOW, HUNT_UID, ORIGIN } from "../../ops/guide-screenshots/fixtures.mjs";
 import { givenKey } from "../src/lib/given";
-import type { BoardGroup, EvidenceItem, GivenAnswer, HuntDetail, MediaMark, MiniPuzzle, Puzzle, PuzzleImage } from "../src/types";
+import type { BoardGroup, EvidenceItem, GivenAnswer, HuntDetail, MediaMark, MiniPuzzle, PriorityInfo, Puzzle, PuzzleImage } from "../src/types";
 import { DIST } from "./global-setup";
 
 export { HUNT_UID, ORIGIN };
@@ -57,7 +57,7 @@ export const EVIDENCE: EvidenceItem[] = [
 /** The routes a test can fail or hold. */
 export type RouteKey = "placement" | "answer_placement" | "feeds_nothing" | "given_expected" | "edit" | "remove" | "rebuild" | "evidence"
   | "mark_create" | "mark_edit" | "mark_delete" | "media_upload" | "sheet_move" | "sheet_own" | "collect" | "change_type"
-  | "convert_preview" | "convert" | "change_preview";
+  | "convert_preview" | "convert" | "change_preview" | "puzzle_edit" | "group_priority";
 export interface Sent { method: string; path: string; body: unknown }
 interface Failure { status: number; body: unknown }
 interface Hold { key: RouteKey; arrived: Promise<void>; release: () => void; markArrived: () => void; gate: Promise<void> }
@@ -75,7 +75,9 @@ const PUSHES_BOARD: ReadonlySet<RouteKey> = new Set(["placement", "answer_placem
   // collect pushes it as each sheet lands and again at the end.
   "sheet_move", "sheet_own", "collect",
   // convert_tag_group_type, convert_to_puzzle.
-  "change_type", "convert"]);
+  "change_type", "convert",
+  // PATCH /puzzles/<id> and set_group_priority.
+  "puzzle_edit", "group_priority"]);
 
 export class FakeApi {
   readonly detail: HuntDetail;
@@ -129,6 +131,9 @@ export class FakeApi {
     this.eachCopy(SWORD, (p) => {
       p.given_answers = [{ id: 3000, answer: "SCIMITAR", position: 1, feeds_nothing: false, placed_on: [] }];
     });
+    for (const g of this.detail.board) for (const top of g.puzzles) for (const p of [top, ...top.mini_puzzles]) {
+      this.ownPriority.puzzles.set(p.id, p.priority_info?.own ?? null);
+    }
     // A files hunt: every puzzle starts in a file of its own (sheet engine stage 4).
     for (const g of this.detail.board) for (const p of g.puzzles) p.sheet_file = { kind: "own", file_id: `file-${p.id}`, groups: [] };
   }
@@ -383,6 +388,25 @@ export class FakeApi {
     return json({ ok: true, moved: false, original_left: false, sheet });
   }
 
+  /** What was set by hand; what shows is worked out from it after each change. */
+  private readonly ownPriority = { puzzles: new Map<number, string | null>(), groups: new Map<number, string | null>() };
+  /** _set_priority / set_group_priority: a value below what holds it up is refused. */
+  private setPriority(own: Map<number, string | null>, id: number, at: { priority?: string | null; priority_info?: PriorityInfo | null }, value: string): Reply {
+    if (at.priority === "solved") return json({ error: "puzzle_solved", message: "It is solved." }, 409);
+    const order = ["low", "medium", "high", "very high"];
+    const floor = at.priority_info?.floor;
+    if (value !== "follow" && floor && order.indexOf(value) < order.indexOf(floor)) {
+      return json({ error: "priority_too_low", message: "That is lower than what it feeds." }, 409);
+    }
+    own.set(id, value === "follow" ? null : value);
+    this.refreshPriorities();
+    return json({ ok: true });
+  }
+  /** After a test changes the board by hand: what everything shows now. */
+  refreshPriorities() {
+    applyPriorities(this.detail.board, this.ownPriority.puzzles, this.ownPriority.groups);
+  }
+
   /** A picture the fake hunt holds: given bytes, or named by an evidence item or puzzle image. */
   private knownMedia(id: number): boolean {
     return this.media.has(id)
@@ -511,6 +535,17 @@ export class FakeApi {
         if (b.on) a.placed_on = [];
       });
       return json(this.givenState(+m[1]));
+    }
+    // Only the priority of a puzzle edit is faked.
+    if ((m = p.match(/^\/api\/puzzles\/(\d+)$/)) && method === "PATCH" && typeof b.priority === "string") {
+      return this.setPriority(this.ownPriority.puzzles, +m[1], this.puzzle(+m[1]), b.priority);
+    }
+    if ((m = p.match(/^\/api\/tag_groups\/(\d+)\/priority$/)) && method === "POST" && typeof b.priority === "string") {
+      const g = this.group(+m[1]);
+      if (!g) return json({ error: "group_not_found" }, 404);
+      return g.target_puzzle_id
+        ? this.setPriority(this.ownPriority.puzzles, g.target_puzzle_id, g, b.priority)
+        : this.setPriority(this.ownPriority.groups, g.tag_group_id, g, b.priority);
     }
     if ((m = p.match(/^\/api\/puzzles\/(\d+)\/given_expected$/)) && method === "POST") {
       const count = b.count;
@@ -764,6 +799,8 @@ function routeKey(method: string, p: string): RouteKey | null {
   if (/^\/api\/puzzles\/\d+\/convert-to-feeder\/preview$/.test(p)) return "convert_preview";
   if (/^\/api\/tag_groups\/\d+\/change-type\/preview$/.test(p)) return "change_preview";
   if (method === "GET") return null;
+  if (method === "PATCH" && /^\/api\/puzzles\/\d+$/.test(p)) return "puzzle_edit";
+  if (/^\/api\/tag_groups\/\d+\/priority$/.test(p)) return "group_priority";
   if (/^\/api\/puzzles\/\d+\/convert-to-feeder$/.test(p)) return "convert";
   if (method === "POST" && /^\/api\/hunts\/[^/]+\/media$/.test(p)) return "media_upload";
   if (/\/given\/\d+\/placement$/.test(p)) return "placement";

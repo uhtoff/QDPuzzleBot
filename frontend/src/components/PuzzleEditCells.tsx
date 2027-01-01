@@ -20,9 +20,10 @@ import {
 } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { IconChevronDown, IconChevronUp, IconPencil, IconX } from "@tabler/icons-react";
-import type { Puzzle } from "../types";
+import type { PriorityInfo, Puzzle } from "../types";
 import { ApiError, useEditAnswer, useRemoveAnswer, useSetExpectedAnswers, useSolvePuzzle, useUnsolvePuzzle, type SolveMode } from "../api";
 import { BACKSOLVED_TOOLTIP, COMPLETE_MARK, SOLVE_BUTTON_TOOLTIPS, answerProgress, canSubmitAnswer, cutShortPrompt, solveShortfall, wouldReopenOnRemove } from "../lib/answers";
+import { FOLLOW_PRIORITY, PRIORITY_OPTIONS, isTooLow } from "../lib/priority";
 import { sendSolve, type ShortPrompt, type SolveDraft } from "../lib/solveSend";
 import { notifyError, showWarning, priorityBadgeProps, statusBadgeProps, formatStatus, formatPriority } from "../util";
 
@@ -31,7 +32,6 @@ import { notifyError, showWarning, priorityBadgeProps, statusBadgeProps, formatS
 // label is what used to store "Very High" from here and "very high" from the bot.
 const UNSOLVED_STATUS_OPTIONS = ["unstarted", "in progress", "stuck", "needs extraction", "needs submission"];
 const SOLVED_STATUS_OPTIONS = ["solved", "backsolved"];
-const PRIORITY_OPTIONS = ["low", "medium", "high", "very high"];
 
 export type SolveTarget = Pick<
   Puzzle,
@@ -90,16 +90,22 @@ export const StatusCell = memo(function StatusCell({
   );
 });
 
+/** A priority, and the picker behind it: a puzzle's, or a group's in its heading.
+ *  What is below what it feeds is greyed, under a line saying why. A solved
+ *  puzzle's is "Solved" and cannot be picked. */
 export const PriorityCell = memo(function PriorityCell({
   value,
+  info,
   onChange,
   defaultOpened = false,
 }: {
   value: string | null;
+  info?: PriorityInfo | null;
   onChange: (v: string) => void;
   defaultOpened?: boolean;
 }) {
   const [opened, setOpened] = useState(defaultOpened);
+  if (value === "solved") return <Badge {...priorityBadgeProps(value)}>{formatPriority(value)}</Badge>;
   const badge = (
     <Badge
       {...priorityBadgeProps(value)}
@@ -110,21 +116,33 @@ export const PriorityCell = memo(function PriorityCell({
     </Badge>
   );
   if (!opened) return badge;
+  const pick = (p: string) => {
+    setOpened(false);
+    onChange(p);
+  };
   return (
     <Menu opened={opened} onChange={setOpened} position="bottom-start" withinPortal shadow="md">
       <Menu.Target>{badge}</Menu.Target>
-      <Menu.Dropdown>
+      <Menu.Dropdown maw={260}>
         {PRIORITY_OPTIONS.map((p) => (
-          <Menu.Item
-            key={p}
-            onClick={() => {
-              setOpened(false);
-              onChange(p);
-            }}
-          >
+          <Menu.Item key={p} disabled={isTooLow(p, info)} onClick={() => pick(p)}>
             {formatPriority(p)}
           </Menu.Item>
         ))}
+        {info?.floor && isTooLow("low", info) && (
+          <Menu.Label>
+            No lower: {info.floor_from.join(", ")} {info.floor_from.length === 1 ? "is" : "are"}{" "}
+            {formatPriority(info.floor)}
+          </Menu.Label>
+        )}
+        {info?.own && (
+          <>
+            <Menu.Divider />
+            <Menu.Item onClick={() => pick(FOLLOW_PRIORITY)}>
+              Not set by hand ({formatPriority(info.unset)})
+            </Menu.Item>
+          </>
+        )}
       </Menu.Dropdown>
     </Menu>
   );

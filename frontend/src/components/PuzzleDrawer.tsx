@@ -342,6 +342,7 @@ export function PuzzleDrawer({ puzzle, parent = null, onOpenPuzzle, detail, voic
               <MetaRow label="Priority">
                 <PriorityCell
                   value={puzzle.priority}
+                  info={puzzle.priority_info}
                   onChange={(priority) =>
                     update.mutate({ puzzleId: puzzle.id, patch: { priority } }, { onError: notifyError })
                   }
