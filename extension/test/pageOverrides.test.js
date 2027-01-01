@@ -109,3 +109,12 @@ describe("pageOverrides.delete", () => {
     expect(o.entries()).toEqual([[7, [[expect.any(String), T4]]], [8, [[expect.any(String), T4]]]]);
   });
 });
+
+describe("a group as the choice", () => {
+  it("keeps the group through set, get and a restart", () => {
+    const o = createPageOverrides();
+    o.set(7, "https://hunt.example/r", { huntUid: "h1", groupId: 10 });
+    expect(o.get(7, "https://hunt.example/r")).toEqual({ huntUid: "h1", puzzleId: null, sheetUrl: null, groupId: 10 });
+    expect(createPageOverrides(JSON.parse(JSON.stringify(o.entries()))).get(7, "https://hunt.example/r").groupId).toBe(10);
+  });
+});

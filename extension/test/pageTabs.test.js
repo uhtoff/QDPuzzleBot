@@ -55,3 +55,17 @@ describe("pageTabs", () => {
     expect(old.entries()).toEqual([[9, { spreadsheetId: "C", gid: "0", url: null }]]);
   });
 });
+
+describe("a page linked to something with no sheet", () => {
+  it("remembers a group, and a puzzle with no sheet, and offers Close solved no sheet for them", () => {
+    const p = createPageTabs();
+    p.add(1, null, "https://x.example/r", { huntUid: "h1", groupId: 10 });
+    p.add(2, null, "https://x.example/p", { huntUid: "h1", puzzleId: 4 });
+    p.add(3, { spreadsheetId: "A", gid: 3 }, "https://x.example/a");
+    const back = createPageTabs(JSON.parse(JSON.stringify(p.entries())));
+    expect(back.get(1)).toEqual({ spreadsheetId: null, gid: null, url: "https://x.example/r", target: { huntUid: "h1", groupId: 10 } });
+    expect(back.get(2).target).toEqual({ huntUid: "h1", puzzleId: 4 });
+    expect(back.get(3)).not.toHaveProperty("target");
+    expect(back.sheets()).toEqual([{ spreadsheetId: "A", gid: 3 }]);
+  });
+});

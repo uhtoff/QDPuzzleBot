@@ -158,19 +158,24 @@ export function targetForLookup(table, target) {
 //      override, since the URL IS that puzzle's link. Not when several hunts hold the link and only the
 //      current hunt picked one (`match.narrowed`): the URL is no one puzzle's link, and an
 //      override the solver set there (finding 20: General, offered on the ambiguous page) stands;
-//   2. the tab's override for this page (a puzzle, or `general: true` for the hunt's general chat);
-//   3. the page's key match (a group's shows its target puzzle), or its last-segment match;
-//   4. the tab's remembered sheet (`target` null: the caller looks up that sheet), only while the tab
+//   2. the tab's override for this page (a puzzle, a group, or `general: true` for the hunt's general chat);
+//   3. the group whose own page it is ("group_page"), even when it is a puzzle's stored link too: matchPage
+//      then never says "exact" (user, 2026-12-31). Its chat is the group's general chat;
+//   4. the page's key match (a group's shows its target puzzle), or its last-segment match;
+//   5. the tab's remembered sheet (`target` null: the caller looks up what it remembers), only while the tab
 //      is on the page it was opened or linked with (`remembered.url`; a 1.4.x entry without one, or a
 //      link made while the address was unreadable (""), applies on any page whose match is none or ambiguous);
-//   5. nothing, offering the picker only when the match was ambiguous.
+//   6. nothing, offering the picker only when the match was ambiguous.
 export function resolvePage({ override, match, remembered, url = "" }) {
   const puzzleTarget = (m) => ({ huntUid: m.huntUid, puzzleId: m.puzzle.id, sheetUrl: m.puzzle.sheet_url ?? null });
   if (match?.kind === "exact" && match.puzzle && !(override && match.narrowed)) return { source: "exact", target: puzzleTarget(match), offerPicker: false };
   if (override) {
-    const target = override.general ? { huntUid: override.huntUid, general: true } : { huntUid: override.huntUid, puzzleId: override.puzzleId, sheetUrl: override.sheetUrl };
+    const target = override.general ? { huntUid: override.huntUid, general: true }
+      : override.groupId ? { huntUid: override.huntUid, groupId: override.groupId }
+      : { huntUid: override.huntUid, puzzleId: override.puzzleId, sheetUrl: override.sheetUrl };
     return { source: "override", target, offerPicker: false };
   }
+  if (match?.kind === "group_page") return { source: "group", target: { huntUid: match.huntUid, groupId: match.group.id }, offerPicker: false };
   if (["puzzle", "group", "segment"].includes(match?.kind) && match.puzzle) return { source: "key", target: puzzleTarget(match), offerPicker: false };
   if (remembered && (!remembered.url || normalisePageUrl(remembered.url) === normalisePageUrl(url))) {
     return { source: "remembered", target: null, offerPicker: false };
@@ -181,7 +186,8 @@ export function resolvePage({ override, match, remembered, url = "" }) {
 const NONE = { kind: "none", huntUid: null, puzzle: null, group: null, key: null };
 
 
-// What `url` is in the key table: "exact" (normalisePageUrl-equal to a puzzle's stored link), else
+// What `url` is in the key table: "group_page" (normalisePageUrl-equal to a group's own link; `puzzle`
+// null), else "exact" (equal to a puzzle's stored link), else
 // "puzzle" or "group" by key, else "segment": the page's last path segment is the last segment of
 // exactly one of the hunt's stored links on this site (a GPH /solve/<slug> page for /puzzles/<slug>;
 // see slugOf for the segments that never count, and a segment several links share names none; Close
@@ -199,6 +205,7 @@ export function matchPage(table, url, { hunt = null } = {}) {
   const tokens = urlTokens(url);
   const segment = slugOf(url);
   const hunts = (table?.hunts || []).filter((h) => (h.sites || []).includes(site));
+  const groupPageHits = [];
   const exactHits = [];
   const puzzleHits = [];
   const groupHits = [];
@@ -214,6 +221,7 @@ export function matchPage(table, url, { hunt = null } = {}) {
       if (key) puzzleHits.push({ huntUid: h.uid, puzzle: p, key });
     }
     for (const g of h.groups || []) {
+      if (g.url && normalisePageUrl(g.url) === page) groupPageHits.push({ huntUid: h.uid, puzzle: null, group: g, key: null });
       const target = (h.puzzles || []).find((p) => p.id === g.target_puzzle_id);
       if (!target) continue;
       const key = tokens.find((t) => (g.keys || []).includes(t));
@@ -223,7 +231,7 @@ export function matchPage(table, url, { hunt = null } = {}) {
   const ambiguous = (hits) => ({ ...NONE, kind: "ambiguous", huntUid: new Set(hits.map((x) => x.huntUid)).size === 1 ? hits[0].huntUid : null });
   const mine = (x) => x.huntUid === hunt;
   const own = !!hunt && hunts.some((h) => h.uid === hunt);
-  for (const [kind, all] of [["exact", exactHits], ["puzzle", puzzleHits], ["group", groupHits], ["segment", segmentHits]]) {
+  for (const [kind, all] of [["group_page", groupPageHits], ["exact", exactHits], ["puzzle", puzzleHits], ["group", groupHits], ["segment", segmentHits]]) {
     if (!all.length) continue;
     const hits = own ? all.filter(mine) : all;
     if (!hits.length) continue;
@@ -232,6 +240,49 @@ export function matchPage(table, url, { hunt = null } = {}) {
     return { kind, huntUid: h.huntUid, puzzle: h.puzzle, group: h.group ?? null, key: h.key, ...(hits.length < all.length ? { narrowed: true } : {}) };
   }
   return { ...NONE };
+}
+
+// The one thing in the key table stored with exactly this link, out of `rowsOf(hunt)`, or null. Unlike matchPage
+// it needs no grant and no listed site, so it also answers for a page the extension only knows the
+// address of. The current hunt decides as in matchPage.
+function storedWith(table, url, hunt, rowsOf) {
+  const page = normalisePageUrl(url);
+  if (!page) return null;
+  const hunts = table?.hunts || [];
+  const hits = hunts.flatMap((h) => rowsOf(h).filter((x) => x.url && normalisePageUrl(x.url) === page).map((row) => ({ huntUid: h.uid, row })));
+  const own = hits.filter((x) => x.huntUid === hunt);
+  const listed = hunts.some((h) => h.uid === hunt && (h.sites || []).includes(siteOf(url)));
+  const left = own.length || listed ? own : hits;
+  return left.length === 1 ? left[0] : null;
+}
+
+// The group whose own page `url` is, as a lookup target with its name, or null.
+export function groupPageOf(table, url, hunt = null) {
+  const hit = storedWith(table, url, hunt, (h) => h.groups || []);
+  return hit && { huntUid: hit.huntUid, groupId: hit.row.id, name: hit.row.name };
+}
+
+// What the page is linked to ({name}): the group whose page it is, else the puzzle whose stored link it
+// is. A match by words or an id is not a link.
+export function linkedTo(table, url, hunt = null) {
+  const hit = storedWith(table, url, hunt, (h) => h.groups || []) ?? storedWith(table, url, hunt, (h) => h.puzzles || []);
+  return hit && { name: hit.row.name };
+}
+
+// The table with a link the solver just saved written in (`url` "" : just removed), so the page shows it
+// at once and keeps showing it until a table loaded after the save replaces this one. One of
+// `puzzleId`/`groupId` is the one linked; the `clear*Ids` are those a move took the address from.
+// One the table does not hold yet is added (`name`, `sheetUrl`).
+export function applyLink(table, { huntUid, puzzleId = null, groupId = null, url, clearPuzzleIds = [], clearGroupIds = [], name = "", sheetUrl = null }) {
+  const write = (rows, id, cleared, fresh) => {
+    const out = (rows || []).map((r) => (r.id === id ? { ...r, url } : cleared.includes(r.id) ? { ...r, url: "" } : r));
+    return id === null || out.some((r) => r.id === id) ? out : [...out, { id, name, url, ...fresh, keys: [] }];
+  };
+  return { ...table, hunts: (table?.hunts || []).map((h) => (h.uid !== huntUid ? h : {
+    ...h,
+    puzzles: write(h.puzzles, puzzleId, clearPuzzleIds, { sheet_url: sheetUrl, solved: false }),
+    groups: write(h.groups, groupId, clearGroupIds, { target_puzzle_id: null }),
+  })) };
 }
 
 export function matchedForLog(match) {
@@ -322,7 +373,8 @@ export function pressContext(table, url, origins, dismissed, linkUrl = null, hun
 // and on the dashboard's own origin (`dashboardOrigin`), which is never a hunt site;
 // else the puzzle it shows, by the tab's override for this page, then its exact stored link or key
 // match. A group, ambiguous or unmatched page names no puzzle, nor does a general (hunt chat)
-// override. `override` says the solver chose it by hand: a page the solver said is something else
+// override. A group's own page (`group: true`) never does, even where the solver chose a puzzle's chat.
+// Elsewhere `override` says the solver chose it by hand: a page the solver said is something else
 // is kept, so a hand override is still weighed first here even where an exact link shows.
 // `hunt`: decides between several hunts' hits (matchPage).
 // `key`: the key that matched (null on an exact link). `idKey`: any of the named puzzle's keys that is
@@ -332,8 +384,9 @@ export function pressContext(table, url, origins, dismissed, linkUrl = null, hun
 export function judgeTab(tab, { table, origins, override, dashboardOrigin, hunt = null }) {
   if (dashboardOrigin && parse(tab.url)?.origin === dashboardOrigin) return null;
   if (grantedHuntSite(table, tab.url, origins) === null) return null;
-  if (override) return { puzzleId: override.general ? null : (override.puzzleId ?? null), override: true, key: null, idKey: null };
   const m = matchPage(table, tab.url, { hunt });
+  if (m.kind === "group_page") return { puzzleId: null, override: false, key: null, idKey: null, group: true };
+  if (override) return { puzzleId: override.general ? null : (override.puzzleId ?? null), override: true, key: null, idKey: null };
   // A segment match is its puzzle's own page by construction: the shared segment is the id position of
   // both the page and the stored link (a GPH /solve/<slug>), so Close solved closes it (user, 2026-12-07).
   if (m.kind === "segment") return { puzzleId: m.puzzle.id, override: false, key: null, idKey: lastSegment(tab.url) };

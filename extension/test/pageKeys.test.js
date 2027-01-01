@@ -1,7 +1,8 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
 import { readFileSync } from "node:fs";
-import { urlTokens, idTokens, lastSegment, siteOf, normalisePageUrl, siteOrigin, isSiteGranted, matchPage, matchedForLog, huntSiteRows, keyTableUpdate, createKeyRefresher, grantedHuntSite, resolvePage, grantOfferFor, pressContext, judgeTab, huntSiteListed, targetForLookup, PAGE_KEYS_PATH, PAGE_FEEDBACK_PATH, huntOfSheet, hiddenByHunt } from "../src/lib/pageKeys.js";
+import { applyLink, groupPageOf, linkedTo, urlTokens, idTokens, lastSegment, siteOf, normalisePageUrl, siteOrigin, isSiteGranted, matchPage, matchedForLog, huntSiteRows, keyTableUpdate, createKeyRefresher, grantedHuntSite, resolvePage, grantOfferFor, pressContext, judgeTab, huntSiteListed, targetForLookup, PAGE_KEYS_PATH, PAGE_FEEDBACK_PATH, huntOfSheet, hiddenByHunt } from "../src/lib/pageKeys.js";
 
+import { matchPage as matchPage180 } from "./fixtures/pageKeys-1.8.0.js";
 import { closeVerdict, keylessTable } from "../src/lib/closeSolved.js";
 
 const vectors = JSON.parse(readFileSync(new URL("./fixtures/url-token-vectors.json", import.meta.url), "utf8"));
@@ -111,11 +112,21 @@ describe("matchPage", () => {
     after.hunts[0].groups.push({ id: 6, name: "Plain", url: "https://s.ex/p/one", target_puzzle_id: null, keys: [] });
     const pages = { "https://s.ex/p/one": "exact", "https://s.ex/x/alphaone": "puzzle", "https://s.ex/roundword/hint": "group", "https://s.ex/rounds/gee": "none" };
     for (const [url, kind] of Object.entries(pages)) {
-      const was = matchPage(before, url);
-      const now = matchPage(after, url);
+      const was = matchPage180(before, url);
+      const now = matchPage180(after, url);
       expect(was.kind, url).toBe(kind);
       expect({ ...now, group: now.group?.id }, url).toEqual({ ...was, group: was.group?.id });
     }
+  });
+  it("a group's own link changes only what that page is", () => {
+    const before = { hunts: [{ uid: "h", name: "H", sites: ["s.ex"],
+      puzzles: [{ id: 1, name: "P1", url: "https://s.ex/p/one", keys: ["alphaone"] }, { id: 2, name: "M", url: "", keys: [] }],
+      groups: [{ id: 5, name: "G", target_puzzle_id: 2, keys: ["roundword"] }] }] };
+    const after = structuredClone(before);
+    after.hunts[0].groups[0].url = "https://s.ex/rounds/gee";
+    expect(matchPage(after, "https://s.ex/rounds/gee")).toMatchObject({ kind: "group_page", group: { id: 5 } });
+    for (const url of ["https://s.ex/p/one", "https://s.ex/x/alphaone", "https://s.ex/p/none"]) expect(matchPage(after, url)).toEqual(matchPage(before, url));
+    expect(matchPage(after, "https://s.ex/roundword/hint")).toMatchObject({ kind: "group", puzzle: { id: 2 } });
   });
   it("is none off-site or without a key", () => {
     expect(matchPage(table, "https://other.ex/rmplv").kind).toBe("none");
@@ -742,5 +753,87 @@ describe("huntOfSheet / hiddenByHunt: on the current hunt's own site only its ch
     expect(hiddenByHunt(t, "a", null, "https://s.ex/p")).toBe(false); // hunt unknown: cannot tell
     expect(hiddenByHunt(t, "gone", "b", "https://s.ex/p")).toBe(false); // a hunt no longer listed
     expect(hiddenByHunt(t, "a", "b", "")).toBe(false);
+  });
+});
+
+describe("a group's own page", () => {
+  const PAGE = "https://hunt.example/rounds/garden";
+  const puzzle = (id, url = "", more = {}) => ({ id, name: "P" + id, keys: [], url, sheet_url: null, solved: false, ...more });
+  const hunt = (uid, groups, puzzles = [puzzle(1, PAGE + "/"), puzzle(2, "https://hunt.example/p/two")]) => ({ uid, name: uid, sites: ["hunt.example"], puzzles, groups });
+  const garden = { id: 10, name: "Garden", target_puzzle_id: 2, keys: [], url: PAGE };
+  const one = { hunts: [hunt("h1", [garden])] };
+  const two = { hunts: [hunt("h1", [garden]), hunt("h2", [{ ...garden, id: 20, name: "Garden B" }], [])] };
+
+  it("beats a puzzle's link to the same page", () => {
+    const m = matchPage(one, PAGE);
+    expect(m.kind).toBe("group_page");
+    expect(m.group.id).toBe(10);
+    expect(m.puzzle).toBeNull();
+    expect(resolvePage({ match: m, url: PAGE })).toEqual({ source: "group", target: { huntUid: "h1", groupId: 10 }, offerPicker: false });
+    expect(matchPage(one, "https://hunt.example/p/two").kind).toBe("exact");
+  });
+  it("needs no target puzzle, and a group with no link is as before", () => {
+    expect(matchPage({ hunts: [hunt("h1", [{ id: 11, name: "New", target_puzzle_id: null, keys: [], url: PAGE }], [])] }, PAGE).group.id).toBe(11);
+    expect(matchPage({ hunts: [hunt("h1", [{ id: 11, name: "New", target_puzzle_id: null, keys: [], url: "" }])] }, PAGE).kind).toBe("exact");
+  });
+  it("held by two teams' copies, follows the current hunt", () => {
+    expect(matchPage(two, PAGE).kind).toBe("ambiguous");
+    const m = matchPage(two, PAGE, { hunt: "h2" });
+    expect([m.kind, m.group.id, m.narrowed]).toEqual(["group_page", 20, true]);
+  });
+  it("yields to Show its chat here, for a puzzle or another group", () => {
+    const match = matchPage(one, PAGE);
+    expect(resolvePage({ match, url: PAGE, override: { huntUid: "h1", puzzleId: 1, sheetUrl: null } })).toMatchObject({ source: "override", target: { puzzleId: 1 } });
+    expect(resolvePage({ match, url: PAGE, override: { huntUid: "h1", groupId: 12 } })).toEqual({ source: "override", target: { huntUid: "h1", groupId: 12 }, offerPicker: false });
+  });
+  it("names no puzzle for Close solved, whatever was chosen there", () => {
+    const ctx = { table: one, origins: ["https://*.hunt.example/*"] };
+    for (const override of [null, { huntUid: "h1", puzzleId: 1 }]) {
+      expect(judgeTab({ url: PAGE }, { ...ctx, override })).toMatchObject({ puzzleId: null, group: true });
+    }
+  });
+  it("groupPageOf finds it on any site, for the hunt that is current", () => {
+    expect(groupPageOf(one, PAGE + "/#top")).toEqual({ huntUid: "h1", groupId: 10, name: "Garden" });
+    expect(groupPageOf(two, PAGE)).toBeNull();
+    expect(groupPageOf(two, PAGE, "h2")).toEqual({ huntUid: "h2", groupId: 20, name: "Garden B" });
+    expect(groupPageOf(one, "")).toBeNull();
+    // The current hunt lists the site and does not know the page: never another hunt's.
+    expect(groupPageOf({ hunts: [hunt("h1", [garden]), hunt("h3", [], [])] }, PAGE, "h3")).toBeNull();
+  });
+  it("linkedTo names what a page is linked to: the group, else the puzzle, never a key match", () => {
+    expect(linkedTo(one, PAGE)).toEqual({ name: "Garden" });
+    expect(linkedTo(one, "https://hunt.example/p/two")).toEqual({ name: "P2" });
+    const keyed = { hunts: [hunt("h1", [], [puzzle(3, "https://hunt.example/p/three", { keys: ["three"] })])] };
+    expect(linkedTo(keyed, "https://hunt.example/other/three")).toBeNull();
+    expect(linkedTo({ hunts: [hunt("h1", [], [puzzle(1, PAGE), puzzle(2, PAGE)])] }, PAGE)).toBeNull();
+  });
+});
+
+describe("applyLink", () => {
+  const before = () => ({ origin: "o", hunts: [
+    { uid: "h1", sites: ["x.example"], puzzles: [{ id: 1, name: "A", url: "https://x.example/a", keys: ["a"] }, { id: 2, name: "B", url: "", keys: [] }], groups: [{ id: 10, name: "G", url: "", keys: [] }, { id: 11, name: "H", url: "https://x.example/r", keys: [] }] },
+    { uid: "h2", sites: ["x.example"], puzzles: [{ id: 1, name: "A", url: "https://x.example/a", keys: [] }], groups: [] },
+  ] });
+  const urls = (t) => t.hunts[0].puzzles.map((p) => p.url);
+  it("writes a puzzle's link, moving it from the puzzle that had it, in that hunt alone", () => {
+    const table = before();
+    const out = applyLink(table, { huntUid: "h1", puzzleId: 2, url: "https://x.example/a", clearPuzzleIds: [1] });
+    expect(urls(out)).toEqual(["", "https://x.example/a"]);
+    expect(out.hunts[1]).toEqual(table.hunts[1]);
+    expect(out.origin).toBe("o");
+    expect(table).toEqual(before());
+  });
+  it("writes and moves a group's link, and removes one", () => {
+    const out = applyLink(before(), { huntUid: "h1", groupId: 10, url: "https://x.example/r", clearGroupIds: [11] });
+    expect(out.hunts[0].groups.map((g) => g.url)).toEqual(["https://x.example/r", ""]);
+    expect(urls(out)).toEqual(["https://x.example/a", ""]);
+    expect(urls(applyLink(before(), { huntUid: "h1", puzzleId: 1, url: "" }))).toEqual(["", ""]);
+  });
+  it("adds a puzzle or group newer than the table, and leaves an unknown hunt alone", () => {
+    const out = applyLink(before(), { huntUid: "h1", puzzleId: 9, url: "https://x.example/n", name: "New", sheetUrl: "s" });
+    expect(out.hunts[0].puzzles.at(-1)).toEqual({ id: 9, name: "New", url: "https://x.example/n", sheet_url: "s", keys: [], solved: false });
+    const g = applyLink(before(), { huntUid: "h1", groupId: 19, url: "https://x.example/n", name: "New" });
+    expect(g.hunts[0].groups.at(-1)).toEqual({ id: 19, name: "New", url: "https://x.example/n", target_puzzle_id: null, keys: [] });
+    expect(applyLink(before(), { huntUid: "zz", puzzleId: 1, url: "u" })).toEqual(before());
   });
 });

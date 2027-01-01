@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { shouldApplyLookup, shouldCloseTab, planWindowClose, canClose, closeVerdict, keepOneSheetTab, keepsLastTab } from "../src/lib/closeSolved.js";
+import { shouldApplyLookup, shouldCloseTab, planWindowClose, canClose, closeVerdict, keepOneSheetTab, keepsLastTab, keylessTable } from "../src/lib/closeSolved.js";
 
 const url = (id) => "https://docs.google.com/spreadsheets/d/" + id + "/edit#gid=0";
 
@@ -253,5 +253,20 @@ describe("canClose", () => {
         expect(canClose(item, { ...done, url: "https://dash.example/hunts/x" }, (u) => u.startsWith("https://dash.example/"), onSite)).toBe(false);
       });
     }
+  });
+});
+
+describe("a group's own page", () => {
+  const PAGE = "https://x.example/r";
+  const item = { kind: "page", tabId: 1, puzzleId: 1, openedUrl: PAGE, storedUrl: PAGE };
+  const tab = { id: 1, url: PAGE, status: "complete" };
+  it("is kept, even where the solved puzzle's page was opened", () => {
+    expect(closeVerdict(item, tab, () => false, () => ({ puzzleId: null, override: false, key: null, idKey: null, group: true })).close).toBe(false);
+    expect(closeVerdict(item, tab, () => false, () => ({ puzzleId: 1, override: false, key: null, idKey: null })).close).toBe(true);
+  });
+  it("is still known after the table could not be refetched", () => {
+    const out = keylessTable({ hunts: [{ uid: "h1", groups: [{ id: 10, url: PAGE, keys: ["r"] }], puzzles: [{ id: 1, url: PAGE, keys: ["r"] }] }] });
+    expect(out.hunts[0].groups).toEqual([{ id: 10, url: PAGE, keys: [] }]);
+    expect(out.hunts[0].puzzles).toEqual([{ id: 1, url: "", keys: [] }]);
   });
 });

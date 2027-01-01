@@ -78,7 +78,7 @@ export function pickerLoadNotice(res, huntUid) {
 export function pageOffers(snap) {
   const src = snap?.pageMatch?.source;
   return {
-    notThis: (src === "exact" || src === "key" || src === "override") && !!snap?.puzzle,
+    notThis: ["exact", "group", "key", "override"].includes(src) && !!snap?.puzzle,
     whichPuzzle: !!snap?.pageMatch?.offerPicker,
   };
 }
