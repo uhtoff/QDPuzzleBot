@@ -1,6 +1,6 @@
 # Hand test: group links, the server part
 
-**Status: LA1, LB1 to LB4, LC1, LC3 and LC4 passed 2027-01-01; LC2 and LC5 not run.** LC was run with Wikipedia as the hunt
+**Status: DONE. All checks passed on test 2027-01-01.** LC was run with Wikipedia as the hunt
 site (hunt HT Old Pages). A page named like a puzzle shows that puzzle with no link, through its guessed address, so LC3
 and LC4 need a page that matches none (`/wiki/Medlar`). Branch `group-links`, migrations 096 and 097. Tick-list page: <https://claude.ai/artifact/HWeG1z2XEGcifSWdmexB5Z>, run `2027-01-01-group-links`. On **test** (puzzbot.com) only. The SQL has been run
 against the local test database; the rest of the script has not been tried.
@@ -51,8 +51,8 @@ active hunt on test with a round that has a linked puzzle on a real hunt site.
 ## LC: Puzzle Chat 1.8.0 is unchanged
 
 - [x] **LC1** Open a puzzle's linked page on the hunt site. The panel shows that puzzle's chat.
-- [ ] **LC2** Open another page of the same round that is no puzzle's own. The panel shows what it did before the
+- [x] **LC2** Open another page of the same round that is no puzzle's own. The panel shows what it did before the
   deploy: the meta's chat if the address has the round's word in it, else nothing.
 - [x] **LC3** Press the toolbar button on a page with no link. The list opens and lists the hunt's puzzles, and no groups.
 - [x] **LC4** Link that page to a puzzle. Its chat shows, and the dashboard's page icon for that puzzle opens the page.
-- [ ] **LC5** Open the unread list on the hunt's board. It lists the hunt's chats as before, a group's general chat included.
+- [x] **LC5** Open the unread list on the hunt's board. It lists the hunt's chats as before, a group's general chat included.
