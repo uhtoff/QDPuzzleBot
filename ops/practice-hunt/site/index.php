@@ -297,7 +297,7 @@ function puzzle_page(array $state, string $key): void
     $done = count($got) >= $want;
 
     $said = [
-        'ok' => ['ok', $done ? 'Correct. Solved for the whole team.' : 'Correct. That is one of its answers.'],
+        'ok' => ['ok', $done ? 'Correct. Solved.' : 'Correct. That is one of its answers.'],
         'dup' => ['ok', 'Correct, and the team already had that one.'],
         'no' => ['no', 'Not that. Try again.'],
         'empty' => ['no', 'Type an answer first.'],
