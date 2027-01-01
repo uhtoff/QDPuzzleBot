@@ -65,19 +65,20 @@ ignored case, spaces and punctuation), `BASE_10` (allows negative bases; Google'
 1. New formulas into the edit copy (suggested cut-off 5 January; later ones wait until after MIT).
 2. Reconciliation pass (below), then one final name list agreed with the BFG author and the team. The
    test copy's "Proposed changes" tab is the list to send round; whether it has been sent is not known.
-3. About 60 edits by hand, from a checklist page like the small-fixes one, ordered so that no function
-   calls a name that is already gone.
+3. The edits by hand, from a checklist page like the small-fixes one: deletes first, then renames (below).
 4. Update REFERENCE (examples, the author credit), then check: diff the export, run every example.
 5. The user makes a restricted copy, shares it with the bot as editor, and sets `master_spreadsheet` on
    test, then live (suggested by 10 January). Re-export into `ops/sheet-template/` and commit.
 
-**Open, asked of the user:** does Google update calling formulas when a named function is renamed? Test:
-copy the edit copy, rename `BFG_ALPHABET` to `ALPHABET_TEST`, export, and look at its five callers
-(`BFG_CIPHER_KEY`, `BFG_COMMON_LETTERS`, `BFG_LETTER_AND`, `BFG_LETTER_SUBTRACT`, `BFG_LETTER_XOR`). If it does,
-most of the merge is renames with nothing to paste. Settle this before writing the big checklist.
+**Renaming is safe (tested 2027-01-01).** Renaming a named function in Sheets updates every function that
+calls it and every cell formula. It does not update names typed as text (REFERENCE column F). Checked with
+`BFG_ALPHABET` and its five callers; not checked for a function that calls itself (`BFG_FACTORIAL`-style), so look
+at one of those in the first export.
 
-**Carry the small fixes into the merge:** `proposed-functions.txt` predates the `?` fix, so its `SCRABBLE_TILE`
-is the faulty one; take the formula from `small-fixes.txt`.
+So the merge needs no pasting: 15 deletes, then 57 renames (before any new formulas). Delete first, because a
+rename needs its name free: `ATOMIC`, `CYCLE_EXTRACT`, `SORT_BY_LENGTHS`, `BFG_LETTER_AND`, `BFG_ENUMERATE`, `BFG_FACTORIAL`, `SCRABBLE`, `ALPHABET`, `MAKE_CROSSWORD`, `CROSSWORD_LETTER`, `BRACKET_SPLIT`, `MISSING_LETTERS`, `MORSE_TO`, `MORSE_FROM`, `BFG_BRAILLE`. Then rename as listed below. `BRAILLE` already
+has the joined formula, and the renames carry the small fixes along. Repoint the REFERENCE examples of the
+deleted functions before deleting them.
 
 ## Next reconciliation pass
 1. New formulas go in the shared edit copy, each with a description, argument help and a REFERENCE example.
