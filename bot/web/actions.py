@@ -1596,6 +1596,11 @@ async def set_group_link(group_id):
     if outcome.changed or outcome.group_ids:
         # The extension reloads its page table when a board changes.
         _notify_board(uid, ctx["guild_snowflake"])
+    if outcome.changed:
+        for other_hunt, theirs in group_link.share(group_id):
+            await _audit("group_link_shared", hunt_uid=other_hunt.uid,
+                         detail=f"group {theirs.id}: from group {group_id}")
+            await _notify_board_for_hunt_id(other_hunt.id)
     return jsonify({"ok": True})
 
 

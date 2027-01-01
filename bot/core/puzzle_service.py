@@ -28,7 +28,7 @@ from bot.core.answers import (
 )
 from bot.core.given import GivenOnMini
 from bot.store.answer_data import AnswerData
-from bot.core import category_layout, category_order, drive_sharing, file_tabs, group_chat, hunt_archive, media_gc, mod_invite, register_tabs, role_gate, sheet_location, sheet_moves, sheet_ops, sheet_templates, voice
+from bot.core import category_layout, category_order, drive_sharing, file_tabs, group_chat, group_link, hunt_archive, media_gc, mod_invite, register_tabs, role_gate, sheet_location, sheet_moves, sheet_ops, sheet_templates, voice
 from bot.core.placements import (
     answer_state, auto_place, effective_placements, eligible_targets, every_answer_has_a_meta,
     is_multi_answer, place, place_all, place_on_join, set_answer_feeds_nothing, set_puzzle_feeds_nothing, unplace, unplace_all,
@@ -3299,6 +3299,7 @@ class PuzzleService:
                     group_code=TagGroupJsonDb.generate_uid("group_code", 6, puzzle.name),
                 )
             TagGroupJsonDb.commit(tag_group)
+            group_link.fill_from_teams(hunt, tag_group)
             tag_group.target_puzzle_id = puzzle.id
             TagGroupJsonDb.commit(tag_group)
             puzzle.add_tag(tag_group.id)
@@ -9129,6 +9130,7 @@ class PuzzleService:
             )
             # Initial commit so the row has an id (rollback safety).
             TagGroupJsonDb.commit(new_round)
+            group_link.fill_from_teams(hunt, new_round)
 
             group_text_channel = await group_chat.make(guild, new_round, new_category)
             if SOLVE_CATEGORY is False:
