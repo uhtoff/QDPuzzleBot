@@ -228,9 +228,16 @@ def _bots(attr):
     return claim
 
 
+def _reference_by_another_case(w):
+    """Google gives a spreadsheet's first tab the id 0, which is a real one."""
+    w.sheets.books[MAIN][0] = "Reference"
+    w.hunt.reference_sheet_page_id = 0
+    return 0
+
+
 @pytest.mark.parametrize("claim", [
     _mini, _extra, _stub, _bots("matching_sheet_page_id"), _bots("evidence_sheet_page_id"),
-    _bots("unassigned_sheet_page_id")])
+    _bots("unassigned_sheet_page_id"), _bots("reference_sheet_page_id"), _reference_by_another_case])
 async def test_whatever_names_a_tab_keeps_it(w, claim):
     page = claim(w)
     with w.patched():

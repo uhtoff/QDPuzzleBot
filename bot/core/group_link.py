@@ -74,9 +74,9 @@ def set_link(group_id: int, url: str, *, expected: str | None = None,
     left = holding.difference(clear_ids)
     if left:
         return Outcome("page_taken", group_ids=tuple(sorted(left)))
-    for clear_id in clear_ids:
-        TagGroupJsonDb.set_url(clear_id, "")
-    if not same:
+    if clear_ids:
+        TagGroupJsonDb.move_url(group_id, url, clear_ids)
+    elif not same:
         TagGroupJsonDb.set_url(group_id, url)
     return Outcome(group_ids=tuple(clear_ids), changed=not same)
 

@@ -1764,7 +1764,8 @@ class PuzzleService:
         pages |= {str(page) for page in (
             getattr(hunt, "unassigned_sheet_page_id", None),
             getattr(hunt, "matching_sheet_page_id", None),
-            getattr(hunt, "evidence_sheet_page_id", None)) if page is not None}
+            getattr(hunt, "evidence_sheet_page_id", None),
+            getattr(hunt, "reference_sheet_page_id", None)) if page is not None}
         return pages, set(self._pending_stub_places(hunt)[1])
 
     async def _main_tab_ids(self, hunt, present_ids) -> "frozenset | None":

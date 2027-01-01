@@ -61,7 +61,7 @@ _GROUP_TARGET_KIND = {"Metapuzzle": "meta", "Capstone": "capstone", "Runaround":
 # dashboard write serializes against the matching bang-command (see M4).
 from bot.core.locks import (_PUZZLE_LOCKS, puzzle_lock, puzzles_lock, convert_lock_ids,
                             with_minis_lock_ids,
-                            group_type_done, hunt_create_lock,
+                            group_target_lock, group_type_done, hunt_create_lock,
                             hunt_sheet_lock, run_group_locked,
                             GROUP_MISSING, GROUP_BUSY, GROUP_DONE)
 from bot.core.errors import ChannelNameClash, FoldRefused, PriorityRefused, SheetRefreshError
@@ -6657,11 +6657,11 @@ class Puzzles(commands.Cog):
 
     async def _set_group_priority(self, ctx, hunt, group, priority):
         """`!priority` in a group's general chat. Raises PriorityRefused."""
-        if group.target_puzzle_id:
-            async with puzzle_lock(group.target_puzzle_id):
-                await self.service.set_group_priority(hunt, group, priority)
-        else:
-            await self.service.set_group_priority(hunt, group, priority)
+        async with group_target_lock(group.id) as fresh:
+            if fresh is None:       # deleted while this waited
+                await self.send_not_puzzle_channel(ctx)
+                return
+            await self.service.set_group_priority(hunt, fresh, priority)
         shown = hunt_priorities(group.hunt_id).groups.get(group.id)
         now = f" is now **{format_priority(shown.priority)}**" if shown is not None else " is updated"
         await ctx.send(f":white_check_mark: {discord.utils.escape_markdown(group.name)}'s priority{now}.",

@@ -89,9 +89,11 @@ async def test_the_dashboard_finds_a_chats_hunt_and_lists_the_hunts_chats():
         TagGroupJsonDb.set_chat_channel(a, 7_000_000_000_000_001)
         assert (await data.get_hunt_by_channel_id(7_000_000_000_000_001))["id"] == live_hunt_id()
         assert await data.get_hunt_by_channel_id(7_000_000_000_000_003) is None
+        TagGroupJsonDb.set_url(a, "https://hunt.example/plum")
         ours = [g for g in await data.get_group_chats(live_hunt_id()) if g["id"] in (a, b, bare)]
-        assert ours == [{"id": a, "name": "Plum", "chat_channel_id": 7_000_000_000_000_001},
-                        {"id": b, "name": "Fern", "chat_channel_id": 7_000_000_000_000_002}]
+        assert ours == [{"id": a, "name": "Plum", "chat_channel_id": 7_000_000_000_000_001,
+                         "url": "https://hunt.example/plum"},
+                        {"id": b, "name": "Fern", "chat_channel_id": 7_000_000_000_000_002, "url": None}]
         assert await data.get_group_chats(live_hunt_id() + 1_000_000) == []
     finally:
         _drop(a, b, bare)

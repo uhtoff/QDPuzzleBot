@@ -700,8 +700,8 @@ A group can have its own page on the hunt site (`tag_group.url`, migration 096),
 target's link. Puzzle Chat 1.9 shows the group's general chat there, even when the page is also a
 puzzle's link (user, 2026-12-31; spec `docs/superpowers/specs/2026-12-31-extension-1-9-design.md`).
 
-- **Every rule is in `bot/core/group_link.py`**; go through it, never `TagGroupJsonDb.set_url`
-  (`commit()` skips the column). A group and a puzzle may share a page; two groups of one hunt may
+- **Every rule is in `bot/core/group_link.py`**; go through it, never `TagGroupJsonDb.set_url` or
+  `move_url` (`commit()` skips the column). A group and a puzzle may share a page; two groups of one hunt may
   not, so that is a confirmed move (`page_taken`, `move_changed`).
 - **Nothing in that module is async, and that is its lock.** An `await` between the check and the
   write would let two people give one page to two groups.

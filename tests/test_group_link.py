@@ -20,6 +20,7 @@ class FakeGroups:
             gid: TagGroupData(id=gid, hunt_id=hunt, name=name, url=urls.get(name.lower(), ""))
             for gid, hunt, name in ((1, 1, "Plum"), (2, 1, "Olive"), (3, 1, "Cherry"), (4, 2, "Fig"))}
         self.writes = []
+        self.broken = False
 
     def get_by_attr(self, **kw):
         row = self.rows.get(kw["id"])
@@ -31,6 +32,14 @@ class FakeGroups:
     def set_url(self, gid, url):
         self.writes.append(gid)
         self.rows[gid].url = url
+
+    def move_url(self, gid, url, from_ids):
+        """One statement in the store: all of it or none."""
+        if self.broken:
+            raise RuntimeError("database gone")
+        for from_id in from_ids:
+            self.set_url(from_id, "")
+        self.set_url(gid, url)
 
     @property
     def urls(self):
@@ -91,6 +100,18 @@ def test_move_clears_the_others(groups):
     g = groups(olive=PAGE, cherry=PAGE + "/")
     out = group_link.set_link(PLUM, PAGE, clear_ids=[OLIVE, CHERRY])
     assert out.error is None and out.changed and out.group_ids == (OLIVE, CHERRY)
+    assert g.urls == {"Plum": PAGE}
+
+
+def test_a_move_that_fails_takes_the_page_from_nobody(groups):
+    """And the same move can then be tried again."""
+    g = groups(olive=PAGE, cherry=PAGE)
+    g.broken = True
+    with pytest.raises(RuntimeError):
+        group_link.set_link(PLUM, PAGE, clear_ids=[OLIVE, CHERRY])
+    assert g.urls == {"Olive": PAGE, "Cherry": PAGE} and g.writes == []
+    g.broken = False
+    assert group_link.set_link(PLUM, PAGE, clear_ids=[OLIVE, CHERRY]).error is None
     assert g.urls == {"Plum": PAGE}
 
 

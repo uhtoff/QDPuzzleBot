@@ -1,4 +1,5 @@
 """Setting a priority over the web: a puzzle's (PATCH) and a group's."""
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -57,6 +58,33 @@ async def test_a_group_is_set_under_its_targets_lock(web, gid, locked):
     assert web.service.set_group_priority.await_args.args[1:] == (web.groups[gid], "High")
     assert web.locked == [locked]
     assert web.audit.await_args.kwargs["detail"] == f"tag_group_id={gid} priority=high"
+
+
+@pytest.mark.parametrize("new_target", [6, 0])
+async def test_a_group_whose_target_changed_while_it_waited(web, new_target):
+    """It is set on the target the group has now, under that one's lock."""
+    held = []
+
+    async def set_group(hunt, group, value):
+        held.append((group.target_puzzle_id, _PUZZLE_LOCKS[5].locked(), _PUZZLE_LOCKS[6].locked()))
+    web.service.set_group_priority.side_effect = set_group
+    async with _PUZZLE_LOCKS[5]:
+        sent = asyncio.create_task(_send(web, "post", GROUP.format(7), {"priority": "high"}))
+        while not _PUZZLE_LOCKS[5]._waiters:
+            await asyncio.sleep(0)
+        web.groups[7] = SimpleNamespace(id=7, hunt_id=10, target_puzzle_id=new_target)
+    assert await sent == (200, {"ok": True})
+    assert held == [(new_target, False, bool(new_target))]
+
+
+async def test_a_group_deleted_while_it_waited(web):
+    async with _PUZZLE_LOCKS[5]:
+        sent = asyncio.create_task(_send(web, "post", GROUP.format(7), {"priority": "high"}))
+        while not _PUZZLE_LOCKS[5]._waiters:
+            await asyncio.sleep(0)
+        del web.groups[7]
+    assert await sent == (404, {"error": "round_not_found"})
+    web.service.set_group_priority.assert_not_awaited()
 
 
 @pytest.mark.parametrize("body", [{}, {"priority": None}, {"priority": 3}, [], "high"])

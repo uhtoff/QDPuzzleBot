@@ -4,7 +4,7 @@ import string
 import json
 import logging
 from mysql.connector.errors import IntegrityError
-from typing import TYPE_CHECKING, Any, Callable, Iterable, List, NamedTuple, Optional
+from typing import TYPE_CHECKING, Any, Callable, Iterable, List, NamedTuple, Optional, Sequence
 
 if TYPE_CHECKING:
     from . import MySQLReconnector
@@ -766,6 +766,14 @@ class MySQLTagGroupJsonDb(_MySQLBaseDb):
         own UPDATE (see SPECIAL_ATTR). Callers go through bot.core.group_link."""
         self._exec("UPDATE `tag_group` SET `url` = %s WHERE `id` = %s",
                    (url or None, group_id))
+
+    def move_url(self, group_id: int, url: str, from_ids: Sequence[int]) -> None:
+        """Give *group_id* the page *url* and clear the link of each of *from_ids*.
+        One statement, because each commits on its own: a move that fails leaves
+        every link as it was. Callers go through bot.core.group_link."""
+        ids = [group_id, *from_ids]
+        self._exec("UPDATE `tag_group` SET `url` = CASE WHEN `id` = %s THEN %s ELSE NULL END "
+                   f"WHERE `id` IN ({','.join(['%s'] * len(ids))})", (group_id, url, *ids))
 
     def set_priority(self, group_id: int, priority: Optional[str]) -> None:
         """Record (or clear, with None) what a person set for a plain group

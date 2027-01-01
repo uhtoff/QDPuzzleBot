@@ -1,0 +1,20 @@
+# Replacement formula definitions for the pre-MIT fixes, as pasted into Data > Named functions
+# (the argument is named in brackets; the box takes the formula without LAMBDA). Tested 2027-01-01.
+
+BFG_MORSE (str)
+    =LET(chars,{"A";"B";"C";"D";"E";"F";"G";"H";"I";"J";"K";"L";"M";"N";"O";"P";"Q";"R";"S";"T";"U";"V";"W";"X";"Y";"Z";"0";"1";"2";"3";"4";"5";"6";"7";"8";"9";".";",";"?";"'";"/";"(";")";":";"=";"+";"-";"""";"@";" ";"!";"&";";";"_";"$";"�"},morse,{".-";"-...";"-.-.";"-..";".";"..-.";"--.";"....";"..";".---";"-.-";".-..";"--";"-.";"---";".--.";"--.-";".-.";"...";"-";"..-";"...-";".--";"-..-";"-.--";"--..";"-----";".----";"..---";"...--";"....-";".....";"-....";"--...";"---..";"----.";".-.-.-";"--..--";"..--..";".----.";"-..-.";"-.--.";"-.--.-";"---...";"-...-";".-.-.";"-....-";".-..-.";".--.-.";"/";"-.-.--";".-...";"-.-.-.";"..--.-";"...-..-";"�"}, IF(REGEXMATCH(str,"^[ �\/.-]*$"),JOIN("",ARRAYFORMULA(IFERROR(VLOOKUP(SPLIT(str," "),{morse,chars},2,FALSE),"�"))),JOIN(" ",ARRAYFORMULA(IFERROR(VLOOKUP(REGEXREPLACE(SPLIT_INTO_CELLS(str),"([?*~])","~$1"),{chars,morse},2,FALSE),"�")))))
+
+MORSE_TO (cell)
+    =JOIN(" ",ARRAYFORMULA(IFERROR(VLOOKUP(REGEXREPLACE(MID(UPPER(CELL),SEQUENCE(LEN(UPPER(CELL))),1),"([?*~])","~$1"),{"A",".-";"B","-...";"C","-.-.";"D","-..";"E",".";"F","..-.";"G","--.";"H","....";"I","..";"J",".---";"K","-.-";"L",".-..";"M","--";"N","-.";"O","---";"P",".--.";"Q","--.-";"R",".-.";"S","...";"T","-";"U","..-";"V","...-";"W",".--";"X","-..-";"Y","-.--";"Z","--..";" ","/";"1",".----";"2","..---";"3","...--";"4","....-";"5",".....";"6","-....";"7","--...";"8","---..";"9","----.";"0","-----";".",".-.-.-";",","--..--";"?","..--..";"'",".----.";"!","-.-.--";"/","-..-.";"(","-.--.";")","-.--.-";"&",".-...";":","---...";";","-.-.-.";"=","-...-";"+",".-.-.-";"-","-....-";"_","..--.-";"""",".-..-.";"$","...-..-";"@",".--.-."},2,FALSE))))
+
+MISSING_LETTERS (cell)
+    =BFG_LETTER_NOT(cell)
+
+SCRABBLE (cell)
+    =SUM(ARRAYFORMULA(IFNA(VLOOKUP(REGEXREPLACE(MID(UPPER(CELL),SEQUENCE(LEN(CELL)),1),"([?*~])","~$1"),{"A", 1; "B", 3; "C", 3; "D", 2; "E", 1; "F", 4; "G", 2; "H", 4; "I", 1; "J", 8; "K", 5; "L", 1; "M", 3; "N", 1; "O", 1; "P", 3; "Q", 10; "R", 1; "S", 1; "T", 1; "U", 1; "V", 4; "W", 4; "X", 8; "Y", 4; "Z", 10},2,FALSE),0)))
+
+BFG_SCRABBLE_TILE (str)
+    =IFERROR(VLOOKUP(REGEXREPLACE(str,"([?*~])","~$1"),{"A",1;"B",3;"C",3;"D",2;"E",1;"F",4;"G",2;"H",4;"I",1;"J",8;"K",5;"L",1;"M",3;"N",1;"O",1;"P",3;"Q",10;"R",1;"S",1;"T",1;"U",1;"V",4;"W",4;"X",8;"Y",4;"Z",10;"?",0;"",0},2,FALSE),0)
+
+BRAILLE (cell)
+    =LET(text,TO_TEXT(cell),glyphs,"A B K L CIF MSP E H O R DJG NTQ     U V     X       Z    W  Y",IF(LEN(text)=0,"",IF(REGEXMATCH(text,"^[0-9 ]+$"),concatenate(arrayformula(xlookup(to_text(SPLIT(text," ")),{"0";"1";"2";"3";"12";"13";"14";"15";"16";"23";"24";"25";"26";"34";"35";"36";"56";"123";"124";"125";"126";"134";"135";"136";"145";"146";"156";"234";"235";"236";"245";"246";"256";"345";"346";"1234";"1235";"1236";"1245";"1246";"1256";"1345";"1346";"1356";"1456";"2345";"2346";"2356";"2456";"3456";"12345";"12346";"12356";"12456";"13456";"23456";"123456"},{" ";"A";",";"'";"B";"K";"C";"E";"CH";";";"I";":";"EN";"/";"IN";"_";"(letter)";"L";"F";"H";"GH";"M";"O";"U";"D";"SH";"WH";"S";"!";"?";"J";"OW";".";"AR";"ING";"P";"R";"V";"G";"ED";"OU";"N";"X";"Z";"TH";"T";"THE";"(";"W";"(num)";"Q";"AND";"OF";"ER";"Y";"WITH";"FOR"}))),IF(REGEXMATCH(text,"[⠀-⣿]"),CONCATENATE(ARRAYFORMULA(LET(c,SPLIT_INTO_CELLS(text),n,UNICODE(c)-10240,IF((n<0)+(n>255),IF(c="/"," ",c),IF(n=0," ",IF(TRIM(MID(glyphs,n,1))="","?",MID(glyphs,n,1))))))),CONCATENATE(ARRAYFORMULA(IF(SPLIT_INTO_CELLS(text)=" ","/",IFERROR(CHAR(10240+FIND(UPPER(SPLIT_INTO_CELLS(text)),glyphs)),""))))))))

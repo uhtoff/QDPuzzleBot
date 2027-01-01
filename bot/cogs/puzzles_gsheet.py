@@ -213,11 +213,19 @@ class GoogleSheets(commands.Cog):
                 return sheet['properties']['title']
 
     async def get_puzzle_sheet_index(self, puzzle:PuzzleData, spreadsheet_id: str | None = None):
-        """The index of the tab titled like `puzzle`. Not found: INITIAL_OFFSET,
+        """The index of `puzzle`'s tab: the one with its stored id, when this is
+        the spreadsheet that tab is in, else the one titled like it (a solver may
+        have renamed the tab). Not found: INITIAL_OFFSET,
         but never past the last tab, so the caller's index + 1 is still a
         position Sheets accepts (it refuses one past the end)."""
-        return self._sheet_index_of(puzzle.name,
-                                    (await self.sheet_list(spreadsheet_id))["sheets"])
+        sheets = (await self.sheet_list(spreadsheet_id))["sheets"]
+        if puzzle.google_page_id and (
+                spreadsheet_id or self.get_spreadsheet_id()) == self.spreadsheet_of(puzzle):
+            for sheet in sheets:
+                # Google leaves out an id of 0.
+                if str(sheet["properties"].get("sheetId", 0)) == str(puzzle.google_page_id):
+                    return sheet["properties"]["index"]
+        return self._sheet_index_of(puzzle.name, sheets)
 
     @classmethod
     def _sheet_index_of(cls, name, sheets) -> int:
