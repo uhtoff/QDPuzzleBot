@@ -6,6 +6,7 @@ which is more reliable than Discord's REST member endpoint and needs no extra
 scope. See the ``site-hunt-visibility`` project note for the visibility model.
 """
 import functools
+import html
 import logging
 import secrets
 import time
@@ -13,7 +14,7 @@ from urllib.parse import urlencode
 
 import aiohttp
 import discord
-from quart import Blueprint, jsonify, redirect, request, session
+from quart import Blueprint, Response, jsonify, redirect, request, session
 
 from .typed_app import bot_app
 
@@ -64,6 +65,37 @@ async def login():
     return redirect(f"{AUTHORIZE_URL}?{urlencode(params)}")
 
 
+def _login_problem_page(problem, status):
+    """The page for a login that cannot finish: what went wrong, what this site is,
+    and the way back. A person lands here, never the dashboard's own code, and a
+    bare JSON error on a login address tells them (or a Safe Browsing reviewer)
+    nothing."""
+    name = html.escape(str(config.web_site_name or "").strip() or "Puzzbot")
+    contact = html.escape(str(config.web_contact or "").strip())
+    home = html.escape(config.web_frontend_url or "/")
+    contact_line = (
+        f"<p>Questions about this site? Contact {contact}.</p>" if contact else ""
+    )
+    body = (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<meta name="robots" content="noindex">'
+        f"<title>Login not finished · {name}</title></head><body>"
+        '<main style="max-width:460px;margin:4rem auto;padding:0 16px;'
+        'font-family:system-ui,sans-serif;line-height:1.5;text-align:center">'
+        f"<h1>{name}</h1>"
+        f"<p><strong>{html.escape(problem)}</strong> You can start again from the front page.</p>"
+        f'<p><a href="{home}">Go to the front page</a></p>'
+        "<p>A private dashboard for puzzle-hunt teams. It works alongside the team's "
+        "Puzzbot Discord bot to keep track of a hunt's puzzles, rounds and answers.</p>"
+        "<p>Signing in happens on discord.com. We never see your Discord password.</p>"
+        f"{contact_line}"
+        "</main></body></html>"
+    )
+    return Response(body, status=status, content_type="text/html; charset=utf-8",
+                    headers={"Cache-Control": "no-store"})
+
+
 @auth_bp.route("/callback")
 async def callback():
     if request.args.get("error"):
@@ -71,14 +103,15 @@ async def callback():
     code = request.args.get("code")
     state = request.args.get("state")
     if not code or not state or state != session.pop("oauth_state", None):
-        return jsonify({"error": "invalid_oauth_state"}), 400
+        return _login_problem_page(
+            "This login link has expired, or has already been used.", 400)
 
     try:
         token = await _exchange_code(code)
         user = await _fetch_user(token["access_token"])
     except Exception:
         logger.exception("OAuth exchange failed")
-        return jsonify({"error": "oauth_failed"}), 502
+        return _login_problem_page("Discord could not finish signing you in.", 502)
 
     session["user"] = {
         "id": int(user["id"]),
