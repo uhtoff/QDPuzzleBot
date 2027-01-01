@@ -416,8 +416,8 @@ else decides theirs. Raise a plain group above Medium and its puzzles can't be l
 ### A group's own page
 
 A round often has a page of its own on the hunt site, apart from its meta's. On **By group**,
-the link button at the right of the group's header (**Set group page**) takes its address.
-The header then has a **Group page** icon that opens it, and a pencil to change or remove it.
+the globe with a plus at the right of the group's header (**Set group page**) takes its address.
+The header then has a plain globe (**Group page**) that opens it, and a pencil to change or remove it.
 Two groups can't share a page: if another group has it, you are asked whether to move it.
 On a phone the header only opens the page; set it from a computer or from Discord.
 
