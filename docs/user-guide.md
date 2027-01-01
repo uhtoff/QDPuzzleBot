@@ -146,8 +146,8 @@ an item was shared" when a hunt is shared with you. Neither needs any action.
 The dashboard works on a phone, laid out to get the puzzles as high up the screen as it
 can:
 
-- The row of views becomes a dropdown, with one **New** button beside it: tap it for
-  **Puzzle** or **Group**.
+- The row of views becomes a dropdown with **New puzzle** beside it. Organisers get one
+  **New** button there instead: tap it for **Puzzle** or **Group**.
 - The hunt site's shared login opens from **Login**, beside the links to the hunt website
   and the Drive folder.
 - The search box stays in view. Status, Priority, Type, **Hide solved** and the sort open
@@ -180,8 +180,12 @@ live as people work.
 - The **hunt info line** under the name has, in order:
   - **Hunt website**, and a link to the hunt's own spreadsheet: **Google Sheet** when every
     puzzle is a tab in it, **Reference sheet** when puzzles or groups have spreadsheets of
-    their own. Then there is also the **Drive folder** that holds them all.
+    their own.
   - **Meta Matching**, once the hunt has that tab: straight to it, in the same spreadsheet.
+  - **Solved puzzles sheet**, on a hunt that moves solved puzzles' tabs to a second
+    spreadsheet.
+  - **Drive folder**, when puzzles or groups have spreadsheets of their own: the folder
+    that holds them all.
   - **Hunt working sheets**, with a count. Click it for the scratch sheets that belong to
     no puzzle; to add one, type a name (optional) and click **Add**.
   - **Login**: the hunt site's shared username and password. The two-squares button beside
@@ -189,7 +193,8 @@ live as people work.
   - When the hunt ends and how long is left, or when it starts if it has not yet. Hover it
     for both times in full.
 - A bar switches between the board's **views**: **All puzzles**, **By group**,
-  **Evidence**, **Matching**, and **Canvas** when the hunt uses one. Organisers see
+  **Evidence**, **Canvas** when the hunt uses one, and **Matching** (not on an archived
+  hunt, where there is nothing left to match). Organisers see
   **Arrange** and **Manage** as well (Arrange takes the place of Matching for them). On a
   narrow window the bar becomes a dropdown. The first time you open a hunt it shows **All
   puzzles**; after that it opens on the view you last used there, in that browser.
@@ -217,8 +222,22 @@ order, with Unassigned first.
 
 ![Board by group](img/userguide/03-board-by-group.png)
 
-A group's header also has **View aggregated answers**: every answer feeding that meta in
-one list, with **Copy to clipboard**, for pasting into a solver or a scratch sheet.
+The line down a group's left side says what kind of group it is: purple for a meta, violet
+for a meta of metas, orange for a capstone, red for a runaround, and green for a plain
+group with no meta. The same colours are on the [badges](#a-puzzles-row) beside puzzles'
+names, on the cards in **Arrange** and in **Matching**.
+
+A group's header also has:
+
+- **Group file**, when the group has a spreadsheet of its own: it opens that spreadsheet,
+  and says how long ago anyone typed in it (see
+  [Groups mode](#groups-mode-one-spreadsheet-per-group));
+- **Open group as a tab group**, with Puzzle Chat (see
+  [Buttons it adds to the dashboard](#buttons-it-adds-to-the-dashboard));
+- **View aggregated answers**: every answer feeding that meta in one list, with **Copy to
+  clipboard**, for pasting into a solver or a scratch sheet;
+- for organisers, a bin, **Delete this group…** (see
+  [Renaming and deleting](#renaming-and-deleting)).
 
 A puzzle with several answers that feeds more than one meta appears under each of them;
 the answers placed on a *different* meta are greyed out.
@@ -238,6 +257,10 @@ Each row shows the puzzle's status, answer and recent activity, and a set of ico
 | **Notes** | Opens the [puzzle drawer](#the-puzzle-drawer). A small number counts its notes. |
 | Headphones | Someone is in the puzzle's voice channel (hover for how many). The row is a deeper, more violet blue than the other unsolved rows. |
 | Person | How many teammates have this puzzle's sheet or puzzle page in front right now, or its drawer open on the dashboard (hover for details). Sheet and page counts need Puzzle Chat; an open drawer counts without it, but only while that dashboard tab is the one in front. |
+
+A badge before a puzzle's name says what it is to its group: **META**, **METAMETA** (a
+meta of metas), **CAPSTONE** or **RUNAROUND**, each in its own colour, and **MINIMETA**
+for a [puzzle with minis](#puzzles-with-minis). An ordinary puzzle has none.
 
 The icons are grey, apart from **Work on this puzzle**, which is blue. On a wide screen you
 can change a puzzle's status straight from its row: click it. "Unstarted" is plain grey
@@ -306,8 +329,9 @@ closes at once, so you can carry on (or add another) while a notice in the corne
 each one: "Making puzzle…", then "Created puzzle…" or the reason it failed.
 
 To add several, click **Add several at once** under the name box, press **Shift+Enter** in
-it, or paste a list into it, and type one name per line. **Ctrl+Enter** creates from either box. The button says how many will be made, and a note names any
-that already exist (they are skipped). One notice then follows the whole list and says what
+it, or paste a list into it, and type one name per line, up to 20 at a time.
+**Ctrl+Enter** creates from either box. The button says how many will be made, and a note
+names any that already exist (they are skipped). One notice then follows the whole list and says what
 was created and what was not. The same link is in the **New group** dialog and under the
 **Add mini** box.
 
@@ -335,13 +359,16 @@ it in that group.
 Click a puzzle's **Notes** icon to open its drawer, the one place for everything about
 that puzzle:
 
+- **Work on this puzzle** and **Open puzzle as a tab group**, if you have Puzzle Chat
 - **Join voice**, or **Create voice channel**
 - **Status**, **Priority** and **Type**
 - **Link**: the puzzle's page on the hunt site
 - **Mark solved** (a solved puzzle shows its answer here instead)
+- **Minis** and **Given answers** (see [Puzzles with minis](#puzzles-with-minis))
 - **Images**: pictures of the puzzle (see [Images](#images))
 - **Sheets**: extra working sheets
 - **Notes**
+- **Delete puzzle…**, for organisers, at the bottom
 
 ![Puzzle drawer](img/userguide/05-puzzle-drawer.png)
 
@@ -501,8 +528,8 @@ the tab, without asking first.
 
 These are for organisers: click the puzzle's name at the top of its drawer to rename it
 (Enter or the green **✓** saves, Escape or **✕** cancels; clicking elsewhere does not
-save), and delete a puzzle from its card's `⋮` menu in **Arrange**. See
-[Organisers](#renaming-and-deleting).
+save), and delete a puzzle with **Delete puzzle…** at the bottom of its drawer or from its
+card's `⋮` menu in **Arrange**. See [Organisers](#renaming-and-deleting).
 
 ---
 
@@ -554,7 +581,7 @@ Most puzzles have one answer and you never need this table.
 |---|---|---|
 | Record the answer | type it, then **Solve** | `!s ANSWER` (short for `!solve`) |
 | Record one answer of several | type it, then **Partial** | `!partial ANSWER` |
-| Say how many answers there are | **Advanced** → **Expected answers**, switch **guess** on if unsure, **Save** | `!answers 3` (or `!answers 3?` for a guess) |
+| Say how many answers there are | **Advanced** → **Expected answers**, switch **guess** off if you are sure (it starts on), **Save** | `!answers 3` (or `!answers 3?` for a guess) |
 | Add another valid answer | type it, then **Add answer** | `!add_answer ANSWER` |
 | Fix one recorded answer | the pencil on its chip | `!change_solution FIXED` on a puzzle with one answer; with several, `!remove_answer` the wrong one and `!add_answer` the right one |
 | Take back one answer | the ✕ on its chip (if that reopens a solved puzzle, confirm with **Take back and reopen**) | `!remove_answer ANSWER` or `!remove_answer 2` (asks the same) |
@@ -570,8 +597,9 @@ show them joined with `/` (`AC/DC`); when one of a puzzle's answers itself holds
 they are joined with ` / ` instead, so `FIG/APPLE` and `PEAR` read `FIG/APPLE / PEAR`.
 
 **The expected count.** A puzzle is solved once its answers reach the expected count,
-which starts at one. If you **Solve** a puzzle that would still be short of a declared
-count, you're told "this puzzle is expecting N answers and this would only be the k-th"
+which starts at one. If you **Solve** a puzzle that would still be short of a count you
+were sure of (saved with **guess** off; a guessed count never asks), you're told "this
+puzzle is expecting N answers and this would only be the k-th"
 and asked to choose: **Solve with k answers** (the count drops to the answers in), **Just
 add the answer**, or **Cancel**.
 
@@ -621,11 +649,15 @@ group and close tabs for you. It works in **Chrome**, as a side panel, and in **
 
 Then, in either browser:
 
-1. **Stay logged in to the dashboard** in the same browser profile. The extension uses
+1. **Let it reach the dashboard.** The extension's **Options** page opens by itself the
+   first time, saying "Puzzle Chat does not have access to https://quarantinedecrypters.com
+   yet". Click **Save** and accept the browser's prompt. (Closed it too soon? Right-click
+   the toolbar button → Options.)
+2. **Stay logged in to the dashboard** in the same browser profile. The extension uses
    that login and has no password of its own.
-2. **Reload any dashboard tabs** that were already open, so the extension's buttons
+3. **Reload any dashboard tabs** that were already open, so the extension's buttons
    appear. Do the same after each extension update.
-3. **Click the extension's toolbar button** to open the panel. In Chrome, pin the button
+4. **Click the extension's toolbar button** to open the panel. In Chrome, pin the button
    to the toolbar first (the jigsaw-piece menu → pin), so it is always one click away.
 
 Both browsers keep the extension up to date by themselves. When your copy is behind, the
@@ -643,8 +675,10 @@ extensions page):
   and leaving **Chat messages** off: new messages already show in the panel's unread list.
 - **Hunt sites**: allow your hunt's site so the panel follows you there. See
   [Chat on the puzzle's own pages](#chat-on-the-puzzles-own-pages).
-- **Dashboard origin**: only if you use a different dashboard. It starts as
-  `https://quarantinedecrypters.com`; the test instance is `https://puzzbot.com`.
+- **Dashboard origin**: leave it as `https://quarantinedecrypters.com` unless you use a
+  different dashboard (the test instance is `https://puzzbot.com`). **Save** beside it is
+  what lets the extension reach the dashboard, so press it again if the panel ever says
+  "Grant access to the dashboard in the extension Options."
 
 <img src="img/userguide/24-extension-options.png" alt="Puzzle Chat options" width="600">
 
@@ -658,7 +692,7 @@ Once open (and, in Chrome, pinned) the panel follows the tab you are looking at:
 | The hunt board on the dashboard | the hunt's general channel; while a puzzle's drawer is open, that puzzle's chat |
 | The hunt's own spreadsheet (Reference, Meta Matching) | the hunt's general channel |
 | A puzzle's page on the hunt site | that puzzle's chat, once the page is known to be that puzzle's (see below) |
-| A group's own page on the hunt site | that group's [general chat](#the-idea), once the page is linked to the group, even if it is also a puzzle's page |
+| A group's own page on the hunt site | that group's [general chat](#the-idea), once the page is linked to the group, even if it is also a puzzle's page. A group with no general chat shows its meta's chat |
 | Anything else | "This page isn't linked to a puzzle or a group", with the unread bar still on top |
 
 A page on the hunt site is known to be a puzzle's when you opened it from the dashboard
@@ -667,7 +701,7 @@ A page on the hunt site is known to be a puzzle's when you opened it from the da
 [allowed the hunt's site](#chat-on-the-puzzles-own-pages), which covers every page however
 you got there.
 
-The panel's header has the same icons wherever you are: **Spreadsheet**, **Discord**,
+The panel's header has the same icons wherever you are: **Spreadsheet**, **Open in Discord**,
 **Puzzle page** (the puzzle piece; **Group page** on a group's chat) and **Reference sheet**
 (the book: the hunt's Reference tab), each shown when there is one. The first three belong to
 the chat the panel is showing: while you [read another puzzle's chat](#the-unread-list),
@@ -836,9 +870,10 @@ the group's general chat shows there. Open the page on the hunt site, then do an
 - right-click the page and choose **Link this page to…**, or
 - press **Alt+Shift+L**.
 
-The panel lists the hunt's puzzles and groups together under **Link this page to…**, with
-each marked as it is on the dashboard: **GROUP** for a group, and **META**, **CAPSTONE** and
-so on for those puzzles. Those with no address yet, or still on the bot's guess, come first,
+The panel lists the hunt's puzzles and groups together under **Link this page to…**. A
+group carries a **GROUP** badge, in the colour its line has on the board (green for a plain
+group, purple for a meta's, and so on); puzzles carry none, since a group and its meta often
+share a name. Those with no address yet, or still on the bot's guess, come first,
 best title match first; those whose link was set by hand follow, marked *set*. Type in
 **Filter puzzles and groups** to narrow the list, then press **Make this its page** on the
 right one. Its chat shows at once. (If the list is for the wrong hunt, **Change hunt** under
@@ -861,7 +896,8 @@ link points to, without opening it first. The link then opens in a new tab besid
 page, with the puzzle's chat on the new tab.
 
 On a page that is already linked, pressing the toolbar button says what it is
-("Linked to Duck Pond") with **Change** beside it, which opens the list.
+("Linked to Duck Pond") with **Change** beside it, which opens the list. On a hunt site you
+have not allowed, that press also brings up the puzzle's chat.
 
 **Other teams get your links.** On a hunt that several teams share, the link also reaches
 the other teams' puzzle of the same name when theirs has no address or is still the bot's
@@ -917,6 +953,10 @@ tab isn't a puzzle of another. To switch hunts, open the other hunt's board.
   Sheets**.
 - On hunt sites you have allowed, the **addresses** of your tabs there. They are matched
   to puzzles inside your browser and not sent anywhere.
+- **Which puzzles are in front.** When a puzzle's sheet or page is the tab in front in one
+  of your windows, the extension tells the dashboard which puzzle it is, so the board's
+  **Person** count can show how many teammates are on it. It sends the puzzle, not the
+  address.
 - A page's address and title are sent to the dashboard when you ask to link it (the
   toolbar button, **Alt+Shift+L** or the right-click item, on a page that isn't a sheet or
   the dashboard: they are sent to build the list of puzzles and groups, even if you then cancel) and
@@ -1085,8 +1125,8 @@ is solved. There you can:
   the answer (or **Mark unsolved**);
 - **open a mini's drawer:** click its name or its **Notes** icon. It is the ordinary
   [puzzle drawer](#the-puzzle-drawer), headed with the puzzle's name and then the mini's:
-  status, priority, link, images, extra sheets and notes. A mini has no voice channel or
-  type of its own, and the Puzzle Chat buttons are on its puzzle.
+  status, priority, type, link, images, extra sheets and notes. A mini has no voice
+  channel of its own, and the Puzzle Chat buttons are on its puzzle.
 - **rename a mini** (organisers): open its drawer and click its name at the top;
 - **delete a mini** (organisers): **Delete puzzle…** at the bottom of its drawer.
 
@@ -1345,8 +1385,10 @@ Outside a puzzle channel, `!clue` logs a hunt-wide fact with no source puzzle.
 ### Finding and fixing clues
 
 - The **All sources** and **All targets** dropdowns and **Search note text…** narrow the
-  table; click a column heading to sort.
-- **Click a note** to edit it. **Assign target…** on a row says which puzzle the clue is
+  table; click a column heading to sort. The dropdowns also offer **No source** and
+  **Unassigned** when there are clues like that.
+- **Click a note** to edit it: clicking away or **Ctrl/⌘+Enter** saves, **Escape** cancels
+  (Enter alone starts a new line). **Assign target…** on a row says which puzzle the clue is
   *for*, once you know.
 - **Replace** swaps the picture while keeping the note, the target and the row's place in
   the table — for when someone produces a clearer scan of the same thing. You can also
@@ -1516,7 +1558,7 @@ pieces back in and the board shrinks back, never smaller than it started. A boar
 about four times its own size in each direction. Lines, text and stamps can be drawn anywhere
 on the grown board and in the band around it, and the board stays big enough to keep them. On a picture that is not a plain board (a photo with
 pieces on it) the working area grows in the same way but the extra room is left grey.
-**Post to Discord**, **Copy** and the thumbnail on the puzzle show the grown board.
+**Post to Discord** and the thumbnail on the puzzle show the grown board.
 
 A **locked** piece cannot be moved, resized, rotated or removed by anyone until somebody
 unlocks it, so a piece you have fitted stays fitted. Pieces sit *under* lines, text and
@@ -1526,8 +1568,8 @@ if the picture is later removed from the puzzle. If its picture can no longer be
 the piece shows "Image removed" and can still be removed. **Post to Discord** includes the
 pieces.
 
-One limit: a board's size is fixed when it is made. A jigsaw board used as a picture in
-the [overlay](#overlaying-images) shows with its pieces.
+A jigsaw board used as a picture in the [overlay](#overlaying-images) shows with its
+pieces.
 
 ### Captions and posting to Discord
 
@@ -1554,7 +1596,8 @@ If the puzzle already has pictures, it opens on a chooser showing the puzzle's o
 and then the images on its evidence: clues taken from this puzzle, and picture clues from
 other puzzles assigned to it (labelled "Evidence from …"). Pick one as the **background** and tick any others as
 **layers**; a picture with mark-up offers **Include mark-up** (ticked by default), which
-brings it in with its mark-up drawn on. **Select all** ticks every picture except the background. **Skip** starts empty. Either way you can add more
+brings it in with its mark-up drawn on. **Select all** ticks every picture except the
+background. **Start** opens the overlay with them; **Skip** starts empty. Either way you can add more
 at any time: **paste** (Ctrl/⌘+V), drop files onto the window, or use **Add images**. The
 first picture in is the background; every later one is a layer.
 
@@ -1578,8 +1621,13 @@ cropped:
   exact X, Y, width, height and rotation, **Flip horizontal**, **Crop**, **Reset
   transform**, **Use as background**, and **Copy size** / **Paste size** to make several
   layers the same width.
+- **Crop** puts a frame on the layer: drag it to the part you want. **Apply crop** (or
+  **Enter**) keeps it, **Cancel crop** (or **Escape**) drops it, and **Reset crop** brings
+  the whole picture back.
 - The **layer list** shows the stack, top first: drag to reorder, click the eye to hide a
   layer, **Shift+click** an eye to see that layer alone (and again to bring the rest back).
+  The background is at the bottom of the list with an opacity slider of its own, for
+  fading it under the layers.
 
 Keys, when you are not typing in a field: **arrows** nudge (with **Shift**, further),
 **+ / −** resize, **[ / ]** rotate, **0–9** set opacity (1 = 10% … 9 = 90%, 0 = 100%),
@@ -1626,12 +1674,14 @@ then say what it is:
 
 - **No puzzle** — just a box for now. Perfectly reasonable while you are still working
   out what is on the sheet. Link it later by reopening it.
-- **Existing puzzle** — pick the puzzle, then its **Role**: **Locates** means this part of
-  the picture *is* that puzzle, and its picture appears on the puzzle in the drawer, ready
-  to work on. **Informs** means it is a *clue for* that puzzle: it becomes a row in the
-  Evidence log, carrying the cropped picture with it.
+- **Existing puzzle** — pick the puzzle, then its **Role**. **Informs**, which it starts
+  on, means it is a *clue for* that puzzle: it becomes a row in the Evidence log, carrying
+  the cropped picture with it. **Locates** means this part of the picture *is* that puzzle,
+  and its picture appears on the puzzle in the drawer, ready to work on. Pick **Locates**
+  when you want the picture on the puzzle itself.
 - **Create a new puzzle** — name it and choose its group in one go; the bot makes the
-  channel and the sheet as usual.
+  channel and the sheet as usual. It has the same **Role** choice, also starting on
+  **Informs**.
 
 **Extract text** works here too, reading whatever is inside the box.
 
@@ -1718,9 +1768,10 @@ ordinary formulas between a target puzzle and the puzzles that feed it.
   instead; from Discord, `!update_settings shared_unassigned_sheet off`.
 - If a puzzle that is a tab in the Reference spreadsheet is made a group's target, its tab
   stays there, and puzzles made in that group join it in the Reference spreadsheet. To give
-  the group a spreadsheet of its own, use **Extract to own category…** (or
-  `!extract_target_to_category`) and accept the offer (**Give it its own spreadsheet**;
-  **Leave its sheet where it is** keeps the new category and moves nothing): the target's
+  the group a spreadsheet of its own, use **Extract to own category…** and tick **Give it
+  a spreadsheet of its own too** in the dialog (left unticked, the group gets the new
+  category and no sheet moves). `!extract_target_to_category` asks the same with two
+  buttons, **Give it its own spreadsheet** and **Leave its sheet where it is**. The target's
   tab moves into a new file and its link changes that once.
 - The first time a puzzle with no group is given a target to feed, its sheet becomes a tab
   in that group's file, and **its link changes that one time**. That is so however the tag
@@ -1746,15 +1797,18 @@ In any hunt that has a Drive folder, an organiser can move sheets by hand:
 - **Move sheet into a group's file…**, in a puzzle's drawer under Sheets
   (`!move_sheet_to <group>`): that puzzle's sheet, with its extra sheets and its minis'
   tabs, becomes tabs in the group's spreadsheet. If the group has no spreadsheet yet, its
-  target puzzle's own file becomes it.
+  target puzzle's own file becomes it. The drawer offers this, and **Give it its own file
+  again…**, only while the puzzle is unsolved.
 - **Collect this group's sheets…**, in a group's `⋮` menu in Arrange
-  (`!collect_sheets`): every puzzle in the group, solved ones included. It says how many
+  (`!collect_sheets`), for a group that has a target puzzle: every puzzle in the group, solved ones included. It says how many
   links will change before it starts, moves them one at a time, and posts a summary in the
   hunt's general channel. New puzzles made in that group are tabs there from then on.
 - **Give it its own file again…**, in the drawer (`!own_file`): undoes a move. It then stays
   in its own file. A group's target puzzle stays in its group's file.
 - **Fold into another category…** carries sheets too when the group you fold into has a
-  spreadsheet of its own; the dialog says how many.
+  spreadsheet of its own; the dialog says how many. It carries the sheets that are in
+  files of their own. Tick **Also move the N sheets already in another file** to bring
+  those along as well.
 
 Whenever a sheet moves, its link changes. The dashboard and the pinned message in the
 puzzle's channel have the new link at once; the old place keeps a **Moved** note with the
@@ -1900,7 +1954,9 @@ usually also type as a command.
   (`#plum-general-1`). The group's welcome is pinned there, and the meta's in the meta's own
   channel.
 - Every puzzle gets **its own text channel** in its group's category. Meta channels carry
-  an emoji (🧩 metapuzzle, 🧩🧩 a meta of metas, 👑 capstone, 🏃 runaround).
+  an emoji (🧩 metapuzzle, 🧩🧩 a meta of metas, 👑 capstone, 🏃 runaround), with a ⭐ in
+  front when the category is that meta's own (`⭐🧩-plum-meta`). A meta whose channel sits in
+  another group's category has the emoji without the star.
 - Solved puzzles sink below a `———solved———` divider in their category.
 - When every target puzzle in a group's category is solved, the whole category moves to the end
   of the hunt's categories, just above its voice channels, even if some feeders are still
@@ -1925,8 +1981,10 @@ The hunt channel, each group's chat and each meta have a pin of the same shape, 
 by kind as on the dashboard. A group's pin shows its **code**, and links the group's
 spreadsheet when it has one (the only way to it while the group is still empty, since an
 empty group is not on the board yet); the hunt's pin has the hunt
-site, the start and end times and the shared login. If a pin looks out of date, `!info` in
-that channel refreshes it.
+site, the start and end times and the shared login. The bot rewrites a pin whenever what
+it shows changes. `!info` in a channel posts an up-to-date copy of its pin as a new
+message (the pin itself is left as it is); if pins are out of date, an organiser's
+`!refresh_pins` in the hunt's main channel rewrites every one.
 
 ### Voice channels
 
@@ -1956,7 +2014,7 @@ slash commands, which autocomplete as you type.
 | Add a scratch sheet | `!add_sheet grid-copy` (`!list_sheets` lists them) |
 | Add a ready-made sheet, such as a crossword | `!add_template crossword` |
 | List the group's puzzles | `!list_puzzles` |
-| Refresh the pinned message | `!info` |
+| See the pinned message again, up to date | `!info` (posts a fresh copy) |
 | Get help | `!help`, or `!help solve` for one command |
 
 The rest of the answer commands (`!answers`, `!add_answer`, `!remove_answer`,
@@ -2125,12 +2183,17 @@ to runaround**, and, in a group's column, **Make this the meta**
 - **Change type**: Metapuzzle, Group, Capstone or Runaround. The group's puzzles stay in
   it: converting to a capstone turns their tags into *informs*, and converting to a plain
   group leaves them as members that feed nothing. The group's general chat stays as it is.
-- **Convert to feeder (keep puzzle)…**: the meta goes back to being an ordinary puzzle.
-  This ends the group, so **its general chat is deleted**; the dialog says in red when
-  people have posted there.
+- **Convert to feeder (keep puzzle)…**: the meta goes back to being an ordinary puzzle,
+  and its sheet goes back to a plain puzzle's. This ends the group, so **its general chat is
+  deleted** (the dialog says in red when people have posted there) and **the puzzles tagged
+  to it are left with no meta**: the dialog names them. You type the meta's name to confirm.
+- **Sheets**: **Collect this group's sheets…** (see
+  [Moving a sheet on purpose](#moving-a-sheet-on-purpose)).
 - **Discord category**: **Extract to own category…** or **Fold into another category…**
   (see [Discord categories](#discord-categories)).
 - **Delete group…**
+
+A plain group, with no target puzzle, has only **Change type** and **Delete group…** there.
 
 **Changing a meta group to Group** always asks what happens to the meta:
 
@@ -2234,7 +2297,8 @@ unsolved, then unsolved puzzles, the divider, and solved puzzles below it.
 its Discord category and general chat, not its meta.
 
 **Deleting:** a puzzle from its drawer (**Delete puzzle…**) or its `⋮` menu in
-**Arrange**, a group from its `⋮` menu in **Arrange**. Each asks for confirmation — and
+**Arrange**, a group from its `⋮` menu in **Arrange** or the bin on its header in **By
+group**. Each asks for confirmation — and
 really does delete channels and sheets. Removing an extra sheet or a hunt working sheet is
 an organiser's job for the same reason.
 
@@ -2319,6 +2383,8 @@ A few tidy-ups exist only as Discord commands, because they are about Discord it
 Click **New hunt** on the dashboard's front page and fill in the **Discord server**,
 **Hunt name**, **Website URL** and **Start time**. The other choices:
 
+- **No end date**, ticked to start, for hunts that just carry on. Untick it to give an
+  **End time**.
 - **Team name**: the team playing this hunt. It starts filled in with the name from this
   server's last hunt, so check it and correct it if this time you're playing as someone
   else. It shows under the hunt's name on the hunt list and the board, and in the hunt's
@@ -2361,9 +2427,10 @@ The hunt board's **Manage** view is one column of sections, top to bottom:
 - **Advanced** (folded away): **Header style** and **Voice channel for every new
   puzzle**, and the **URL separator** and **Puzzle prefix** the bot uses to guess puzzle
   addresses (all saved with **Save settings**). Below those, under **Change straight
-  away**: the hunt's **Sheets** mode, which can be switched only while the hunt has no
-  puzzles or groups; **Move solved feeders to their own sheet** on a tabs hunt; and the
-  **Canvas view** switch.
+  away**: the hunt's **Sheets** mode, which can be changed at any time and only decides
+  where new sheets go (see [Changing the mode](#changing-the-mode)); in groups mode,
+  **Puzzles with no group share the Reference spreadsheet**; **Move solved feeders to
+  their own sheet** on a tabs hunt; and the **Canvas view** switch.
 - **Maintenance**: see [Maintenance](#maintenance). Admins also have **Remove puzzle
   voice channels** here.
 - **Hunt status**: **Archive hunt**, **Finished the hunt** for a multi-team hunt, and
@@ -2478,6 +2545,7 @@ one-off preparation.
    - **Hunt name** and **Hunt website**.
    - Under **Advanced**: the start time, the hunt site's shared username and password, and
      which spreadsheets it uses: one per group (the default), one per puzzle, or tabs in one.
+     Choosing tabs adds **Create a solved-puzzle sheet**.
    - **Send invites when setup finishes**: leave it off if you want to look the server over
      first.
 
@@ -2580,7 +2648,10 @@ clean-up and deliberately has no dashboard button.
   sheet** in Manage, or `!use_solved_sheet`, moves solved puzzles to a second spreadsheet
   to keep the main one fast.
 - **Reminders:** `!start_reminders` / `!stop_reminders` turn on and off a tip posted in
-  the hunt channel every couple of hours.
+  the hunt channel every two hours. Each tip pings `@here`. The bot keeps one set of
+  reminders for all its servers: starting them for another hunt moves them there, and
+  `!stop_reminders` stops them wherever they are. So with several teams' servers, only one
+  hunt has them at a time.
 - **Standing up a new Discord server:** follow the
   [new server playbook](new-server-playbook.md) — it covers the two steps nothing in the
   code performs, pinning the admin and organiser roles and setting the team role's
@@ -2640,10 +2711,12 @@ of its first columns (the warning on the puzzle's row says which to put back): s
 [Roll-up tables on a meta's sheet](#roll-up-tables-on-a-metas-sheet). An organiser can
 rebuild it from the **sheet stale** badge on the board.
 
-**The pinned message in Discord looks out of date.** Type `!info` in that channel.
+**The pinned message in Discord looks out of date.** Type `!info` in that channel for an
+up-to-date copy. To put the pins themselves right, an organiser runs `!refresh_pins` in the
+hunt's main channel.
 
 ---
 
-*This guide covers Puzzbot as of December 2026: the web dashboard, Puzzle Chat 1.8.0,
+*This guide covers Puzzbot as of January 2027: the web dashboard, Puzzle Chat 1.9.0,
 answers placed per meta, voice channels and team servers. The old pre-upgrade guide
 remains available as a Google Doc for historical reference.*
