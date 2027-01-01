@@ -5,7 +5,7 @@
   --ok: #1e7a34; --ok-ink: #fff; --ok-soft: #2e9e4a38;
   --peek: #8a5a00; --peek-soft: #f2b53a33;
   /* a group's badge: the dashboard's colour for its type (MetaBadge.tsx), in the Mantine shade readable on its own tint */
-  --plain: #495057; --meta: #be4bdb; --metameta: #6741d9; --capstone: #d9480f; --runaround: #e03131;
+  --plain: #2b8a3e; --meta: #be4bdb; --metameta: #6741d9; --capstone: #d9480f; --runaround: #e03131;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -13,7 +13,7 @@
     --accent: #4cc2c4; --accent-ink: #0c1d1e; --accent-soft: #4cc2c426;
     --ok: #63d07f; --ok-ink: #0b2412; --ok-soft: #3fb95f40;
     --peek: #f2c466; --peek-soft: #f2b53a26;
-    --plain: #ced4da; --meta: #e599f7; --metameta: #b197fc; --capstone: #ffa94d; --runaround: #ff8787;
+    --plain: #69db7c; --meta: #e599f7; --metameta: #b197fc; --capstone: #ffa94d; --runaround: #ff8787;
   }
 }
 body { margin: 0; font: 13px/1.4 system-ui, sans-serif; display: flex; flex-direction: column; height: 100vh; }
