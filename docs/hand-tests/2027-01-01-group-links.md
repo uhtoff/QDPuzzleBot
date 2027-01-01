@@ -1,6 +1,6 @@
 # Hand test: group links, the server part
 
-**Status: NOT RUN.** Branch `group-links`, migrations 096 and 097. On **test** (puzzbot.com) only. The SQL has been run
+**Status: LA1 passed 2027-01-01; LB and LC not run.** Branch `group-links`, migrations 096 and 097. On **test** (puzzbot.com) only. The SQL has been run
 against the local test database; the rest of the script has not been tried.
 
 Nothing on screen uses this until Puzzle Chat 1.9, so this only checks that the deploy is sound and that **1.8.0 still
@@ -11,7 +11,7 @@ active hunt on test with a round that has a linked puzzle on a real hunt site.
 
 ## LA: before the push
 
-- [ ] **LA1** Pre-flight for both migrations (only reads). Each result should be as its label says.
+- [x] **LA1** Pre-flight for both migrations (only reads). Each result should be as its label says.
   ```bash Paste into a root shell on the Plesk server (sudo -i)
   MYSQL_PWD="$(cat /etc/psa/.psa.shadow)" mysql -u admin -t puzzbot_new_test <<'SQL'
   SELECT 'PASS: n = 0 (neither column is there yet)' AS `check`;
