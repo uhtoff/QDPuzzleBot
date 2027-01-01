@@ -1,0 +1,973 @@
+{
+ "title": "Midnight Carnival",
+ "rounds": [
+  {
+   "name": "The Midway",
+   "slug": "the-midway",
+   "line": "Seven stalls, and a prize counter at the end of the row.",
+   "kind": "round",
+   "puzzles": [
+    "ring-toss",
+    "hall-of-mirrors",
+    "cotton-candy-colours",
+    "guess-your-weight",
+    "quack",
+    "strongman-s-bell",
+    "calliope-organ"
+   ],
+   "meta": "the-midway",
+   "opens_after": [
+    "welcome-to-the-carnival",
+    "ticket-booth",
+    "lost-property"
+   ]
+  },
+  {
+   "name": "The Big Top",
+   "slug": "the-big-top",
+   "line": "Four acts, and somebody has to work the lights.",
+   "kind": "round",
+   "puzzles": [
+    "trapeze-artists",
+    "clown-car",
+    "lion-tamer",
+    "tightrope"
+   ],
+   "meta": "the-big-top",
+   "opens_after": [
+    "welcome-to-the-carnival",
+    "ticket-booth",
+    "lost-property"
+   ]
+  },
+  {
+   "name": "Sideshow Alley",
+   "slug": "sideshow-alley",
+   "line": "Four exhibits. Believe none of them.",
+   "kind": "round",
+   "puzzles": [
+    "the-two-headed-coin",
+    "fortune-teller-s-cards",
+    "down-the-hatch",
+    "the-bearded-cipher"
+   ],
+   "meta": "sideshow-alley",
+   "opens_after": [
+    "welcome-to-the-carnival",
+    "ticket-booth",
+    "lost-property"
+   ]
+  },
+  {
+   "name": "Concession Row",
+   "slug": "concession-row",
+   "line": "Seven stalls, all of them frying something.",
+   "kind": "round",
+   "puzzles": [
+    "hot-dog-stand",
+    "candy-apples",
+    "lemonade",
+    "funnel-cake",
+    "doughnut-cart",
+    "pretzel-twist",
+    "ice-cream-van"
+   ],
+   "meta": "concession-row",
+   "opens_after": [
+    "the-midway"
+   ]
+  },
+  {
+   "name": "The Menagerie",
+   "slug": "the-menagerie",
+   "line": "Seven cages. Count them again.",
+   "kind": "round",
+   "puzzles": [
+    "the-elephant",
+    "the-monkeys",
+    "pretty-polly",
+    "the-camel",
+    "the-seal",
+    "the-zebra",
+    "the-tiger"
+   ],
+   "meta": "the-menagerie",
+   "opens_after": [
+    "the-midway"
+   ]
+  },
+  {
+   "name": "Penny Arcade",
+   "slug": "penny-arcade",
+   "line": "Seven machines, and every one of them takes your money.",
+   "kind": "round",
+   "puzzles": [
+    "grabber",
+    "penny-pusher",
+    "pinball",
+    "skee-ball",
+    "whack-a-mole",
+    "love-tester",
+    "photo-booth"
+   ],
+   "meta": "penny-arcade",
+   "opens_after": [
+    "the-big-top"
+   ]
+  },
+  {
+   "name": "The Ghost Train",
+   "slug": "the-ghost-train",
+   "line": "Seven things in the dark.",
+   "kind": "round",
+   "puzzles": [
+    "the-tunnel",
+    "the-bats",
+    "the-skeleton",
+    "the-coffin",
+    "the-witch",
+    "the-ghost",
+    "the-mummy"
+   ],
+   "meta": "the-ghost-train",
+   "opens_after": [
+    "sideshow-alley"
+   ]
+  },
+  {
+   "name": "The Funhouse",
+   "slug": "the-funhouse",
+   "line": "Eight rooms, and the floor is not to be trusted in any of them.",
+   "kind": "round",
+   "puzzles": [
+    "wobbly-floor",
+    "spinning-barrel",
+    "air-jets",
+    "rolling-stairs",
+    "distorting-mirror",
+    "trick-door",
+    "rope-bridge",
+    "ball-pit"
+   ],
+   "meta": "the-funhouse",
+   "opens_after": [
+    "penny-arcade"
+   ]
+  },
+  {
+   "name": "The Carousel",
+   "slug": "the-carousel",
+   "line": "Five horses and a brass ring.",
+   "kind": "round",
+   "puzzles": [
+    "the-white-horse",
+    "the-black-horse",
+    "the-golden-horse",
+    "the-sea-horse",
+    "the-rocking-horse",
+    "the-brass-ring"
+   ],
+   "meta": "the-carousel",
+   "opens_after": [
+    "the-ghost-train"
+   ]
+  },
+  {
+   "name": "The Ringmaster's Secret",
+   "slug": "the-ringmaster-s-secret",
+   "line": "He only tells it when every other round is done.",
+   "kind": "finale",
+   "puzzles": [],
+   "meta": "the-ringmaster-s-secret",
+   "opens_after": [
+    "the-midway",
+    "the-big-top",
+    "sideshow-alley",
+    "concession-row",
+    "the-menagerie",
+    "penny-arcade",
+    "the-ghost-train",
+    "the-funhouse",
+    "the-carousel"
+   ]
+  }
+ ],
+ "gate": [
+  "welcome-to-the-carnival",
+  "ticket-booth",
+  "lost-property"
+ ],
+ "puzzles": {
+  "ring-toss": {
+   "name": "Ring Toss",
+   "round": "The Midway",
+   "kind": "puzzle",
+   "flavour": "Six rings, six pegs. The stallholder swears nobody ever manages it.",
+   "body": "<div class=\"pegs\" role=\"img\" aria-label=\"A board of twenty lettered pegs, six of them ringed\"><span class=\"peg ring\">H</span><span class=\"peg\">Q</span><span class=\"peg ring\">O</span><span class=\"peg\">W</span><span class=\"peg\">E</span><span class=\"peg\">X</span><span class=\"peg ring\">O</span><span class=\"peg\">M</span><span class=\"peg\">Z</span><span class=\"peg ring\">P</span><span class=\"peg\">J</span><span class=\"peg ring\">L</span><span class=\"peg\">U</span><span class=\"peg\">G</span><span class=\"peg\">N</span><span class=\"peg\">V</span><span class=\"peg\">D</span><span class=\"peg ring\">A</span><span class=\"peg\">Y</span><span class=\"peg\">F</span></div><p class=\"ask\">What does the stallholder shout? (6)</p>",
+   "answers": [
+    "HOOPLA"
+   ],
+   "offer_answer": true
+  },
+  "hall-of-mirrors": {
+   "name": "Hall of Mirrors",
+   "round": "The Midway",
+   "kind": "puzzle",
+   "flavour": "Everything in here is the wrong way round.",
+   "body": "<p class=\"mirror\" aria-label=\"Mirror writing\">What looks back at you from every mirror in this hall? (10)</p>",
+   "answers": [
+    "REFLECTION"
+   ],
+   "offer_answer": true
+  },
+  "cotton-candy-colours": {
+   "name": "Cotton Candy Colours",
+   "round": "The Midway",
+   "kind": "puzzle",
+   "flavour": "Somebody has hung the cones up in the wrong order again. There is a pot of gold in it for whoever sorts them out.",
+   "body": "<ul class=\"cones\"><li><span class=\"floss green\">C</span>Green</li><li><span class=\"floss red\">S</span>Red</li><li><span class=\"floss purple\">Y</span>Purple</li><li><span class=\"floss yellow\">I</span>Yellow</li><li><span class=\"floss blue\">K</span>Blue</li><li><span class=\"floss orange\">T</span>Orange</li></ul><p class=\"ask\">How do your fingers feel afterwards? (6)</p>",
+   "answers": [
+    "STICKY"
+   ],
+   "offer_answer": true
+  },
+  "guess-your-weight": {
+   "name": "Guess Your Weight",
+   "round": "The Midway",
+   "kind": "puzzle",
+   "flavour": "The guesser says he can weigh a word. An A, he says, is an ounce, and nothing in the alphabet is heavier than a Z.",
+   "body": "<ul class=\"plain\"><li>A bag of peanuts: <b>6 oz</b></li><li>A toffee apple: <b>12 oz</b></li><li>A label with nothing on it but the word <b>OUNCE</b></li></ul><p class=\"ask\">He got her weight exactly right. What did she do as she left? (7)</p>",
+   "answers": [
+    "FLOUNCE"
+   ],
+   "offer_answer": true
+  },
+  "quack": {
+   "name": "Duck Pond",
+   "round": "The Midway",
+   "kind": "puzzle",
+   "flavour": "The stallholder likes her ducks in a row.",
+   "body": "<ul class=\"ducks\"><li><span class=\"duck\" aria-hidden=\"true\">&#x1F986;</span><b>L</b><i>4</i></li><li><span class=\"duck\" aria-hidden=\"true\">&#x1F986;</span><b>D</b><i>7</i></li><li><span class=\"duck\" aria-hidden=\"true\">&#x1F986;</span><b>A</b><i>2</i></li><li><span class=\"duck\" aria-hidden=\"true\">&#x1F986;</span><b>M</b><i>1</i></li><li><span class=\"duck\" aria-hidden=\"true\">&#x1F986;</span><b>R</b><i>6</i></li><li><span class=\"duck\" aria-hidden=\"true\">&#x1F986;</span><b>A</b><i>5</i></li><li><span class=\"duck\" aria-hidden=\"true\">&#x1F986;</span><b>L</b><i>3</i></li></ul><p class=\"ask\">What sort of duck is it? (7)</p>",
+   "answers": [
+    "MALLARD"
+   ],
+   "offer_answer": true
+  },
+  "strongman-s-bell": {
+   "name": "Strongman's Bell",
+   "round": "The Midway",
+   "kind": "puzzle",
+   "flavour": "Hit it hard enough and the puck runs all the way up to the bell.",
+   "body": "<ol class=\"tower\" aria-label=\"The tower, from the bell down\"><li class=\"bell\" aria-hidden=\"true\">&#x1F514;</li><li>R</li><li>E</li><li>M</li><li>M</li><li>A</li><li>H</li></ol><p class=\"ask\">What did you hit it with? (6)</p>",
+   "answers": [
+    "HAMMER"
+   ],
+   "offer_answer": true
+  },
+  "calliope-organ": {
+   "name": "Calliope Organ",
+   "round": "The Midway",
+   "kind": "puzzle",
+   "flavour": "The calliope only knows one tune, and it is seven notes long.",
+   "body": "<svg class=\"stave\" viewBox=\"0 0 480 128\" role=\"img\" aria-label=\"Seven notes on a treble stave: third space, second space, middle line, middle line, second space, second line, bottom line\"><g class=\"lines\"><line x1=\"10\" x2=\"470\" y1=\"40\" y2=\"40\"/><line x1=\"10\" x2=\"470\" y1=\"52\" y2=\"52\"/><line x1=\"10\" x2=\"470\" y1=\"64\" y2=\"64\"/><line x1=\"10\" x2=\"470\" y1=\"76\" y2=\"76\"/><line x1=\"10\" x2=\"470\" y1=\"88\" y2=\"88\"/></g><text x=\"18\" y=\"93\" class=\"clef\">&#x1D11E;</text><g class=\"notes\"><ellipse cx=\"110\" cy=\"58\" rx=\"8.5\" ry=\"5.6\" transform=\"rotate(-18 110 58)\"/><ellipse cx=\"162\" cy=\"70\" rx=\"8.5\" ry=\"5.6\" transform=\"rotate(-18 162 70)\"/><ellipse cx=\"214\" cy=\"64\" rx=\"8.5\" ry=\"5.6\" transform=\"rotate(-18 214 64)\"/><ellipse cx=\"266\" cy=\"64\" rx=\"8.5\" ry=\"5.6\" transform=\"rotate(-18 266 64)\"/><ellipse cx=\"318\" cy=\"70\" rx=\"8.5\" ry=\"5.6\" transform=\"rotate(-18 318 70)\"/><ellipse cx=\"370\" cy=\"76\" rx=\"8.5\" ry=\"5.6\" transform=\"rotate(-18 370 76)\"/><ellipse cx=\"422\" cy=\"88\" rx=\"8.5\" ry=\"5.6\" transform=\"rotate(-18 422 88)\"/></g></svg><p class=\"small\">A treble stave, like the right hand of a piano.</p><p class=\"ask\">What vegetable is it playing? (7)</p>",
+   "answers": [
+    "CABBAGE"
+   ],
+   "offer_answer": true
+  },
+  "the-midway": {
+   "name": "The Midway",
+   "round": "The Midway",
+   "kind": "meta",
+   "flavour": "The prize counter. One ticket from every stall, and the prize is yours.",
+   "body": "<ol class=\"tix\"><li><span class=\"tk-name\">Calliope Organ</span><span class=\"tk-no\">6</span></li><li><span class=\"tk-name\">Ring Toss</span><span class=\"tk-no\">2</span></li><li><span class=\"tk-name\">Guess Your Weight</span><span class=\"tk-no\">2</span></li><li><span class=\"tk-name\">Duck Pond</span><span class=\"tk-no\">7</span></li><li><span class=\"tk-name\">Hall of Mirrors</span><span class=\"tk-no\">3</span></li><li><span class=\"tk-name\">Cotton Candy Colours</span><span class=\"tk-no\">3</span></li><li><span class=\"tk-name\">The Two-Headed Coin (the tails side)</span><span class=\"tk-no\">5</span></li><li><span class=\"tk-name\">Strongman&#x27;s Bell</span><span class=\"tk-no\">1</span></li></ol><p class=\"ask\">What do you carry home in a bag? (8)</p>",
+   "answers": [
+    "GOLDFISH"
+   ],
+   "offer_answer": false
+  },
+  "trapeze-artists": {
+   "name": "Trapeze Artists",
+   "round": "The Big Top",
+   "kind": "puzzle",
+   "flavour": "Tonight's bill. The trapeze artists say they ought to come first.",
+   "body": "<ol class=\"bill\"><li>Clowns</li><li>Acrobats</li><li>Tumblers</li><li>Contortionists</li><li>Horses</li></ol><p class=\"ask\">What must the second artist never miss? (5)</p>",
+   "answers": [
+    "CATCH"
+   ],
+   "offer_answer": true
+  },
+  "clown-car": {
+   "name": "Clown Car",
+   "round": "The Big Top",
+   "kind": "puzzle",
+   "flavour": "There is always room for one more.",
+   "body": "<ul class=\"chips\"><li>CLOSWN</li><li>WIQG</li><li>BALLUOON</li><li>SHEOES</li><li>HOREN</li><li>PIZE</li><li>TEENT</li></ul><p class=\"ask\">How did they all fit in? (7)</p>",
+   "answers": [
+    "SQUEEZE"
+   ],
+   "offer_answer": true
+  },
+  "lion-tamer": {
+   "name": "Lion Tamer",
+   "round": "The Big Top",
+   "kind": "puzzle",
+   "flavour": "Another lion once walked a long yellow road to ask a wizard for it.",
+   "body": "<p class=\"ask\">The tamer needs it too. (7)</p>",
+   "answers": [
+    "COURAGE"
+   ],
+   "offer_answer": true
+  },
+  "tightrope": {
+   "name": "Tightrope",
+   "round": "The Big Top",
+   "kind": "puzzle",
+   "flavour": "One foot in front of the other, and mind the gaps.",
+   "body": "<p class=\"rope\" aria-label=\"Letters along the rope\">B X A Q L Z A K N W C J E</p><p class=\"ask\">What must she keep? (7)</p>",
+   "answers": [
+    "BALANCE"
+   ],
+   "offer_answer": true
+  },
+  "the-big-top": {
+   "name": "The Big Top",
+   "round": "The Big Top",
+   "kind": "meta",
+   "flavour": "Nine lamps on the rig, and only two of them working. Each of the others is waiting for its act.",
+   "body": "<ol class=\"lamps\"><li><b>?</b><span>Clown Car<br>1</span></li><li class=\"lit\"><b>P</b><span>already on</span></li><li><b>?</b><span>Lion Tamer<br>2</span></li><li><b>?</b><span>Trapeze Artists<br>3</span></li><li><b>?</b><span>Tightrope<br>3</span></li><li class=\"lit\"><b>I</b><span>already on</span></li><li><b>?</b><span>Lion Tamer<br>6</span></li><li><b>?</b><span>Trapeze Artists<br>5</span></li><li><b>?</b><span>Trapeze Artists<br>3</span></li></ol><p class=\"ask\">What does every act stand in? (9)</p>",
+   "answers": [
+    "SPOTLIGHT"
+   ],
+   "offer_answer": false
+  },
+  "the-two-headed-coin": {
+   "name": "The Two-Headed Coin",
+   "round": "Sideshow Alley",
+   "kind": "puzzle",
+   "flavour": "Heads you win, tails you win. The barker in the alley wants one side of it, and the prize counter on the Midway wants the other.",
+   "body": "<ul class=\"plain\"><li><b>One side:</b> hats go on these. (5)</li><li><b>The other side:</b> dogs wag these. (5)</li></ul><p class=\"small\">Enter the two answers separately.</p>",
+   "answers": [
+    "HEADS",
+    "TAILS"
+   ],
+   "offer_answer": true
+  },
+  "fortune-teller-s-cards": {
+   "name": "Fortune Teller's Cards",
+   "round": "Sideshow Alley",
+   "kind": "puzzle",
+   "flavour": "She turns over five cards. “An ace is low,” she says, “and a king is as high as I count.”",
+   "body": "<ol class=\"cards\"><li>King</li><li>Ace</li><li>7</li><li>9</li><li>3</li></ol><p class=\"ask\">What does she claim to do? (5)</p>",
+   "answers": [
+    "MAGIC"
+   ],
+   "offer_answer": true
+  },
+  "down-the-hatch": {
+   "name": "Sword Swallower",
+   "round": "Sideshow Alley",
+   "kind": "puzzle",
+   "flavour": "Tonight’s sword once belonged to a king, who was given it by a lady in a lake.",
+   "body": "<p class=\"ask\">What is the sword called? (9)</p>",
+   "answers": [
+    "EXCALIBUR"
+   ],
+   "offer_answer": true
+  },
+  "the-bearded-cipher": {
+   "name": "The Bearded Cipher",
+   "round": "Sideshow Alley",
+   "kind": "puzzle",
+   "flavour": "His beard grows a little every day. You should have seen it yesterday.",
+   "body": "<p class=\"rope\">H P B U F F</p><p class=\"ask\">What sort of beard was it? (6)</p>",
+   "answers": [
+    "GOATEE"
+   ],
+   "offer_answer": true
+  },
+  "sideshow-alley": {
+   "name": "Sideshow Alley",
+   "round": "Sideshow Alley",
+   "kind": "meta",
+   "flavour": "The barker will tell you the truth about the alley. It costs one ticket from every exhibit.",
+   "body": "<ol class=\"tix\"><li><span class=\"tk-name\">The Two-Headed Coin (the heads side)</span><span class=\"tk-no\">1</span></li><li><span class=\"tk-name\">The Bearded Cipher</span><span class=\"tk-no\">2</span></li><li><span class=\"tk-name\">Fortune Teller&#x27;s Cards</span><span class=\"tk-no\">2</span></li><li><span class=\"tk-name\">Sword Swallower</span><span class=\"tk-no\">2</span></li></ol><p class=\"ask\">What is every exhibit in the alley? (4)</p>",
+   "answers": [
+    "HOAX"
+   ],
+   "offer_answer": false
+  },
+  "the-ringmaster-s-secret": {
+   "name": "The Ringmaster's Secret",
+   "round": "The Ringmaster's Secret",
+   "kind": "finale",
+   "flavour": "He has been round every part of the carnival tonight, and he stopped to look at himself on the way.",
+   "body": "<ol class=\"tix\"><li><span class=\"tk-name\">The Menagerie</span><span class=\"tk-no\">2</span></li><li><span class=\"tk-name\">The Carousel</span><span class=\"tk-no\">3</span></li><li><span class=\"tk-name\">Hall of Mirrors</span><span class=\"tk-no\">2</span></li><li><span class=\"tk-name\">The Big Top</span><span class=\"tk-no\">6</span></li><li><span class=\"tk-name\">The Funhouse</span><span class=\"tk-no\">4</span></li><li><span class=\"tk-name\">The Ghost Train</span><span class=\"tk-no\">2</span></li><li><span class=\"tk-name\">Penny Arcade</span><span class=\"tk-no\">7</span></li><li><span class=\"tk-name\">Concession Row</span><span class=\"tk-no\">2</span></li><li><span class=\"tk-name\">The Midway</span><span class=\"tk-no\">5</span></li><li><span class=\"tk-name\">Sideshow Alley</span><span class=\"tk-no\">1</span></li><li><span class=\"tk-name\">Sideshow Alley</span><span class=\"tk-no\">3</span></li><li><span class=\"tk-name\">Concession Row</span><span class=\"tk-no\">7</span></li><li><span class=\"tk-name\">The Midway</span><span class=\"tk-no\">4</span></li></ol><p class=\"ask\">How is it all done? (7 2 4)</p>",
+   "answers": [
+    "SLEIGHT OF HAND"
+   ],
+   "offer_answer": false
+  },
+  "ticket-booth": {
+   "name": "Ticket Booth",
+   "round": null,
+   "kind": "puzzle",
+   "flavour": "Somebody tore the ticket up and stuck it back together wrong.",
+   "body": "<p class=\"rope\">D O M I N A T E</p><p class=\"ask\">What did it say before? (5 3)</p>",
+   "answers": [
+    "ADMIT ONE"
+   ],
+   "offer_answer": true
+  },
+  "lost-property": {
+   "name": "Lost Property",
+   "round": null,
+   "kind": "puzzle",
+   "flavour": "Five things handed in at the gate. None of them is quite all there.",
+   "body": "<ul class=\"chips\"><li>SCAR&#x2007;_&#x2007;</li><li>GL&#x2007;_&#x2007;VE</li><li>P&#x2007;_&#x2007;RSE</li><li>PHO&#x2007;_&#x2007;E</li><li>SAN&#x2007;_&#x2007;AL</li></ul><p class=\"ask\">What happened to them in the end? (5)</p>",
+   "answers": [
+    "FOUND"
+   ],
+   "offer_answer": true
+  },
+  "welcome-to-the-carnival": {
+   "name": "Welcome to the Carnival",
+   "round": null,
+   "kind": "puzzle",
+   "flavour": "It has been windy, and the barker’s sign is not what it was.",
+   "body": "<p class=\"rope\">S T P &nbsp; R G H T &nbsp; P</p><p class=\"ask\">What does he shout? (4 5 2)</p>",
+   "answers": [
+    "STEP RIGHT UP"
+   ],
+   "offer_answer": true
+  },
+  "concession-row": {
+   "name": "Concession Row",
+   "round": "Concession Row",
+   "kind": "meta",
+   "flavour": "One ticket from each, and it is yours.",
+   "body": "<ol class=\"tix\"><li><span class=\"tk-name\">Hot Dog Stand</span><span class=\"tk-no\">1</span></li><li><span class=\"tk-name\">Candy Apples</span><span class=\"tk-no\">2</span></li><li><span class=\"tk-name\">Lemonade</span><span class=\"tk-no\">5</span></li><li><span class=\"tk-name\">Funnel Cake</span><span class=\"tk-no\">2</span></li><li><span class=\"tk-name\">Doughnut Cart</span><span class=\"tk-no\">2</span></li><li><span class=\"tk-name\">Pretzel Twist</span><span class=\"tk-no\">4</span></li><li><span class=\"tk-name\">Ice Cream Van</span><span class=\"tk-no\">3</span></li></ol><p class=\"ask\">What can you smell from the gate? (7)</p>",
+   "answers": [
+    "POPCORN"
+   ],
+   "offer_answer": false
+  },
+  "hot-dog-stand": {
+   "name": "Hot Dog Stand",
+   "round": "Concession Row",
+   "kind": "puzzle",
+   "flavour": "There is no puzzle to solve at this one. It is here to practise with.",
+   "body": "<p class=\"given\">Its answer is <b>PICKLE</b>.</p>",
+   "answers": [
+    "PICKLE"
+   ],
+   "offer_answer": false
+  },
+  "candy-apples": {
+   "name": "Candy Apples",
+   "round": "Concession Row",
+   "kind": "puzzle",
+   "flavour": "There is no puzzle to solve at this one. It is here to practise with.",
+   "body": "<p class=\"given\">Its answer is <b>TOFFEE</b>.</p>",
+   "answers": [
+    "TOFFEE"
+   ],
+   "offer_answer": false
+  },
+  "lemonade": {
+   "name": "Lemonade",
+   "round": "Concession Row",
+   "kind": "puzzle",
+   "flavour": "There is no puzzle to solve at this one. It is here to practise with.",
+   "body": "<p class=\"given\">Its answer is <b>SHARP</b>.</p>",
+   "answers": [
+    "SHARP"
+   ],
+   "offer_answer": false
+  },
+  "funnel-cake": {
+   "name": "Funnel Cake",
+   "round": "Concession Row",
+   "kind": "puzzle",
+   "flavour": "There is no puzzle to solve at this one. It is here to practise with.",
+   "body": "<p class=\"given\">Its answer is <b>ICING</b>.</p>",
+   "answers": [
+    "ICING"
+   ],
+   "offer_answer": false
+  },
+  "doughnut-cart": {
+   "name": "Doughnut Cart",
+   "round": "Concession Row",
+   "kind": "puzzle",
+   "flavour": "There is no puzzle to solve at this one. It is here to practise with.",
+   "body": "<p class=\"given\">Its answer is <b>HOLE</b>.</p>",
+   "answers": [
+    "HOLE"
+   ],
+   "offer_answer": false
+  },
+  "pretzel-twist": {
+   "name": "Pretzel Twist",
+   "round": "Concession Row",
+   "kind": "puzzle",
+   "flavour": "There is no puzzle to solve at this one. It is here to practise with.",
+   "body": "<p class=\"given\">Its answer is <b>TWIRL</b>.</p>",
+   "answers": [
+    "TWIRL"
+   ],
+   "offer_answer": false
+  },
+  "ice-cream-van": {
+   "name": "Ice Cream Van",
+   "round": "Concession Row",
+   "kind": "puzzle",
+   "flavour": "There is no puzzle to solve at this one. It is here to practise with.",
+   "body": "<p class=\"given\">Its answer is <b>CONE</b>.</p>",
+   "answers": [
+    "CONE"
+   ],
+   "offer_answer": false
+  },
+  "the-menagerie": {
+   "name": "The Menagerie",
+   "round": "The Menagerie",
+   "kind": "meta",
+   "flavour": "One ticket from each, and it is yours.",
+   "body": "<ol class=\"tix\"><li><span class=\"tk-name\">The Elephant</span><span class=\"tk-no\">2</span></li><li><span class=\"tk-name\">The Monkeys</span><span class=\"tk-no\">3</span></li><li><span class=\"tk-name\">The Parrot</span><span class=\"tk-no\">2</span></li><li><span class=\"tk-name\">The Camel</span><span class=\"tk-no\">2</span></li><li><span class=\"tk-name\">The Seal</span><span class=\"tk-no\">4</span></li><li><span class=\"tk-name\">The Zebra</span><span class=\"tk-no\">2</span></li><li><span class=\"tk-name\">The Tiger</span><span class=\"tk-no\">7</span></li></ol><p class=\"ask\">The keeper counts the cages and goes pale. What has something done? (7)</p>",
+   "answers": [
+    "ESCAPED"
+   ],
+   "offer_answer": false
+  },
+  "the-elephant": {
+   "name": "The Elephant",
+   "round": "The Menagerie",
+   "kind": "puzzle",
+   "flavour": "There is no puzzle to solve at this one. It is here to practise with.",
+   "body": "<p class=\"given\">Its answer is <b>PEANUT</b>.</p>",
+   "answers": [
+    "PEANUT"
+   ],
+   "offer_answer": false
+  },
+  "the-monkeys": {
+   "name": "The Monkeys",
+   "round": "The Menagerie",
+   "kind": "puzzle",
+   "flavour": "There is no puzzle to solve at this one. It is here to practise with.",
+   "body": "<p class=\"given\">Its answer is <b>MISCHIEF</b>.</p>",
+   "answers": [
+    "MISCHIEF"
+   ],
+   "offer_answer": false
+  },
+  "pretty-polly": {
+   "name": "The Parrot",
+   "round": "The Menagerie",
+   "kind": "puzzle",
+   "flavour": "There is no puzzle to solve at this one. It is here to practise with.",
+   "body": "<p class=\"given\">Its answer is <b>ECHO</b>.</p>",
+   "answers": [
+    "ECHO"
+   ],
+   "offer_answer": false
+  },
+  "the-camel": {
+   "name": "The Camel",
+   "round": "The Menagerie",
+   "kind": "puzzle",
+   "flavour": "There is no puzzle to solve at this one. It is here to practise with.",
+   "body": "<p class=\"given\">Its answer is <b>OASIS</b>.</p>",
+   "answers": [
+    "OASIS"
+   ],
+   "offer_answer": false
+  },
+  "the-seal": {
+   "name": "The Seal",
+   "round": "The Menagerie",
+   "kind": "puzzle",
+   "flavour": "There is no puzzle to solve at this one. It is here to practise with.",
+   "body": "<p class=\"given\">Its answer is <b>CLAP</b>.</p>",
+   "answers": [
+    "CLAP"
+   ],
+   "offer_answer": false
+  },
+  "the-zebra": {
+   "name": "The Zebra",
+   "round": "The Menagerie",
+   "kind": "puzzle",
+   "flavour": "There is no puzzle to solve at this one. It is here to practise with.",
+   "body": "<p class=\"given\">Its answer is <b>HERD</b>.</p>",
+   "answers": [
+    "HERD"
+   ],
+   "offer_answer": false
+  },
+  "the-tiger": {
+   "name": "The Tiger",
+   "round": "The Menagerie",
+   "kind": "puzzle",
+   "flavour": "There is no puzzle to solve at this one. It is here to practise with.",
+   "body": "<p class=\"given\">Its answer is <b>STRIPED</b>.</p>",
+   "answers": [
+    "STRIPED"
+   ],
+   "offer_answer": false
+  },
+  "penny-arcade": {
+   "name": "Penny Arcade",
+   "round": "Penny Arcade",
+   "kind": "meta",
+   "flavour": "One ticket from each, and it is yours.",
+   "body": "<ol class=\"tix\"><li><span class=\"tk-name\">Claw Machine</span><span class=\"tk-no\">1</span></li><li><span class=\"tk-name\">Penny Pusher</span><span class=\"tk-no\">2</span></li><li><span class=\"tk-name\">Pinball</span><span class=\"tk-no\">3</span></li><li><span class=\"tk-name\">Skee-Ball</span><span class=\"tk-no\">4</span></li><li><span class=\"tk-name\">Whack-a-Mole</span><span class=\"tk-no\">5</span></li><li><span class=\"tk-name\">Love Tester</span><span class=\"tk-no\">6</span></li><li><span class=\"tk-name\">Photo Booth</span><span class=\"tk-no\">8</span></li></ol><p class=\"ask\">What does every machine promise? (7)</p>",
+   "answers": [
+    "JACKPOT"
+   ],
+   "offer_answer": false
+  },
+  "grabber": {
+   "name": "Claw Machine",
+   "round": "Penny Arcade",
+   "kind": "puzzle",
+   "flavour": "There is no puzzle to solve at this one. It is here to practise with.",
+   "body": "<p class=\"given\">Its answer is <b>JOYSTICK</b>.</p>",
+   "answers": [
+    "JOYSTICK"
+   ],
+   "offer_answer": false
+  },
+  "penny-pusher": {
+   "name": "Penny Pusher",
+   "round": "Penny Arcade",
+   "kind": "puzzle",
+   "flavour": "There is no puzzle to solve at this one. It is here to practise with.",
+   "body": "<p class=\"given\">Its answer is <b>CASCADE</b>.</p>",
+   "answers": [
+    "CASCADE"
+   ],
+   "offer_answer": false
+  },
+  "pinball": {
+   "name": "Pinball",
+   "round": "Penny Arcade",
+   "kind": "puzzle",
+   "flavour": "There is no puzzle to solve at this one. It is here to practise with.",
+   "body": "<p class=\"given\">Its answer is <b>RICOCHET</b>.</p>",
+   "answers": [
+    "RICOCHET"
+   ],
+   "offer_answer": false
+  },
+  "skee-ball": {
+   "name": "Skee-Ball",
+   "round": "Penny Arcade",
+   "kind": "puzzle",
+   "flavour": "There is no puzzle to solve at this one. It is here to practise with.",
+   "body": "<p class=\"given\">Its answer is <b>BANK SHOT</b>.</p>",
+   "answers": [
+    "BANK SHOT"
+   ],
+   "offer_answer": false
+  },
+  "whack-a-mole": {
+   "name": "Whack-a-Mole",
+   "round": "Penny Arcade",
+   "kind": "puzzle",
+   "flavour": "There is no puzzle to solve at this one. It is here to practise with.",
+   "body": "<p class=\"given\">Its answer is <b>WHOMP</b>.</p>",
+   "answers": [
+    "WHOMP"
+   ],
+   "offer_answer": false
+  },
+  "love-tester": {
+   "name": "Love Tester",
+   "round": "Penny Arcade",
+   "kind": "puzzle",
+   "flavour": "There is no puzzle to solve at this one. It is here to practise with.",
+   "body": "<p class=\"given\">Its answer is <b>PASSION</b>.</p>",
+   "answers": [
+    "PASSION"
+   ],
+   "offer_answer": false
+  },
+  "photo-booth": {
+   "name": "Photo Booth",
+   "round": "Penny Arcade",
+   "kind": "puzzle",
+   "flavour": "There is no puzzle to solve at this one. It is here to practise with.",
+   "body": "<p class=\"given\">Its answer is <b>SNAPSHOT</b>.</p>",
+   "answers": [
+    "SNAPSHOT"
+   ],
+   "offer_answer": false
+  },
+  "the-ghost-train": {
+   "name": "The Ghost Train",
+   "round": "The Ghost Train",
+   "kind": "meta",
+   "flavour": "One ticket from each, and it is yours.",
+   "body": "<ol class=\"tix\"><li><span class=\"tk-name\">The Tunnel</span><span class=\"tk-no\">1</span></li><li><span class=\"tk-name\">The Bats</span><span class=\"tk-no\">2</span></li><li><span class=\"tk-name\">The Skeleton</span><span class=\"tk-no\">2</span></li><li><span class=\"tk-name\">The Coffin</span><span class=\"tk-no\">2</span></li><li><span class=\"tk-name\">The Witch</span><span class=\"tk-no\">7</span></li><li><span class=\"tk-name\">The Ghost</span><span class=\"tk-no\">2</span></li><li><span class=\"tk-name\">The Mummy</span><span class=\"tk-no\">3</span></li></ol><p class=\"ask\">Who is driving the train? (7)</p>",
+   "answers": [
+    "PHANTOM"
+   ],
+   "offer_answer": false
+  },
+  "the-tunnel": {
+   "name": "The Tunnel",
+   "round": "The Ghost Train",
+   "kind": "puzzle",
+   "flavour": "There is no puzzle to solve at this one. It is here to practise with.",
+   "body": "<p class=\"given\">Its answer is <b>PITCH DARK</b>.</p>",
+   "answers": [
+    "PITCH DARK"
+   ],
+   "offer_answer": false
+  },
+  "the-bats": {
+   "name": "The Bats",
+   "round": "The Ghost Train",
+   "kind": "puzzle",
+   "flavour": "There is no puzzle to solve at this one. It is here to practise with.",
+   "body": "<p class=\"given\">Its answer is <b>SHRIEK</b>.</p>",
+   "answers": [
+    "SHRIEK"
+   ],
+   "offer_answer": false
+  },
+  "the-skeleton": {
+   "name": "The Skeleton",
+   "round": "The Ghost Train",
+   "kind": "puzzle",
+   "flavour": "There is no puzzle to solve at this one. It is here to practise with.",
+   "body": "<p class=\"given\">Its answer is <b>RATTLE</b>.</p>",
+   "answers": [
+    "RATTLE"
+   ],
+   "offer_answer": false
+  },
+  "the-coffin": {
+   "name": "The Coffin",
+   "round": "The Ghost Train",
+   "kind": "puzzle",
+   "flavour": "There is no puzzle to solve at this one. It is here to practise with.",
+   "body": "<p class=\"given\">Its answer is <b>UNDEAD</b>.</p>",
+   "answers": [
+    "UNDEAD"
+   ],
+   "offer_answer": false
+  },
+  "the-witch": {
+   "name": "The Witch",
+   "round": "The Ghost Train",
+   "kind": "puzzle",
+   "flavour": "There is no puzzle to solve at this one. It is here to practise with.",
+   "body": "<p class=\"given\">Its answer is <b>BROOMSTICK</b>.</p>",
+   "answers": [
+    "BROOMSTICK"
+   ],
+   "offer_answer": false
+  },
+  "the-ghost": {
+   "name": "The Ghost",
+   "round": "The Ghost Train",
+   "kind": "puzzle",
+   "flavour": "There is no puzzle to solve at this one. It is here to practise with.",
+   "body": "<p class=\"given\">Its answer is <b>BOO</b>.</p>",
+   "answers": [
+    "BOO"
+   ],
+   "offer_answer": false
+  },
+  "the-mummy": {
+   "name": "The Mummy",
+   "round": "The Ghost Train",
+   "kind": "puzzle",
+   "flavour": "There is no puzzle to solve at this one. It is here to practise with.",
+   "body": "<p class=\"given\">Its answer is <b>TOMB</b>.</p>",
+   "answers": [
+    "TOMB"
+   ],
+   "offer_answer": false
+  },
+  "the-funhouse": {
+   "name": "The Funhouse",
+   "round": "The Funhouse",
+   "kind": "meta",
+   "flavour": "One ticket from each, and it is yours.",
+   "body": "<ol class=\"tix\"><li><span class=\"tk-name\">Wobbly Floor</span><span class=\"tk-no\">3</span></li><li><span class=\"tk-name\">Spinning Barrel</span><span class=\"tk-no\">1</span></li><li><span class=\"tk-name\">Air Jets</span><span class=\"tk-no\">2</span></li><li><span class=\"tk-name\">Rolling Stairs</span><span class=\"tk-no\">3</span></li><li><span class=\"tk-name\">Distorting Mirror</span><span class=\"tk-no\">7</span></li><li><span class=\"tk-name\">Trick Door</span><span class=\"tk-no\">4</span></li><li><span class=\"tk-name\">Rope Bridge</span><span class=\"tk-no\">5</span></li><li><span class=\"tk-name\">Ball Pit</span><span class=\"tk-no\">6</span></li></ol><p class=\"ask\">What comes out of every window? (8)</p>",
+   "answers": [
+    "LAUGHTER"
+   ],
+   "offer_answer": false
+  },
+  "wobbly-floor": {
+   "name": "Wobbly Floor",
+   "round": "The Funhouse",
+   "kind": "puzzle",
+   "flavour": "There is no puzzle to solve at this one. It is here to practise with.",
+   "body": "<p class=\"given\">Its answer is <b>JELLY</b>.</p>",
+   "answers": [
+    "JELLY"
+   ],
+   "offer_answer": false
+  },
+  "spinning-barrel": {
+   "name": "Spinning Barrel",
+   "round": "The Funhouse",
+   "kind": "puzzle",
+   "flavour": "There is no puzzle to solve at this one. It is here to practise with.",
+   "body": "<p class=\"given\">Its answer is <b>AROUND</b>.</p>",
+   "answers": [
+    "AROUND"
+   ],
+   "offer_answer": false
+  },
+  "air-jets": {
+   "name": "Air Jets",
+   "round": "The Funhouse",
+   "kind": "puzzle",
+   "flavour": "There is no puzzle to solve at this one. It is here to practise with.",
+   "body": "<p class=\"given\">Its answer is <b>GUST</b>.</p>",
+   "answers": [
+    "GUST"
+   ],
+   "offer_answer": false
+  },
+  "rolling-stairs": {
+   "name": "Rolling Stairs",
+   "round": "The Funhouse",
+   "kind": "puzzle",
+   "flavour": "There is no puzzle to solve at this one. It is here to practise with.",
+   "body": "<p class=\"given\">Its answer is <b>ZIGZAG</b>.</p>",
+   "answers": [
+    "ZIGZAG"
+   ],
+   "offer_answer": false
+  },
+  "distorting-mirror": {
+   "name": "Distorting Mirror",
+   "round": "The Funhouse",
+   "kind": "puzzle",
+   "flavour": "There is no puzzle to solve at this one. It is here to practise with.",
+   "body": "<p class=\"given\">Its answer is <b>STRETCH</b>.</p>",
+   "answers": [
+    "STRETCH"
+   ],
+   "offer_answer": false
+  },
+  "trick-door": {
+   "name": "Trick Door",
+   "round": "The Funhouse",
+   "kind": "puzzle",
+   "flavour": "There is no puzzle to solve at this one. It is here to practise with.",
+   "body": "<p class=\"given\">Its answer is <b>EXIT</b>.</p>",
+   "answers": [
+    "EXIT"
+   ],
+   "offer_answer": false
+  },
+  "rope-bridge": {
+   "name": "Rope Bridge",
+   "round": "The Funhouse",
+   "kind": "puzzle",
+   "flavour": "There is no puzzle to solve at this one. It is here to practise with.",
+   "body": "<p class=\"given\">Its answer is <b>SWAYED</b>.</p>",
+   "answers": [
+    "SWAYED"
+   ],
+   "offer_answer": false
+  },
+  "ball-pit": {
+   "name": "Ball Pit",
+   "round": "The Funhouse",
+   "kind": "puzzle",
+   "flavour": "There is no puzzle to solve at this one. It is here to practise with.",
+   "body": "<p class=\"given\">Its answer is <b>COLOURS</b>.</p>",
+   "answers": [
+    "COLOURS"
+   ],
+   "offer_answer": false
+  },
+  "the-carousel": {
+   "name": "The Carousel",
+   "round": "The Carousel",
+   "kind": "meta",
+   "flavour": "One ticket from each, and it is yours.",
+   "body": "<ol class=\"tix\"><li><span class=\"tk-name\">The White Horse</span><span class=\"tk-no\">3</span></li><li><span class=\"tk-name\">The Black Horse</span><span class=\"tk-no\">3</span></li><li><span class=\"tk-name\">The Golden Horse</span><span class=\"tk-no\">3</span></li><li><span class=\"tk-name\">The Sea Horse</span><span class=\"tk-no\">5</span></li><li><span class=\"tk-name\">The Rocking Horse</span><span class=\"tk-no\">2</span></li><li><span class=\"tk-name\">The Brass Ring</span><span class=\"tk-no\">1</span></li></ol><p class=\"ask\">However fast the music goes, the horses never do this. (6)</p>",
+   "answers": [
+    "GALLOP"
+   ],
+   "offer_answer": false
+  },
+  "the-white-horse": {
+   "name": "The White Horse",
+   "round": "The Carousel",
+   "kind": "puzzle",
+   "flavour": "There is no puzzle to solve at this one. It is here to practise with.",
+   "body": "<p class=\"given\">Its answer is <b>PEGASUS</b>.</p>",
+   "answers": [
+    "PEGASUS"
+   ],
+   "offer_answer": false
+  },
+  "the-black-horse": {
+   "name": "The Black Horse",
+   "round": "The Carousel",
+   "kind": "puzzle",
+   "flavour": "There is no puzzle to solve at this one. It is here to practise with.",
+   "body": "<p class=\"given\">Its answer is <b>BEAUTY</b>.</p>",
+   "answers": [
+    "BEAUTY"
+   ],
+   "offer_answer": false
+  },
+  "the-golden-horse": {
+   "name": "The Golden Horse",
+   "round": "The Carousel",
+   "kind": "puzzle",
+   "flavour": "There is no puzzle to solve at this one. It is here to practise with.",
+   "body": "<p class=\"given\">Its answer is <b>GILDED</b>.</p>",
+   "answers": [
+    "GILDED"
+   ],
+   "offer_answer": false
+  },
+  "the-sea-horse": {
+   "name": "The Sea Horse",
+   "round": "The Carousel",
+   "kind": "puzzle",
+   "flavour": "There is no puzzle to solve at this one. It is here to practise with.",
+   "body": "<p class=\"given\">Its answer is <b>CORAL</b>.</p>",
+   "answers": [
+    "CORAL"
+   ],
+   "offer_answer": false
+  },
+  "the-rocking-horse": {
+   "name": "The Rocking Horse",
+   "round": "The Carousel",
+   "kind": "puzzle",
+   "flavour": "There is no puzzle to solve at this one. It is here to practise with.",
+   "body": "<p class=\"given\">Its answer is <b>ROCKER</b>.</p>",
+   "answers": [
+    "ROCKER"
+   ],
+   "offer_answer": false
+  },
+  "the-brass-ring": {
+   "name": "The Brass Ring",
+   "round": "The Carousel",
+   "kind": "puzzle",
+   "flavour": "There is no puzzle to solve at this one. It is here to practise with.",
+   "body": "<p class=\"given\">Its answer is <b>PRIZE</b>.</p>",
+   "answers": [
+    "PRIZE"
+   ],
+   "offer_answer": false
+  }
+ }
+}
