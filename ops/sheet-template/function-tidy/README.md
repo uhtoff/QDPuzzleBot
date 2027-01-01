@@ -61,6 +61,24 @@ ignored case, spaces and punctuation), `BASE_10` (allows negative bases; Google'
 - `BRAILLE_TO`/`BRAILLE_FROM`: the two do not even read the same kind of braille.
 - `RESHAPE` for `SHARPEN`, `MATCHING_LETTERS` for `EIGENLETTER`.
 
+## Plan from here
+1. New formulas into the edit copy (suggested cut-off 5 January; later ones wait until after MIT).
+2. Reconciliation pass (below), then one final name list agreed with the BFG author and the team. The
+   test copy's "Proposed changes" tab is the list to send round; whether it has been sent is not known.
+3. About 60 edits by hand, from a checklist page like the small-fixes one, ordered so that no function
+   calls a name that is already gone.
+4. Update REFERENCE (examples, the author credit), then check: diff the export, run every example.
+5. The user makes a restricted copy, shares it with the bot as editor, and sets `master_spreadsheet` on
+   test, then live (suggested by 10 January). Re-export into `ops/sheet-template/` and commit.
+
+**Open, asked of the user:** does Google update calling formulas when a named function is renamed? Test:
+copy the edit copy, rename `BFG_ALPHABET` to `ALPHABET_TEST`, export, and look at its five callers
+(`BFG_CIPHER_KEY`, `BFG_COMMON_LETTERS`, `BFG_LETTER_AND`, `BFG_LETTER_SUBTRACT`, `BFG_LETTER_XOR`). If it does,
+most of the merge is renames with nothing to paste. Settle this before writing the big checklist.
+
+**Carry the small fixes into the merge:** `proposed-functions.txt` predates the `?` fix, so its `SCRABBLE_TILE`
+is the faulty one; take the formula from `small-fixes.txt`.
+
 ## Next reconciliation pass
 1. New formulas go in the shared edit copy, each with a description, argument help and a REFERENCE example.
 2. Export it (`../export_master.py --id <id> --out <dir>`) and diff against `../named-functions.txt`.
@@ -70,12 +88,14 @@ ignored case, spaces and punctuation), `BASE_10` (allows negative bases; Google'
 4. Agree names with everyone once, then make all the edits by hand in one go, and swap the master.
 
 ## Files
-`proposed-functions.txt` is the full proposed set; `small-fixes.txt` is what goes in before MIT. The scripts built and checked the test copy; they are
+`proposed-functions.txt` is the full proposed set; `small-fixes.txt` is already in the edit copy. The scripts built and checked the test copy; they are
 one-offs tied to the 2026-12-31 export (row numbers are hard-coded), so adapt them, do not just re-run.
 WORK is a folder holding `master/` (an export) and `new/`; `id` in it holds the test copy's id.
 `build.py WORK` writes `new/`; `../restore_master.py --from WORK/new` makes the sheet; `post.py WORK` fixes
 REFERENCE and shares it view-only by link; `compare.py WORK <master id>` and `edge.py WORK` check it;
-`list_tab.py WORK` adds the change list. All but `build.py` run from the main checkout with pipenv.
+`list_tab.py WORK` adds the change list. `small_fixes.py WORK` writes and tests the small fixes as
+`WORK/small.json`; `checklist_page.py WORK` turns that into the page (into `WORK/page/`; put the sheet's link in
+place of EDIT_COPY_URL); `check_edit_copy.py <id>` runs the edge cases in a throwaway Drive copy. All but `build.py` and `checklist_page.py` run from the main checkout with pipenv.
 
 Checked 2026-12-31: all 95 resolve, and the kept examples match the master apart from intended changes.
 Pictures (maps, flags) were not checked by eye.
