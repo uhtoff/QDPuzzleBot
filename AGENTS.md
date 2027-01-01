@@ -703,6 +703,9 @@ puzzle's link (user, 2026-12-31; spec `docs/superpowers/specs/2026-12-31-extensi
 - **Every rule is in `bot/core/group_link.py`**; go through it, never `TagGroupJsonDb.set_url` or
   `move_url` (`commit()` skips the column). A group and a puzzle may share a page; two groups of one hunt may
   not, so that is a confirmed move (`page_taken`, `move_changed`).
+- Set from the extension, the board's heading (`GroupPageLink`; the phone heading only opens it) and
+  `!link` in the group's general chat (`PuzzleService.set_group_url`). The general chat's pin links the
+  page, so every write ends in `refresh_group_pins`.
 - **Nothing in that module is async, and that is its lock.** An `await` between the check and the
   write would let two people give one page to two groups.
 - Teams of a shared hunt: a link is copied to the group of the same name that has none, when it is

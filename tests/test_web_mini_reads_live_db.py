@@ -346,6 +346,7 @@ _EXPECTED = {'board': [{'activity': None,
              'expected_feeding_answers_confirmed': True,
              'file_edit_at': None,
              'file_groups': [],
+             'page_url': None,
              'file_id': '',
              'file_url': None,
              'group_code': None,
@@ -407,7 +408,8 @@ def test_the_payloads_are_what_the_column_reading_code_returned():
     Sheet engine stage 4 ADDED keys to the snapshot and changed none: `sheet_file`
     on each top-level puzzle (None: these have no sheet) and the four `file_*`
     keys on a group (empty: it has no file). Priority following added `priority_kept`
-    to each puzzle and `priority` to a group (both as stored)."""
+    to each puzzle and `priority` to a group (both as stored). A group's own page
+    added `page_url` (None: it has none)."""
     ids = []
     try:
         s = _build(ids, rich=True)

@@ -6362,13 +6362,17 @@ class Puzzles(commands.Cog):
         code = tag_group.group_code
         capstone = tag_group.type == "Capstone"
         embed.set_footer(text=self._code_footer(code, capstone=capstone))
+        links = []
+        if getattr(tag_group, "url", None):
+            links.append(f"[Group page]({urls.normalize_external_url(tag_group.url)})")
         if getattr(tag_group, "google_sheet_id", None):
-            embed.add_field(
-                name="Links", inline=False,
-                value=f"[Group spreadsheet]({spreadsheet_link(tag_group.google_sheet_id)})")
+            links.append(f"[Group spreadsheet]({spreadsheet_link(tag_group.google_sheet_id)})")
+        if links:
+            embed.add_field(name="Links", inline=False, value=" · ".join(links))
         embed.add_field(
             name="Commands",
-            value="`!p name` add a puzzle to this group · `!list` its puzzles · `!info` re-post this",
+            value=("`!p name` add a puzzle to this group · `!list` its puzzles · "
+                   "`!link url` set its page on the hunt site · `!info` re-post this"),
             inline=False,
         )
         embed.add_field(
@@ -6557,16 +6561,19 @@ class Puzzles(commands.Cog):
             ctx.guild, hunt, tag_group, group_name)
         await ctx.channel.send(":white_check_mark: I've renamed the group.")
 
-    @commands.hybrid_command(description="Set or update the puzzle's URL on the hunt site")
+    @commands.hybrid_command(description="Set or update the puzzle's (or group's) URL on the hunt site")
     @with_puzzle_mutex(wait=True)
     async def link(self, ctx, *, url: str):
         """*Set or update the puzzle's URL (the link to the puzzle on the hunt site).*
 
         Usage: `!link url`
         Example: `!link https://hunt.example.com/puzzles/crossword`
-        Run in the puzzle's channel."""
+        Run in the puzzle's channel, or in a group's general chat for the group's own page."""
         puzzle = self.get_puzzle(ctx)
-        if puzzle:
+        group = TagGroupJsonDb.get_by_chat_channel(ctx.channel.id) if not puzzle else None
+        if group is not None:
+            await self._set_group_link(ctx, group, url)
+        elif puzzle:
             hunt = self.get_hunt(ctx)
             await self.service.set_puzzle_url(ctx.guild, hunt, puzzle, url)
             await self.send_state(
@@ -6575,6 +6582,41 @@ class Puzzles(commands.Cog):
             await after_puzzle_unlock(lambda: self.service.share_url_with_teams(puzzle))
         else:
             await self.send_not_puzzle_channel(ctx)
+
+    async def _set_group_link(self, ctx, group, url):
+        """`!link` in a group's general chat. Two groups never share a page, so
+        taking one from another group is asked about first."""
+        hunt = self.get_hunt(ctx)
+        none = discord.AllowedMentions.none()
+        name = discord.utils.escape_markdown(group.name)
+        url = url.strip().removeprefix("<").removesuffix(">")
+        outcome = await self.service.set_group_url(hunt, group.id, url)
+        if outcome.error == "page_taken":
+            others = [TagGroupJsonDb.get_by_attr(id=i) for i in outcome.group_ids]
+            whose = ", ".join(discord.utils.escape_markdown(g.name) for g in others if g is not None)
+            view = ConfirmView(ctx.author.id, confirm_label="Move it here")
+            view.confirm.style = discord.ButtonStyle.primary      # nothing is deleted
+            view.message = await ctx.send(
+                f"That page is already linked to {whose}. Move it to {name}?",
+                view=view, allowed_mentions=none)
+            await view.wait()
+            if view.value is not True:
+                await ctx.send(":x: Cancelled. No link was changed.")
+                return
+            outcome = await self.service.set_group_url(
+                hunt, group.id, url, clear_ids=outcome.group_ids)
+        if outcome.error == "bad_url":
+            await ctx.send(":exclamation: That isn't a web address I can use. "
+                           "It should start with `https://`.")
+            return
+        if outcome.error == "round_not_found":      # deleted while this waited
+            await self.send_not_puzzle_channel(ctx)
+            return
+        if outcome.error:
+            await ctx.send(":exclamation: The groups' links changed while I was asking. Please try again.")
+            return
+        await ctx.send(f":white_check_mark: {name}'s page is now <{url}>", allowed_mentions=none)
+        await self.service.refresh_group_pins((group.id, *outcome.group_ids))
 
     @commands.hybrid_command(description="Update puzzle status")
     # Built from STATUSES so a status can never again be offered here but missing

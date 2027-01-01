@@ -57,7 +57,7 @@ export const EVIDENCE: EvidenceItem[] = [
 /** The routes a test can fail or hold. */
 export type RouteKey = "placement" | "answer_placement" | "feeds_nothing" | "given_expected" | "edit" | "remove" | "rebuild" | "evidence"
   | "mark_create" | "mark_edit" | "mark_delete" | "media_upload" | "sheet_move" | "sheet_own" | "collect" | "change_type"
-  | "convert_preview" | "convert" | "change_preview" | "puzzle_edit" | "group_priority";
+  | "convert_preview" | "convert" | "change_preview" | "puzzle_edit" | "group_priority" | "group_link";
 export interface Sent { method: string; path: string; body: unknown }
 interface Failure { status: number; body: unknown }
 interface Hold { key: RouteKey; arrived: Promise<void>; release: () => void; markArrived: () => void; gate: Promise<void> }
@@ -77,7 +77,9 @@ const PUSHES_BOARD: ReadonlySet<RouteKey> = new Set(["placement", "answer_placem
   // convert_tag_group_type, convert_to_puzzle.
   "change_type", "convert",
   // PATCH /puzzles/<id> and set_group_priority.
-  "puzzle_edit", "group_priority"]);
+  "puzzle_edit", "group_priority",
+  // POST /groups/<id>/link.
+  "group_link"]);
 
 export class FakeApi {
   readonly detail: HuntDetail;
@@ -536,6 +538,21 @@ export class FakeApi {
       });
       return json(this.givenState(+m[1]));
     }
+    // A group's own page: two groups never share one (bot/core/group_link.py).
+    if ((m = p.match(/^\/api\/groups\/(\d+)\/link$/)) && method === "POST") {
+      const g = this.group(+m[1]);
+      if (!g) return json({ error: "round_not_found" }, 404);
+      const now = g.page_url ?? "";
+      if (b.expected_url !== now) return json({ error: "url_changed", current_url: now }, 409);
+      if (b.unlink === true) { g.page_url = null; return json({ ok: true }); }
+      if (typeof b.url !== "string" || !/^https?:\/\//.test(b.url)) return json({ error: "bad_url" }, 400);
+      const clear = (b.clear_group_ids as number[] | undefined) ?? [];
+      const left = this.detail.board.filter((o) => o !== g && o.page_url === b.url && !clear.includes(o.tag_group_id));
+      if (left.length) return json({ error: "page_taken", group_ids: left.map((o) => o.tag_group_id) }, 409);
+      for (const o of this.detail.board) if (clear.includes(o.tag_group_id)) o.page_url = null;
+      g.page_url = b.url;
+      return json({ ok: true });
+    }
     // Only the priority of a puzzle edit is faked.
     if ((m = p.match(/^\/api\/puzzles\/(\d+)$/)) && method === "PATCH" && typeof b.priority === "string") {
       return this.setPriority(this.ownPriority.puzzles, +m[1], this.puzzle(+m[1]), b.priority);
@@ -801,6 +818,7 @@ function routeKey(method: string, p: string): RouteKey | null {
   if (method === "GET") return null;
   if (method === "PATCH" && /^\/api\/puzzles\/\d+$/.test(p)) return "puzzle_edit";
   if (/^\/api\/tag_groups\/\d+\/priority$/.test(p)) return "group_priority";
+  if (/^\/api\/groups\/\d+\/link$/.test(p)) return "group_link";
   if (/^\/api\/puzzles\/\d+\/convert-to-feeder$/.test(p)) return "convert";
   if (method === "POST" && /^\/api\/hunts\/[^/]+\/media$/.test(p)) return "media_upload";
   if (/\/given\/\d+\/placement$/.test(p)) return "placement";

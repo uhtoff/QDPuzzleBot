@@ -186,10 +186,12 @@ async def _post(body, outcome):
     link.set_link.return_value = link.unlink.return_value = outcome
     link.share.return_value = [(make_hunt(id=2, uid="U2"), TagGroupData(id=21, hunt_id=2))]
     audit, notify_other = AsyncMock(), AsyncMock()
+    cog = MagicMock()
+    cog.service.refresh_group_pins = AsyncMock()
     patches = [
         patch("bot.web.auth.session", {"user": {"id": 1, "username": "t"}}),
         patch("bot.web.actions._route_ctx",
-              AsyncMock(return_value=(ctx, make_hunt(), MagicMock(), MagicMock(), None))),
+              AsyncMock(return_value=(ctx, make_hunt(), cog, MagicMock(), None))),
         patch("bot.web.actions._visible_hunt_for_tag_group", MagicMock()),
         patch("bot.web.actions._audit", audit),
         patch("bot.web.actions._notify_board", MagicMock()),

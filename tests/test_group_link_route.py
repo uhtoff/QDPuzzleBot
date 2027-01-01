@@ -12,6 +12,7 @@ PAGE = "https://a.ex/round/plum"
 async def _post(body, outcome=Outcome(changed=True)):
     """(status, json, mocks) for group 1 of hunt U1, with the module's answer given."""
     cog = MagicMock()
+    cog.service.refresh_group_pins = pins = AsyncMock()
     ctx = {"hunt": {"id": 10, "uid": "U1", "archived": False}, "guild_snowflake": "123"}
     m = MagicMock()
     m.set_link.return_value = outcome
@@ -32,7 +33,7 @@ async def _post(body, outcome=Outcome(changed=True)):
     try:
         resp = await make_web_app("actions", cog=cog).test_client().post(
             "/api/groups/1/link", json=body)
-        m.audit, m.notify = audit, notify
+        m.audit, m.notify, m.pins = audit, notify, pins
         return resp.status_code, await resp.get_json(), m
     finally:
         stop_patches(patches)
@@ -57,6 +58,7 @@ async def test_move_audits_each_group_cleared():
         call("group_link_cleared", hunt_uid="U1", detail="group 2: moved to group 1"),
         call("group_link_cleared", hunt_uid="U1", detail="group 3: moved to group 1")]
     m.notify.assert_called_once_with("U1", "123")
+    m.pins.assert_called_once_with([1, 2, 3])
 
 
 async def test_unlink():

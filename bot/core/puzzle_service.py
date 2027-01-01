@@ -7336,6 +7336,31 @@ class PuzzleService:
 
         return await self.push_puzzle_url_to_sheet(hunt, puzzle)
 
+    @pushes_board(when=lambda outcome: not outcome.error and (outcome.changed or outcome.group_ids))
+    async def set_group_url(self, hunt, group_id, url, *, clear_ids=()) -> group_link.Outcome:
+        """Make *url* the group's own page, as `!link` in its general chat does.
+        A change is copied to the other teams that have none. The caller then
+        refreshes the pins of ``group_id`` and ``group_ids``."""
+        outcome = group_link.set_link(group_id, url, clear_ids=clear_ids)
+        if outcome.changed:
+            for other_hunt, theirs in group_link.share(group_id):
+                await self.notifier.board_changed(other_hunt)
+                await self.refresh_group_pins([theirs.id])
+        return outcome
+
+    async def refresh_group_pins(self, group_ids) -> None:
+        """Refresh the pinned welcome of each group's general chat, which links
+        the group's page. Re-reads each group. Never raises."""
+        for group_id in group_ids:
+            try:
+                group = TagGroupJsonDb.get_by_attr(id=group_id)
+                hunt = HuntJsonDb.get_by_attr(id=group.hunt_id) if group is not None else None
+                guild = voice._guild_for_hunt(self.bot, hunt) if hunt is not None else None
+                if guild is not None:
+                    await self.notifier.refresh_group_info(guild, hunt, group)
+            except Exception:
+                logger.exception("could not refresh the pin of group %s's chat", group_id)
+
     async def push_puzzle_url_to_sheet(self, hunt, puzzle) -> bool:
         """Write the puzzle's stored URL to its sheet; log and return False on
         failure, True otherwise. Lets a retry repair a cell a failed write left stale."""

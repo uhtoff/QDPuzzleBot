@@ -765,6 +765,18 @@ async def test_a_group_with_a_spreadsheet_links_it_and_one_without_has_no_links_
     assert "Links" not in {f.name for f in (await embed_for("")).fields}
 
 
+async def test_a_groups_welcome_links_its_page_before_its_spreadsheet():
+    channel = MagicMock(); channel.send = AsyncMock()
+    group = _group()
+    group.url, group.google_sheet_id = "https://a.ex/plum", "GROUPFILE1"
+    with patch("bot.cogs.puzzles.PuzzleJsonDb"):
+        await _cog().send_initial_group_channel_messages(
+            None, channel, tag_group=group, hunt=_hunt(), guild_data=_guild_data())
+    assert _field(channel.send.await_args.kwargs["embed"], "Links") == (
+        "[Group page](https://a.ex/plum) · "
+        "[Group spreadsheet](https://docs.google.com/spreadsheets/d/GROUPFILE1)")
+
+
 # Every group with its own category now has a chat (user, 2026-12-31), so this
 # welcome is also read by groups that already have a target.
 
