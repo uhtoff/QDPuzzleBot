@@ -3,14 +3,20 @@
 **Status (2027-01-01):** the user decided to do the FULL MERGE BEFORE MIT, in one master change, so the
 master stays as it is until then. The small fixes are in the shared edit copy and verified (110 functions).
 The merge itself is not started there. Nothing here is live.
-A new team member wants to add many formulas, so do one more reconciliation pass (below) before
-settling names. The repo is public: sheet links and ids are kept out of this folder on purpose.
+The merging team's functions arrived the same day: 351 in two spreadsheets. A recommendation for each is
+written but not agreed (see "Functions from the merging team"). Nothing of theirs is in the edit copy.
+The repo is public: sheet links, ids and people's names are kept out of this folder on purpose.
 
 ## Facts
 - The master had 112 named functions: 60 `BFG_`, 52 others. `BFG_` marks one author's designed set
   and is also their credit. The two sets overlap.
 - The Sheets API cannot edit named functions. Rebuilding from an export loses every description and
   argument help, so a change that keeps them is made by hand (Data > Named functions).
+- Sheets' own import does keep them (Data > Named functions > Import function, from another spreadsheet).
+  Tried by the user on a spare copy, 2027-01-01:
+  - help text comes across;
+  - a function whose name is already there is REPLACED, without asking;
+  - a function does not bring the ones it calls (Sheets warns and leaves them behind).
 - Old hunt sheets keep their own copies; a change reaches new sheets only.
 
 ## Decided by the user
@@ -61,13 +67,44 @@ ignored case, spaces and punctuation), `BASE_10` (allows negative bases; Google'
 - `BRAILLE_TO`/`BRAILLE_FROM`: the two do not even read the same kind of braille.
 - `RESHAPE` for `SHARPEN`, `MATCHING_LETTERS` for `EIGENLETTER`.
 
+## Functions from the merging team (2027-01-01)
+Two spreadsheets: one with 217 functions (39 of them internal helpers) plus 64 named ranges that point at two
+data tabs, one with 134. The second shares an ancestor with our template. Its own notes ask that it not be
+shared beyond its team, so its formulas, the verdicts and the working files are kept OUT of this repo: the
+user holds a private page with a verdict for every function, and the agent's project notes say where the
+working files are. Ask the authors before their formulas go into `../named-functions.txt`.
+
+**Recommended, not agreed:** our 95, plus 109 added, plus 40 that come along because the added ones call
+them: 244. The rules behind it:
+- Ours is the base, because the bot makes every hunt spreadsheet from it. A name we have keeps its arguments.
+- One name for one job, and one name that works both ways where ours already does.
+- Nothing that needs a data tab before MIT: the master holds only REFERENCE, and the bot would have to be
+  changed to carry and keep more. That holds back most of the first spreadsheet.
+- A function brings what it calls, unchanged (the agent's rule, not yet confirmed by the user).
+
+**Settled with the team so far:** `WOF` will write a blank as `A` (their formula; today it writes `_`), and
+today's behaviour stays as `WOF_U`. `I` stays as the short name for `INDEX_INTO` and goes on REFERENCE.
+Their range-reading `NUTRI` has that name. REFERENCE's two `WOF` examples change with it.
+
+**Cannot come:** their Apps Script functions. Scripts do not run in spreadsheets the bot's account owns.
+
+**Not done:** any test in a sheet. The recommended functions that call one of ours, the ones that look up
+single characters (`?`, `*`), and empty cells are all unchecked.
+
 ## Plan from here
-1. New formulas into the edit copy (suggested cut-off 5 January; later ones wait until after MIT).
-2. Reconciliation pass (below), then one final name list agreed with the BFG author and the team. The
-   test copy's "Proposed changes" tab is the list to send round; whether it has been sent is not known.
-3. The edits by hand, from a checklist page like the small-fixes one: deletes first, then renames (below).
-4. Update REFERENCE (examples, the author credit), then check: diff the export, run every example.
-5. The user makes a restricted copy, shares it with the bot as editor, and sets `master_spreadsheet` on
+1. The team agrees the recommendation (five points were still open on 2027-01-01), and the BFG author and
+   the team agree our own name list. Whether the test copy's "Proposed changes" tab was sent is not known.
+2. Sheet tests of the recommended set. A built test copy, as `build.py` made for the 95, could run each
+   spreadsheet's own examples against the merged set.
+3. Our own merge in the edit copy, by hand, down to 95: deletes first, then renames (below). It goes first
+   so that every name is final before anything is imported.
+4. Import the two agreed lists with Sheets' own import, one spreadsheet at a time. Tick the listed names
+   only and never everything, because a same-named function replaces ours. The lists include the
+   functions that come along. Then the few one-line rewrites and renames the lists call for.
+5. Export the edit copy and compare EVERY formula with the one it should be (ours, or the named source).
+   That is the only thing that shows a function replaced by mistake. The check script is not written yet.
+6. Update REFERENCE (examples, the author credit), then run every example.
+7. The user makes a restricted copy, shares it with the bot as editor, and sets `master_spreadsheet` on
    test, then live (suggested by 10 January). Re-export into `ops/sheet-template/` and commit.
 
 **Renaming is safe (tested 2027-01-01).** Renaming a named function in Sheets updates every function that
@@ -81,6 +118,7 @@ has the joined formula, and the renames carry the small fixes along. Repoint the
 deleted functions before deleting them.
 
 ## Next reconciliation pass
+Done once, on 2027-01-01, for the two spreadsheets above. The steps, for any later additions:
 1. New formulas go in the shared edit copy, each with a description, argument help and a REFERENCE example.
 2. Export it (`../export_master.py --id <id> --out <dir>`) and diff against `../named-functions.txt`.
 3. For each new function: is the formula the same as an existing one? Does it do the same job? Is the
