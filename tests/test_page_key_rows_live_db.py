@@ -49,6 +49,8 @@ def test_get_page_key_rows_against_the_real_schema():
         assert all(r["sheet_url"] for r in puzzles)
         assert {(r["puzzle_id"], r["group_id"]) for r in tags} == {(p1, g), (p2, g)}
         assert all(r["target_puzzle_id"] == p1 and r["hunt_id"] == hunt for r in tags)
+        assert {(r["puzzle_id"], r["edge_type"]) for r in tags} == {(p1, "target"), (p2, "feeds")}
+        assert data.target_kinds(tags) == {p1: "meta"}
         empty = _exec("INSERT INTO tag_group (hunt_id, name, url) VALUES (%s, 'Empty', 'https://k.ex/r')",
                       (hunt,))
         _exec("UPDATE puzzles SET solved = 1 WHERE id = %s", (p1,))
@@ -63,7 +65,8 @@ def test_get_page_key_rows_against_the_real_schema():
         found = asyncio.run(data.find_group_by_id(empty))
         assert (found["group"]["name"], found["hunt"]["id"]) == ("Empty", hunt)
         assert asyncio.run(data.find_group_by_id(hidden)) is None
-        assert all(set(r) == {"puzzle_id", "group_id", "hunt_id", "name", "target_puzzle_id"}
+        assert all(set(r) == {"puzzle_id", "group_id", "hunt_id", "name", "target_puzzle_id",
+                               "edge_type", "group_type"}
                    for r in tags)
     finally:
         _exec("DELETE FROM tags WHERE tag_group_id IN (SELECT id FROM tag_group WHERE hunt_id IN "

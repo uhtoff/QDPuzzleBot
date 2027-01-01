@@ -1651,7 +1651,9 @@ async function handleLinkPress(tab, info) {
     for (const [p, windowId] of ports) {
       if (hintUid === null && windowId === tab.windowId && portHunt.has(p)) hintUid = portHunt.get(p);
     }
-    const req = { ...buildRequest({ kind, tab, info, hintUid }), ...pressContext(keyTable, url, grantedOrigins, dismissedSites, info?.linkUrl ?? null, hunt), ...(kind === "relink" ? { linkedTo: stored?.name ?? rememberedName(tab.id, rem), linkedGroup: !!(stored ?? rem?.target)?.groupId } : {}) };
+    const linkedGroup = (stored ?? rem?.target)?.groupId ?? null;
+    const linkedKind = linkedGroup === null ? null : keyTable.hunts.flatMap((h) => h.groups || []).find((g) => g.id === linkedGroup)?.kind ?? null;
+    const req = { ...buildRequest({ kind, tab, info, hintUid }), ...pressContext(keyTable, url, grantedOrigins, dismissedSites, info?.linkUrl ?? null, hunt), ...(kind === "relink" ? { linkedTo: stored?.name ?? rememberedName(tab.id, rem), linkedGroup: linkedGroup !== null, linkedKind } : {}) };
     let delivered = false;
     for (const [p, windowId] of ports) {
       if (windowId !== tab.windowId) continue;

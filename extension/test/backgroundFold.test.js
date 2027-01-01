@@ -2785,8 +2785,8 @@ describe("background: linking a page (1.9)", () => {
     });
     it("on a group's page names the group, even where a puzzle has the same link", async () => {
       groupChats = { 10: groupChat(10, "Garden", "70") };
-      await openOn(ROUND, { table: tableWith({ groups: { 10: { url: ROUND, name: "Garden" } }, puzzles: { 2: { url: ROUND } } }) });
-      expect(await press()).toMatchObject({ kind: "relink", linkedTo: "Garden", linkedGroup: true });
+      await openOn(ROUND, { table: tableWith({ groups: { 10: { url: ROUND, name: "Garden", kind: "capstone" } }, puzzles: { 2: { url: ROUND } } }) });
+      expect(await press()).toMatchObject({ kind: "relink", linkedTo: "Garden", linkedGroup: true, linkedKind: "capstone" });
     });
   });
 
@@ -2949,7 +2949,7 @@ describe("background: linking a page (1.9)", () => {
       const tab = await openOn(url, { permit: [ORIGIN + "/*"] });
       await linked(tab, { groupId: 10, name: "Garden", pageUrl: url });
       expect(showing().puzzle.channel_id).toBe("70");
-      expect(await press()).toMatchObject({ kind: "relink", linkedTo: "G10", linkedGroup: true }); // the key table's name for it
+      expect(await press()).toMatchObject({ kind: "relink", linkedTo: "G10", linkedGroup: true, linkedKind: null }); // the key table's name for it
       expect(fake.chrome.storage.session.data.pageTabEntries).toEqual([[tab, { spreadsheetId: null, gid: null, url, target: { huntUid: "h1", groupId: 10 } }]]);
     });
     it("shows the group's chat where its address cannot be read, when opened as a puzzle's page", async () => {

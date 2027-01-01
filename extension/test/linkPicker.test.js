@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { kindBadge, pickerRows, linkPath, linkBody, linkedMessage, sharedPageNotice, dropRequestOnActivate, pickerMatchFields, needsConfirmFor, filterPuzzles, needsConfirm, pageMatchRequest, huntLabel, linkConflict, pickerView, pickerLoadNotice, pageOffers, correctionRequest, pickerActions, showGeneralRow, shouldLogFeedback, feedbackBody, linkResultNotice, linkHolders, linkConfirm, moveConflictNotice, pageHolders, unlinkBody, unlinkConfirm, unlinkNotice } from "../src/lib/linkPicker.js";
+import { groupBadge, pickerRows, linkPath, linkBody, linkedMessage, sharedPageNotice, dropRequestOnActivate, pickerMatchFields, needsConfirmFor, filterPuzzles, needsConfirm, pageMatchRequest, huntLabel, linkConflict, pickerView, pickerLoadNotice, pageOffers, correctionRequest, pickerActions, showGeneralRow, shouldLogFeedback, feedbackBody, linkResultNotice, linkHolders, linkConfirm, moveConflictNotice, pageHolders, unlinkBody, unlinkConfirm, unlinkNotice } from "../src/lib/linkPicker.js";
 
 describe("pageMatchRequest", () => {
   it("pathEncodesAndOmitsEmpty", () => {
@@ -402,7 +402,7 @@ describe("groups in the list (1.9)", () => {
     expect(linkHolders(rows, row("Meta"), page)).toEqual([]);
     expect(linkHolders(rows, row("Garden"), page)).toEqual([]);
     expect(linkConfirm(row("Other"), rows, page)).toEqual({
-      text: "This address is Garden's link. Move it to Other? Garden's link will be cleared.", button: "Move", move: { clearIds: [1] },
+      text: "This address is group Garden's link. Move it to group Other? Group Garden's link will be cleared.", button: "Move", move: { clearIds: [1] },
     });
     expect(pageHolders(rows, page).map((r) => r.name).sort()).toEqual(["Garden", "Meta"]);
   });
@@ -433,12 +433,14 @@ describe("groups in the list (1.9)", () => {
   });
 });
 
-describe("kindBadge", () => {
-  it("names a group, and a puzzle's kind as the site does", () => {
-    expect(kindBadge({ group: true })).toBe("group");
-    expect(["meta", "metameta", "capstone", "runaround", "minimeta"].map((kind) => kindBadge({ kind }))).toEqual(["meta", "metameta", "capstone", "runaround", "minimeta"]);
+describe("groupBadge", () => {
+  it("colours a group by its target's type", () => {
+    expect(["meta", "metameta", "capstone", "runaround"].map((kind) => groupBadge({ group: true, kind }))).toEqual(["meta", "metameta", "capstone", "runaround"]);
   });
-  it("gives an ordinary puzzle none, nor one from a dashboard that does not say, nor a kind it does not know", () => {
-    expect([{ kind: null }, {}, { kind: "toString" }, { kind: "x y" }].map(kindBadge)).toEqual([null, null, null, null]);
+  it("is plain for a group with no target, one the dashboard does not describe, and a type it does not know", () => {
+    expect([{ kind: null }, {}, { kind: "toString" }, { kind: "x y" }].map((g) => groupBadge({ group: true, ...g }))).toEqual(["plain", "plain", "plain", "plain"]);
+  });
+  it("gives a puzzle none, a meta included", () => {
+    expect([{ kind: "meta" }, { kind: null }, {}].map(groupBadge)).toEqual([null, null, null]);
   });
 });

@@ -236,11 +236,14 @@ async def page_match_route():
     puzzles: list = []
     groups: list = []
     if chosen_row is not None:
-        groups = page_match.rank_groups(
-            groups_by_hunt.get(chosen_row["id"], []), title, page_url)
+        hunt_groups = groups_by_hunt.get(chosen_row["id"], [])
         snowflake = guilds_map.get(chosen_row["guild_id"], {}).get("guild_snowflake")
         hunt_puzzles = await data.get_hunt_puzzles(chosen_row, snowflake)
         kinds = {p["id"]: page_match.puzzle_kind(p) for p in hunt_puzzles}
+        # A group's kind is its target's: the extension colours its badge by it.
+        targets = {g["id"]: g["target_puzzle_id"] for g in hunt_groups}
+        groups = [{**g, "kind": kinds.get(targets[g["id"]])}
+                  for g in page_match.rank_groups(hunt_groups, title, page_url)]
         ranked = page_match.rank_puzzles(hunt_puzzles, chosen_row, title, page_url)
         puzzles = [{"id": r.id, "name": r.name, "url": r.url,
                     "url_is_guess": r.url_is_guess, "solved": r.solved,
@@ -287,6 +290,7 @@ async def page_keys_route():
         pzs = pz_by_hunt.get(h["id"], [])
         tags = tags_by_hunt.get(h["id"], [])
         groups = groups_by_hunt.get(h["id"], [])
+        kinds = data.target_kinds(tags)
         group_ids: dict[int, set[int]] = {}
         for t in tags:
             group_ids.setdefault(t["puzzle_id"], set()).add(t["group_id"])
@@ -314,6 +318,7 @@ async def page_keys_route():
                         for p in pzs],
             "groups": [{"id": g["id"], "name": g["name"], "url": g["url"],
                         "target_puzzle_id": g["target_puzzle_id"],
+                        "kind": kinds.get(g["target_puzzle_id"]),
                         "keys": keys.groups.get(g["id"], [])}
                        for g in groups],
         })

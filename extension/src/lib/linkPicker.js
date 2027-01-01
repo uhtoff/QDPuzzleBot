@@ -63,10 +63,11 @@ export function pickerRows(puzzles, groups) {
   return rows.sort((a, b) => a.set - b.set || b.score - a.score || !!a.solved - !!b.solved || (name(a) < name(b) ? -1 : name(a) > name(b) ? 1 : 0));
 }
 
-// The badge beside a row's name, as the dashboard has it: "group", or the puzzle's kind. Null for an ordinary
-// puzzle, and from a dashboard that does not send the kind.
-const KINDS = ["meta", "metameta", "capstone", "runaround", "minimeta"];
-export const kindBadge = (row) => (row.group ? "group" : KINDS.includes(row.kind) ? row.kind : null);
+// The class that colours a group's GROUP badge: the board's colour for the type of its target, "plain" for a
+// group with none (or from a dashboard that does not say). Null for a puzzle: only groups have a badge, as a
+// group and its target often share a name (user, 2027-01-01).
+const KINDS = ["meta", "metameta", "capstone", "runaround"];
+export const groupBadge = (row) => (!row.group ? null : KINDS.includes(row.kind) ? row.kind : "plain");
 
 export const linkPath = (row) => `/api/${row.group ? "groups" : "puzzles"}/${encodeURIComponent(row.id)}/link`;
 
@@ -207,6 +208,7 @@ export function unlinkNotice(res, row = null) {
 }
 
 const kindOf = (row) => (row?.group ? "group" : "puzzle");
+const nameOf = (row) => (row.group ? `group ${row.name}` : row.name);
 const names = (list) => (list.length < 2 ? list[0] : `${list.slice(0, -1).join(", ")} and ${list.at(-1)}`);
 
 // The one confirm before "Make this its page", or null to link straight away. A move (the address is
@@ -215,12 +217,12 @@ export function linkConfirm(chosen, rows, url) {
   const from = linkHolders(rows, chosen, url);
   const replaces = needsConfirmFor(chosen, url);
   if (from.length) {
-    const who = names(from.map((p) => p.name));
+    const who = names(from.map(nameOf));
     const head = from.length === 1 ? `This address is ${who}'s link.` : `This address is the link of ${who}.`;
-    const cleared = from.length === 1 ? `${who}'s link will be cleared` : "Their links will be cleared";
-    const also = replaces ? `, and ${chosen.name}'s link to ${chosen.url} will be replaced` : "";
+    const cleared = from.length === 1 ? `${from[0].group ? `Group ${from[0].name}` : who}'s link will be cleared` : "Their links will be cleared";
+    const also = replaces ? `, and ${nameOf(chosen)}'s link to ${chosen.url} will be replaced` : "";
     return {
-      text: `${head} Move it to ${chosen.name}? ${cleared}${also}.`,
+      text: `${head} Move it to ${nameOf(chosen)}? ${cleared}${also}.`,
       button: "Move",
       move: { clearIds: from.map((p) => p.id) },
     };

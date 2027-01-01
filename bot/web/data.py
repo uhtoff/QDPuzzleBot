@@ -195,8 +195,8 @@ async def get_page_key_rows(hunts: list[dict]) -> tuple[list[dict], list[dict]]:
     """``(puzzles, tags)`` for the page-key derivation over *hunts* (hunt rows).
 
     Puzzles: ``{id, hunt_id, name, url, solved, sheet_url}``, top-level only.
-    Tags: ``{puzzle_id, group_id, hunt_id, name, target_puzzle_id}``, one per
-    puzzle-in-group edge. ``([], [])`` for no hunts."""
+    Tags: ``{puzzle_id, group_id, hunt_id, name, target_puzzle_id, edge_type,
+    group_type}``, one per puzzle-in-group edge. ``([], [])`` for no hunts."""
     if not hunts:
         return [], []
     by_id = {h["id"]: h for h in hunts}
@@ -208,7 +208,7 @@ async def get_page_key_rows(hunts: list[dict]) -> tuple[list[dict], list[dict]]:
         f"AND NOT {is_mini_sql('puzzles')} ORDER BY hunt_id, id", ids)
     tag_rows = await fetch_all(
         "SELECT tags.puzzle_id, tag_group.id AS group_id, tag_group.hunt_id, "
-        "tag_group.name, tag_group.target_puzzle_id "
+        "tag_group.name, tag_group.target_puzzle_id, tag_group.type, tags.edge_type "
         "FROM tags JOIN tag_group ON tag_group.id = tags.tag_group_id "
         f"WHERE tag_group.hunt_id IN ({marks}) "
         "AND tags.edge_type <> 'subpuzzle' AND COALESCE(tag_group.type, '') <> 'Minimeta' "
@@ -222,7 +222,8 @@ async def get_page_key_rows(hunts: list[dict]) -> tuple[list[dict], list[dict]]:
             google_page_id=r["google_page_id"])).url,
     } for r in pz_rows]
     tags = [{"puzzle_id": r["puzzle_id"], "group_id": r["group_id"], "hunt_id": r["hunt_id"],
-             "name": r["name"], "target_puzzle_id": r["target_puzzle_id"]} for r in tag_rows]
+             "name": r["name"], "target_puzzle_id": r["target_puzzle_id"],
+             "edge_type": r["edge_type"], "group_type": r["type"]} for r in tag_rows]
     return puzzles, tags
 
 
@@ -1133,6 +1134,19 @@ def derive_meta_kind(puzzles):
                  else "Capstone" if "Capstone" in group_types else None)
         p["meta_kind"] = classify_meta(gtype, feeds_are_targets, has_informs)
     return puzzles
+
+
+def target_kinds(tags):
+    """{target puzzle id: its ``meta_kind``} from get_page_key_rows' *tags*, by
+    derive_meta_kind, without loading the hunts' boards."""
+    targets = {t["target_puzzle_id"] for t in tags if t["target_puzzle_id"]}
+    puzzles: dict[int, dict] = {pid: {"id": pid, "is_meta": True, "rounds": []} for pid in targets}
+    for t in tags:
+        pid = t["puzzle_id"]
+        puzzles.setdefault(pid, {"id": pid, "is_meta": False, "rounds": []})["rounds"].append({
+            "id": t["group_id"], "is_target_of": t["target_puzzle_id"] == pid,
+            "edges": [t["edge_type"]], "group_type": t["group_type"]})
+    return {p["id"]: p["meta_kind"] for p in derive_meta_kind(list(puzzles.values())) if p["is_meta"]}
 
 
 def derive_is_minimeta(puzzles):

@@ -4,8 +4,8 @@
   --accent: #0f7b7f; --accent-ink: #fff; --accent-soft: #0f7b7f1f;
   --ok: #1e7a34; --ok-ink: #fff; --ok-soft: #2e9e4a38;
   --peek: #8a5a00; --peek-soft: #f2b53a33;
-  /* the dashboard's badges (MetaBadge.tsx, BoardGroup.tsx) in Mantine's colours */
-  --group: #be4bdb; --group-soft: #be4bdb1a; --meta: #be4bdb; --metameta: #7950f2; --capstone: #fd7e14; --runaround: #fa5252;
+  /* a group's badge: the dashboard's colour for its type (MetaBadge.tsx), in the Mantine shade readable on its own tint */
+  --plain: #495057; --meta: #be4bdb; --metameta: #6741d9; --capstone: #d9480f; --runaround: #e03131;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -13,7 +13,7 @@
     --accent: #4cc2c4; --accent-ink: #0c1d1e; --accent-soft: #4cc2c426;
     --ok: #63d07f; --ok-ink: #0b2412; --ok-soft: #3fb95f40;
     --peek: #f2c466; --peek-soft: #f2b53a26;
-    --group: #e599f7; --group-soft: #be4bdb26; --meta: #9c36b5; --metameta: #6741d9; --capstone: #e8590c; --runaround: #e03131;
+    --plain: #ced4da; --meta: #e599f7; --metameta: #b197fc; --capstone: #ffa94d; --runaround: #ff8787;
   }
 }
 body { margin: 0; font: 13px/1.4 system-ui, sans-serif; display: flex; flex-direction: column; height: 100vh; }
@@ -124,13 +124,12 @@ body.picking > :not(#head):not(#grant):not(#picker) { display: none; }
 .p-row:hover, .p-row:focus-visible { background: var(--hover); }
 .p-name { flex: 1 1 8em; min-width: 0; overflow-wrap: anywhere; }
 .p-tag { color: var(--dim); font-size: 11px; }
-.p-badge { display: inline-block; padding: 0 7px; border-radius: 8px; color: #fff; font-size: 10px; font-weight: 700; line-height: 16px; letter-spacing: .25px; text-transform: uppercase; vertical-align: 1px; white-space: nowrap; }
-.p-group { background: var(--group-soft); color: var(--group); }
-.p-meta { background: var(--meta); }
-.p-metameta { background: var(--metameta); }
-.p-capstone { background: var(--capstone); }
-.p-runaround { background: var(--runaround); }
-.p-minimeta { background: #da77f2; }
+.p-badge { display: inline-block; padding: 0 7px; border-radius: 8px; color: var(--kind); background: color-mix(in srgb, var(--kind) 13%, transparent); font-size: 10px; font-weight: 700; line-height: 16px; letter-spacing: .25px; text-transform: uppercase; vertical-align: 1px; white-space: nowrap; }
+.p-plain { --kind: var(--plain); }
+.p-meta { --kind: var(--meta); }
+.p-metameta { --kind: var(--metameta); }
+.p-capstone { --kind: var(--capstone); }
+.p-runaround { --kind: var(--runaround); }
 .p-msg { padding: 10px; }
 .p-confirm { padding: 0 10px 10px; display: flex; gap: 8px; flex-wrap: wrap; }
 .p-confirm .p-msg { flex-basis: 100%; padding: 10px 0; }

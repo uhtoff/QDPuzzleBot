@@ -818,7 +818,7 @@ If the panel can't decide between several puzzles it asks "Which puzzle is this 
 with **Choose a puzzle**, which opens the same list.
 
 **When the page is a puzzle's link by mistake.** A page that is exactly some puzzle's
-link always shows that puzzle, so the list there starts with **This isn't X's page** →
+link always shows that puzzle, so the list there starts with **Linked here: X** →
 **Remove its link** instead. After a confirmation that puzzle is left with no link, and
 the page goes back to matching by its words or id. Or press **Make this its page** on the
 right puzzle to move the link straight to it. On a group's page the button under the heading
