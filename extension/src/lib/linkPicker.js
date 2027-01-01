@@ -190,6 +190,7 @@ export function unlinkBody(p) {
 }
 
 export function unlinkConfirm(p) {
+  if (p.group) return { text: `Remove this page as group ${p.name}'s link? The group will have no link until one is set.`, button: "Remove link" };
   return { text: `Remove this page as ${p.name}'s link? ${p.name} will have no link until one is set.`, button: "Remove link" };
 }
 
@@ -235,5 +236,5 @@ export function moveConflictNotice(res, row = null) {
 // A puzzle linked to a page that is a group's too: the page keeps opening on the group's chat.
 export function sharedPageNotice(row, rows, url) {
   const group = row.group ? null : pageHolders(rows, url).find((r) => r.group);
-  return group ? `Linked. This page is also ${group.name}'s, so it still opens on ${group.name}'s chat.` : null;
+  return group ? `Linked. This page is also group ${group.name}'s, so it still opens on the group's chat.` : null;
 }

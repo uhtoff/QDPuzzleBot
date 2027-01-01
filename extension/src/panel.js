@@ -362,6 +362,14 @@ function el(tag, cls, text) {
   return node;
 }
 
+// A name as the link list shows it: a group's has the dashboard's purple badge beside it, as its meta often
+// has the same name.
+function nameEl(tag, cls, text, group) {
+  const node = el(tag, cls, text);
+  if (group) node.append(" ", el("span", "p-group", "group"));
+  return node;
+}
+
 function button(cls, text, onClick, label) {
   const b = el("button", cls, text);
   b.type = "button";
@@ -624,7 +632,7 @@ function renderPuzzleList(view) {
         const row = el("div", "p-row p-item");
         const actions = el("div", "p-actions");
         actions.append(button("p-act", "Remove its link", () => askUnlink(p)));
-        row.append(el("span", "p-name", `This isn't ${p.name}'s page`), actions);
+        row.append(nameEl("span", "p-name", `This isn't ${p.name}'s page`, p.group), actions);
         li.append(row);
         ul.append(li);
       }
@@ -633,8 +641,7 @@ function renderPuzzleList(view) {
       const li = el("li");
       // Name (and "group", "set") on the first line, the row's buttons together on the second.
       const row = el("div", "p-row p-item");
-      row.append(el("span", "p-name", p.name));
-      if (p.group) row.append(el("span", "p-tag", "group"));
+      row.append(nameEl("span", "p-name", p.name, p.group));
       if (p.set) row.append(el("span", "p-tag", "set"));
       const actions = el("div", "p-actions");
       for (const action of pickerActions(linkReq)) {
@@ -862,7 +869,7 @@ function onLink(msg) {
   closePicker();
   if (msg.kind === "relink") {
     const text = el("span", "r-text", msg.linkedTo ? "Linked to " : "This page is linked");
-    if (msg.linkedTo) text.append(el("b", null, msg.linkedTo));
+    if (msg.linkedTo) text.append(nameEl("b", null, msg.linkedTo, msg.linkedGroup));
     relinkBar.replaceChildren(text, button(null, "Change", () => loadPicker(null)));
     relinkBar.hidden = false;
   } else {

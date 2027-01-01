@@ -412,12 +412,13 @@ describe("groups in the list (1.9)", () => {
     expect(linkConfirm(g, [g], "https://x.org/old/")).toBeNull();
     expect(moveConflictNotice({ status: 409, error: "move_changed" }, g)).toBe("The other group's link changed since the list loaded. Nothing was changed \u2014 choose again.");
     expect(moveConflictNotice({ status: 409, error: "page_taken", group_ids: [3] }, g)).toBe("Another group has this page now. Nothing was changed \u2014 choose again.");
+    expect(unlinkConfirm(g)).toEqual({ text: "Remove this page as group Garden's link? The group will have no link until one is set.", button: "Remove link" });
     expect(unlinkNotice({ status: 409, error: "url_changed" }, g)).toBe("That group's link changed since the list loaded. Nothing was removed.");
   });
   it("says when a puzzle's page still opens on a group's chat", () => {
     const rows = pickerRows([puzzle(1, "Meta")], [group(1, "Garden", { url: page + "/" })]);
     const row = (name) => rows.find((r) => r.name === name);
-    expect(sharedPageNotice(row("Meta"), rows, page)).toBe("Linked. This page is also Garden's, so it still opens on Garden's chat.");
+    expect(sharedPageNotice(row("Meta"), rows, page)).toBe("Linked. This page is also group Garden's, so it still opens on the group's chat.");
     expect(sharedPageNotice(row("Garden"), rows, page)).toBeNull();
     expect(sharedPageNotice(row("Meta"), rows, "https://x.org/p/meta")).toBeNull();
   });
