@@ -75,7 +75,9 @@ const unreadMsg = { type: "unread", huntUid: HUNT, huntName: null, rows: unreadR
 const snapshot = (name, extra = {}) => ({ type: "puzzle", tabId: 7, puzzle: puzzleObj(name), channelNames: {}, state: "chat", peek: null, grantSite: null, pageMatch: null, ...extra });
 
 const pickerPuzzles = puzzles.map((p, i) => ({ id: Number(p[1]), name: p[0], url: i === 3 ? `https://${SITE}/puzzles/ring-toss` : i === 2 ? `https://${SITE}/puzzles/duck-pond` : `https://${SITE}/puzzles/${p[0].toLowerCase().replace(/[^a-z]+/g, "-")}`, url_is_guess: !(i === 3 || i === 2), sheet_url: null, solved: p[3], score: p[0] === "Strongman's Bell" ? 1 : 0 }));
-const pickerGroups = [["Midway", 2], ["Funhouse", 0], ["Big Top", 0]].map(([name, score], i) => ({ id: 50 + i, name, url: name === "Funhouse" ? `https://${SITE}/funhouse` : "", solved: false, score }));
+// `kind` is the kind of the group's target, as the dashboard sends it (bot/web/api.py): it colours the GROUP
+// badge. The Midway and the Big Top are metas' groups in the carnival hunt; the Funhouse is a plain group.
+const pickerGroups = [["Midway", 2, "meta"], ["Funhouse", 0, null], ["Big Top", 0, "meta"]].map(([name, score, kind], i) => ({ id: 50 + i, name, kind, url: name === "Funhouse" ? `https://${SITE}/funhouse` : "", solved: false, score }));
 const pageMatch = { hunt: { uid: HUNT, name: "Midnight Carnival Hunt", team: "Quarantine Decrypters" }, candidates: [{ uid: HUNT, name: "Midnight Carnival Hunt", team: "Quarantine Decrypters" }], puzzles: pickerPuzzles, groups: pickerGroups };
 
 // A key-matched page (not any puzzle's stored link) that shows Duck Pond's chat.
