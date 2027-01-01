@@ -17,6 +17,9 @@ from mysql.connector.errors import PoolError
 
 from bot.core import placements as pl
 from bot.core import sheet_location, sheet_moves, sheet_presence, voice_presence
+from bot.core.constants import PRIORITIES
+from bot.core.priority import UNSET, GroupFacts, work_out
+from bot.core.priority_facts import puzzle_facts
 from bot.core.voice import voice_url
 from bot.core.activity_sparkline import hunt_full_chat, squash
 from bot.core.matching import classify_meta
@@ -713,7 +716,9 @@ def _puzzle_payload(row, guild_snowflake, hunt_view):
         "answers": [],
         "expected_answers": row.get("expected_answers", 1),
         "expected_answers_confirmed": bool(row.get("expected_answers_confirmed", 1)),
+        # As stored: attach_priorities turns it into what is shown.
         "priority": row.get("priority"),
+        "priority_kept": bool(row.get("priority_kept")),
         "puzzle_type": row.get("puzzle_type"),
         "notes": _load_notes(row.get("notes")),
         "start_time": _iso(row.get("start_time")),
@@ -773,6 +778,43 @@ def attach_group_files(puzzles, all_groups):
     return puzzles
 
 
+def payload_facts(puzzles, all_groups):
+    """The board's puzzles (their minis included) and groups as bot/core/priority.py
+    needs them. bot/core/priority_facts.py reads the same from the database."""
+    groups = [GroupFacts(g["id"], g["name"] or "", g["target_puzzle_id"] or 0, g.get("priority") or None)
+              for g in all_groups]
+    return [puzzle_facts(
+        id=p["id"], name=p["name"] or "", solved=p["solved"], own=p["priority"],
+        kept=p["priority_kept"], parent=p["mini_of"],
+        memberships=[(r["id"], r["edges"], r["target_puzzle_id"]) for r in p["rounds"]],
+        answers=[(a["placements"], a["feeds_nothing"]) for a in p["answers"]],
+        expected_answers=p["expected_answers"],
+    ) for top in puzzles for p in (top, *top["mini_puzzles"])], groups
+
+
+def _priority_fields(shown):
+    return {
+        "priority": shown.priority,
+        # What the picker needs: what a person set, what it would be if nobody had,
+        # and the lowest it may be set with what holds it there.
+        "priority_info": {"own": shown.own, "unset": shown.unset,
+                          "floor": shown.floor, "floor_from": list(shown.floor_from)},
+    }
+
+
+def attach_priorities(puzzles, all_groups):
+    """Replace every stored priority, a group's too, with the one it shows, and add
+    ``priority_info``. ``all_groups`` is get_all_tag_groups' list. Mutates both; no
+    query: both lists are already in hand."""
+    shown = work_out(*payload_facts(puzzles, all_groups))
+    for top in puzzles:
+        for puzzle in (top, *top["mini_puzzles"]):
+            puzzle.pop("priority_kept")
+            puzzle.update(_priority_fields(shown.puzzles[puzzle["id"]]))
+    for group in all_groups:
+        group.update(_priority_fields(shown.groups[group["id"]]))
+
+
 async def get_hunt_puzzles(hunt, guild_snowflake):
     """Flat list of every puzzle in the hunt, each with its rounds and last activity.
 
@@ -790,7 +832,7 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
         "AND sf.spreadsheet_id = puzzles.google_sheet_id AND sf.kind = 'group' "
         "AND puzzles.google_sheet_id <> '') AS in_group_file, "
         "puzzles.status, puzzles.solved, puzzles.on_solved_sheet, puzzles.solution, "
-        "puzzles.priority, puzzles.puzzle_type, puzzles.notes, "
+        "puzzles.priority, puzzles.priority_kept, puzzles.puzzle_type, puzzles.notes, "
         "puzzles.expected_answers, puzzles.expected_answers_confirmed, puzzles.feeds_nothing, "
         "puzzles.start_time, puzzles.solve_time, puzzles.solved_by, puzzles.voice_channel_id, "
         "tag_group.id AS tag_group_id, tag_group.name AS tag_group_name, "
@@ -841,7 +883,7 @@ async def get_hunt_puzzles(hunt, guild_snowflake):
     # drawer opens on one.
     mini_rows = await fetch_all(
         "SELECT p.id, p.name, p.url, p.channel_id, p.google_page_id, p.google_sheet_id, "
-        "p.status, p.solved, p.on_solved_sheet, p.solution, p.priority, p.puzzle_type, "
+        "p.status, p.solved, p.on_solved_sheet, p.solution, p.priority, p.priority_kept, p.puzzle_type, "
         "p.notes, p.expected_answers, p.expected_answers_confirmed, "
         f"p.start_time, p.solve_time, p.solved_by, {mini_parent_sql('p')} AS mini_of, "
         "act.last_human_message_at, act.last_author_name "
@@ -1119,7 +1161,7 @@ async def get_all_tag_groups(hunt_id):
     can surface bare groups — ones with no tagged puzzles yet — as drop targets."""
     rows = await fetch_all(
         "SELECT tg.id, tg.name, tg.group_code, tg.type, tg.target_puzzle_id, "
-        "tg.category_id, tg.expected_feeding_answers, "
+        "tg.category_id, tg.priority, tg.expected_feeding_answers, "
         "tg.expected_feeding_answers_confirmed, tp.channel_id AS target_channel_id, "
         "tg.google_sheet_id, sf.last_edit_at AS file_edit_at "
         "FROM tag_group tg LEFT JOIN puzzles tp ON tp.id = tg.target_puzzle_id "
@@ -1144,6 +1186,7 @@ async def get_all_tag_groups(hunt_id):
             "file_groups": sharing.get(r.get("google_sheet_id"), []),
             "id": r["id"], "name": r["name"], "group_code": r["group_code"],
             "type": r["type"], "target_puzzle_id": r["target_puzzle_id"],
+            "priority": r.get("priority"),      # as stored: see attach_priorities
             "own_category": has_own_category(
                 r["target_puzzle_id"], r.get("category_id"), r.get("target_channel_id")),
             "has_category": has_category(r.get("category_id"), r.get("target_channel_id")),
@@ -1238,6 +1281,8 @@ def build_board(puzzles, rollups_by_tag_group=None, all_groups=None):
                 "source_mode": ru.get("source_mode") or "round",
                 "group_type": group_info.get(tag_group_id, {}).get("type"),
                 "target_puzzle_id": group_info.get(tag_group_id, {}).get("target_puzzle_id") or 0,
+                "priority": group_info.get(tag_group_id, {}).get("priority"),
+                "priority_info": group_info.get(tag_group_id, {}).get("priority_info"),
                 "own_category": bool(group_info.get(tag_group_id, {}).get("own_category")),
                 "has_category": bool(group_info.get(tag_group_id, {}).get("has_category")),
                 "file_url": group_info.get(tag_group_id, {}).get("file_url"),
@@ -1337,30 +1382,25 @@ def build_board(puzzles, rollups_by_tag_group=None, all_groups=None):
             return 1
         return 2
 
-    def _rank(gid):
-        # Group order:
-        #   0  Unassigned Feeders, then Feeds Nothing (id -1)
-        #   1  unsolved runaround
-        #   2  unsolved metameta
-        #   3  unsolved meta
-        #   4  unsolved capstone
-        #   5  plain (no target)
-        #   6  solved runaround
-        #   7  solved metameta
-        #   8  solved meta
-        #   9  solved capstone
-        if gid <= 0:
-            return 0
-        has_target = bool(group_info.get(gid, {}).get("target_puzzle_id")) or gid in target_solved
-        if not has_target:
-            return 5
-        if _is_capstone(gid):
-            return 9 if target_solved.get(gid) else 4
-        sub = _meta_sub_rank(gid)
-        return (6 + sub) if target_solved.get(gid) else (1 + sub)
+    def _kind_rank(gid):
+        # Runaround, metameta, meta, capstone, then a plain group (no target).
+        if not (group_info.get(gid, {}).get("target_puzzle_id") or gid in target_solved):
+            return 4
+        return 3 if _is_capstone(gid) else _meta_sub_rank(gid)
 
-    # Within a rank, oldest first — group id is auto-increment (creation order).
-    return [groups[rid] for rid in sorted(order, key=lambda gid: (_rank(gid), -gid if gid <= 0 else gid))]
+    def _sort_key(gid):
+        # Unassigned Feeders, then Feeds Nothing (the dashboard places the buckets).
+        # Then the unsolved groups: most wanted first, then by kind, then oldest
+        # first (group ids are in creation order). Then the solved ones, by kind.
+        if gid <= 0:
+            return (0, 0, 0, -gid)
+        if target_solved.get(gid):
+            return (2, 0, _kind_rank(gid), gid)
+        priority = group_info.get(gid, {}).get("priority")
+        wanted = PRIORITIES.index(priority if priority in PRIORITIES else UNSET)
+        return (1, -wanted, _kind_rank(gid), gid)
+
+    return [groups[gid] for gid in sorted(order, key=_sort_key)]
 
 
 # --- Activity ---------------------------------------------------------------

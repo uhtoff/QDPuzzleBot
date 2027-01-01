@@ -60,6 +60,8 @@ def ask():
             find_puzzle_by_id=AsyncMock(return_value={"puzzle": PUZZLE, "hunt": HUNT}),
             get_hunt_by_uid=AsyncMock(return_value=HUNT),
             get_hunt_puzzles=AsyncMock(return_value=[PUZZLE]),
+            get_all_tag_groups=AsyncMock(return_value=[]),
+            attach_priorities=MagicMock(),      # PUZZLE is a row, not a board puzzle
             get_hunt_by_channel_id=AsyncMock(return_value=HUNT),
             get_hunt_for_puzzle=AsyncMock(return_value=HUNT),
             get_channel_messages=AsyncMock(return_value=MESSAGES),

@@ -123,6 +123,8 @@ UNGATED_BY_DECISION = [
     ("POST", "/puzzles/<int:puzzle_id>/answers/expected"),
     # Matching is a whole-team job, like !feeders (anyone).
     ("POST", "/tag_groups/<int:tag_group_id>/expected_feeding_answers"),
+    # A priority is anyone's to set, like a puzzle's and !priority.
+    ("POST", "/tag_groups/<int:tag_group_id>/priority"),
     ("PATCH", "/puzzles/<int:puzzle_id>/answers/<int:answer_id>"),
     ("DELETE", "/puzzles/<int:puzzle_id>/answers/<int:answer_id>"),
     ("POST", "/puzzles/<int:puzzle_id>/given"),

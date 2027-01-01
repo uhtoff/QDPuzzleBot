@@ -36,7 +36,8 @@ from .auth import (
 from bot.core import group_link, multi_team, role_gate, setup_emoji, template_link, usage, voice
 from bot.core.constants import HEADER_STYLES
 from bot.core.team_name import TeamNameTooLong, clean_team_name
-from bot.core.refusals import MINI_REFUSALS, below_minis_message, evidence_target_refusal
+from bot.core.refusals import (MINI_REFUSALS, below_minis_message, evidence_target_refusal,
+                                priority_refusal)
 from bot.core.sheet_location import (DEFAULT_SHEET_MODE, SHEET_MODES, additional_sheet_location,
                                      hunt_sheet_location, mode_uses_folder, spreadsheet_link)
 from bot.store import GuildSettingsDb, HuntJsonDb, HuntInviteDb, HuntAccessLogDb, MultiTeamDb
@@ -51,7 +52,7 @@ from bot.core.answers import (
     MAX_ANSWER_LENGTH, AnswerCountShort, AnswerTooLong, answer_count, is_declared,
     normalize_answer, would_reopen_on_remove,
 )
-from bot.core.errors import ChannelNameClash, FoldRefused, SheetRefreshError
+from bot.core.errors import ChannelNameClash, FoldRefused, PriorityRefused, SheetRefreshError
 from bot.core.reconcile import PART_ALL, PART_SHEETS, RECONCILE_PARTS
 from bot.core.given import (
     MAX_GIVEN_PER_PASTE, GivenOnMini, GivenTooLong, TooManyGiven, duplicates, given_key,
@@ -423,10 +424,17 @@ async def erase_note(puzzle_id, index):
 
 # --- Status / priority / type and solve (any member of the hunt's guild) ----
 
+def _priority_refused(exc):
+    """400 for a value that is no priority, else 409: the board has moved on."""
+    return jsonify({"error": exc.code, "message": priority_refusal(exc)}), (
+        400 if exc.code == "bad_priority" else 409)
+
+
 @actions_bp.route("/puzzles/<int:puzzle_id>", methods=["PATCH"])
 @login_required
 async def update_puzzle(puzzle_id):
-    """Update status / priority / puzzle_type and refresh the pinned info message."""
+    """Update status / priority / puzzle_type and refresh the pinned info message.
+    The priority "follow" goes back to following what the puzzle feeds."""
     ctx, hunt_obj, cog, guild, err = await _route_ctx(_visible_hunt_for_puzzle(puzzle_id))
     if err:
         return err
@@ -451,6 +459,8 @@ async def update_puzzle(puzzle_id):
             value = (body.get(web_field) or "").strip()
             try:
                 await cog.service.update_puzzle_field(hunt_obj, puzzle, db_field, value)
+            except PriorityRefused as exc:
+                return _priority_refused(exc)
             except ValueError:
                 return jsonify({"error": err_key or f"bad_{web_field}"}), 400
             changed = True
@@ -3031,6 +3041,41 @@ async def rename_tag_group(tag_group_id):
 
     await _audit("rename_group", hunt_uid=ctx["hunt"]["uid"],
                  detail=f"tag_group_id={tag_group_id} name={new_name}")
+    return jsonify({"ok": True})
+
+
+@actions_bp.route("/tag_groups/<int:tag_group_id>/priority", methods=["POST"])
+@login_required
+async def set_group_priority(tag_group_id):
+    """Set a group's priority: its target's, or a plain group's own (mirrors
+    !priority in its general chat). Body: {"priority": one of PRIORITIES, or
+    "follow"}. Open to any hunt member, as a puzzle's is."""
+    ctx, hunt_obj, cog, guild, err = await _route_ctx(
+        _visible_hunt_for_tag_group(tag_group_id))
+    if err:
+        return err
+    assert ctx is not None and hunt_obj is not None and cog is not None
+
+    body = await request.get_json(silent=True)
+    value = body.get("priority") if isinstance(body, dict) else None
+    if not isinstance(value, str):
+        return jsonify({"error": "bad_priority"}), 400
+
+    from bot.store import TagGroupJsonDb
+
+    tag_group = TagGroupJsonDb.get_by_attr(id=tag_group_id)
+    if tag_group is None:
+        return jsonify({"error": "round_not_found"}), 404
+    try:
+        if tag_group.target_puzzle_id:
+            async with puzzle_lock(tag_group.target_puzzle_id):
+                await cog.service.set_group_priority(hunt_obj, tag_group, value)
+        else:
+            await cog.service.set_group_priority(hunt_obj, tag_group, value)
+    except PriorityRefused as exc:
+        return _priority_refused(exc)
+    await _audit("group_priority", hunt_uid=ctx["hunt"]["uid"],
+                 detail=f"tag_group_id={tag_group_id} priority={value.strip().lower()}")
     return jsonify({"ok": True})
 
 

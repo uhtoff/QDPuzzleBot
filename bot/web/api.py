@@ -381,6 +381,7 @@ async def hunt_detail(uid):
     hunt_sheets = await data.get_hunt_sheets(hunt)
     # Before the board is built: its groups hold these same puzzle dicts.
     data.attach_group_files(puzzles, all_groups)
+    data.attach_priorities(puzzles, all_groups)
     board = data.build_board(puzzles, rollups, all_groups)
     solved = sum(1 for p in puzzles if p["solved"])
     # Archived hunts are read-only even for organisers.
@@ -1293,6 +1294,7 @@ async def hunt_puzzles(uid):
         return jsonify({"error": "not_found_or_forbidden"}), guild_or_status
     assert isinstance(guild_or_status, dict)  # the (hunt, guild_info) branch
     puzzles = await data.get_hunt_puzzles(hunt, guild_or_status.get("guild_snowflake"))
+    data.attach_priorities(puzzles, await data.get_all_tag_groups(hunt["id"]))
     return jsonify({"puzzles": puzzles})
 
 

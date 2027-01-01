@@ -9,7 +9,7 @@ from bot.core.priority import GroupFacts, PuzzleFacts
 from bot.core.priority_facts import hunt_facts
 from bot.store import PuzzleJsonDb, TagGroupJsonDb, mydb
 
-_channels = itertools.count(9_300_000_000_000 + int(time.time()) % 1_000_000 * 1000)
+_channels = itertools.count(9_600_000_000_000 + int(time.time()) % 1_000_000 * 1000)
 
 
 def _exec(sql, params=()):
@@ -122,6 +122,60 @@ def test_the_facts_of_a_hunt(hunt):
     ]
     assert sorted(groups, key=lambda g: g.id) == [
         GroupFacts(plum_g, "Plum", plum, None), GroupFacts(olive, "Olive", 0, "very high")]
+
+
+async def test_the_board_works_out_the_same(hunt):
+    """The board reads its facts from its own payload; Discord reads the database."""
+    from bot.web import data
+    meta = _puzzle(hunt, "Metameta", priority="very high")
+    plum = _puzzle(hunt, "Plum")
+    solved = _puzzle(hunt, "Cherry", solved=1)
+    cap = _puzzle(hunt, "Capstone", priority="high")
+    fig = _puzzle(hunt, "Fig")
+    multi = _puzzle(hunt, "Multi", expected_answers=2, priority="high")
+    spare = _puzzle(hunt, "Spare", priority="high")
+    only_informs = _puzzle(hunt, "Informer")
+    shelf = _puzzle(hunt, "Shelf")
+    child = _puzzle(hunt, "Seed")
+    lonely = _puzzle(hunt, "Lonely", priority="low", priority_kept=1)
+    meta_g, plum_g = _group(hunt, "Metameta", meta), _group(hunt, "Plum", plum)
+    solved_g, cap_g = _group(hunt, "Cherry", solved), _group(hunt, "Capstone", cap, "Capstone")
+    olive = _group(hunt, "Olive", 0, "Group")
+    hidden = _group(hunt, "Fig minis", fig, "Minimeta")
+    TagGroupJsonDb.set_priority(olive, "high")
+    for gid, pid in ((meta_g, meta), (plum_g, plum), (solved_g, solved), (cap_g, cap)):
+        _tag(gid, pid, "target")
+    for gid, pid, edge in ((meta_g, plum, "feeds"), (plum_g, fig, "feeds"), (solved_g, multi, "feeds"),
+                           (solved_g, spare, "feeds"), (cap_g, only_informs, "informs"),
+                           (olive, shelf, "none"), (hidden, child, "subpuzzle")):
+        _tag(gid, pid, edge)
+    _answer(multi, "ONE", solved_g)
+    _answer(spare, "TWO", solved_g)
+
+    row = {"id": hunt, "google_sheet_id": "", "solved_sheet_id": ""}
+    puzzles, groups = await data.get_hunt_puzzles(row, None), await data.get_all_tag_groups(hunt)
+    from_db = hunt_facts(hunt)
+
+    def by_id(facts):
+        # Which of several empty collections a fact holds is not the point.
+        return {f.id: f for f in facts}
+    for ours, theirs in zip(data.payload_facts(puzzles, groups), from_db):
+        assert by_id(ours) == by_id(theirs)
+
+    data.attach_priorities(puzzles, groups)
+    shows = {p["id"]: p["priority"] for top in puzzles for p in (top, *top["mini_puzzles"])}
+    assert shows == {
+        meta: "very high", plum: "very high", fig: "very high", child: "very high",
+        solved: "solved", cap: "high", only_informs: "high",
+        multi: "high", spare: "low",                # one answer of Multi's has nowhere to go
+        shelf: "high", lonely: "low"}
+    assert {g["id"]: g["priority"] for g in groups} == {
+        meta_g: "very high", plum_g: "very high", solved_g: "solved", cap_g: "high", olive: "high"}
+    top = {p["id"]: p for p in puzzles}
+    assert top[fig]["priority_info"] == {
+        "own": None, "unset": "very high", "floor": "very high", "floor_from": ["Plum"]}
+    assert top[spare]["priority_info"] == {"own": "high", "unset": "low", "floor": None, "floor_from": []}
+    assert not any("priority_kept" in p for p in puzzles + top[fig]["mini_puzzles"])
 
 
 def test_a_hunt_with_nothing_in_it(hunt):
