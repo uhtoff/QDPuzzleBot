@@ -1,7 +1,7 @@
 # Hand test: a general chat for every group
 
-**Status: RUN on test 2026-12-31 and 2027-01-01 (commit 0ed836e2): GA1 to GJ6 passed, with one fault found (GF3).
-GF4 to GF6 re-check its fix and are NOT RUN; GK1 (tidy up) is not done.** Branch `group-chats`, migration 095. On
+**Status: DONE. Run on test 2026-12-31 and 2027-01-01: all 65 checks pass.** GA1 to GJ6 ran on 0ed836e2 and found one
+fault (GF3); GF4 to GF6 passed on its fix (5fef8bd1, deployed as 7c89ede1); the test hunts are deleted (GK1). Branch `group-chats`, migration 095. On
 **test** (puzzbot.com) only, never live, and only in the throwaway hunts named here.
 
 What was noted on the way:
