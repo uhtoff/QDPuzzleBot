@@ -35,6 +35,7 @@ CUTS = {  # name: (guide picture, box, width to save at)
     "overlay":  ("17-overlay.png", (315, 575, 1460, 1393), 900),
     "drawertop": ("05-puzzle-drawer.png", (1522, 6, 2400, 869), 878),
     "drawerend": ("05-puzzle-drawer.png", (1522, 1023, 2400, 1886), 878),
+    "drawericon": ("03-board-by-group.png", (2050, 882, 2336, 964), 400),
     "solve":    ("13-solve-window.png", (60, 60, 940, 1062), 880),
     # the organiser and admin decks
     "arrange":  ("07-arrange.png", (20, 424, 2380, 1716), 1770),
