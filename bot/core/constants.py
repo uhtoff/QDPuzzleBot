@@ -39,6 +39,8 @@ ALL_STATUS_VALUES = tuple(STATUSES) + (UNSOLVED_STATUS, PARTIAL_STATUS)
 
 
 PRIORITIES = ["low", "medium", "high", "very high"]
+# Shown as a solved puzzle's priority (bot/core/priority.py); never stored or picked.
+PRIORITY_SOLVED = "solved"
 SOURCE_MODES = ("round", "subtree", "explicit")
 
 
