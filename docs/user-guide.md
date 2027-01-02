@@ -657,7 +657,7 @@ group and close tabs for you. It works in **Chrome**, as a side panel, and in **
   [Chrome Web Store](https://chromewebstore.google.com/detail/jadkkcgfeaadaobdmcgcafikblnkiand).
   It is unlisted, so use this link: it won't turn up in a Store search.
 - **Firefox:** open
-  [puzzle-chat-firefox-1.8.0.xpi](https://quarantinedecrypters.com/extension/puzzle-chat-firefox-1.8.0.xpi)
+  [puzzle-chat-firefox-1.9.0.xpi](https://quarantinedecrypters.com/extension/puzzle-chat-firefox-1.9.0.xpi)
   in Firefox and click **Add**. Firefox for Android isn't supported (it has no sidebar).
 
 Then, in either browser:
@@ -674,7 +674,7 @@ Then, in either browser:
    to the toolbar first (the jigsaw-piece menu → pin), so it is always one click away.
 
 Both browsers keep the extension up to date by themselves. When your copy is behind, the
-panel and the hunt board say so ("Update available: 1.8.0" in the panel), with what the
+panel and the hunt board say so ("Update available: 1.9.0" in the panel), with what the
 new version adds and how to update straight away.
 
 <img src="img/userguide/26-panel-update.png" alt="The update notice in the panel" width="400">
